@@ -40,3 +40,36 @@ did not produce a completion summary; no completed one-hour test is claimed.
 A subsequent status request on the unchanged firmware showed continuous uptime
 of approximately 36 minutes and an active engine session. Hardware timing and
 installation evidence for the new candidate will be appended after verification.
+
+## Installation and measured result
+
+Installed source `eb90f0d575e2862e923fbc409f6ed5143bdcae0f`, application
+1,406,016 bytes, SHA-256
+`aa1b4b27fa9a55581861f47da79127d9445b7e9c37884658f99cac1796357ced`.
+The image fits the 1,966,080-byte OTA partition. The build reports 115,568 bytes
+of static RAM; the history regression also passes ASan/UBSan. Matching SD assets
+passed SHA-256 readback, and engine quick initialization/polling was restored.
+
+Three active-session rail actual/target pairs took **9.454, 10.292 and 9.796
+seconds**, versus 14.375 seconds before. Individual series took 4.700–5.250
+seconds. Completed response transfers remained 68–79 ms. This is approximately
+one-third faster, not instant loading. The full recent journal is still scanned
+for each metric; no ordered-timestamp assumption or second index was introduced.
+The post-benchmark snapshot showed 58 successful new SD writes, zero storage
+errors, maximum read slice 14 ms, minimum stack 1,360 bytes and free heap 68,304
+bytes. No HTTP timeout/failure had occurred during the benchmark itself.
+
+**The subsequent stalled-history regression did not pass.** Its final sensor
+recovery request timed out; subsequent status requests and ICMP also failed.
+HTTP then recovered once with uptime 179,001 ms and `resetReasonCode:9`:
+`ESP_RST_BROWNOUT`, verified against the installed SDK's `esp_system.h` enum.
+The reset left diagnostics disconnected; subsequent HTTP requests timed out
+again. This is evidence of a detected supply brownout, not proof of its physical
+cause or a completed stability verification. A user question about power changes
+is pending. Do not disable brownout detection or declare the new build qualified.
+
+The live dual-browser harness initially could not import Playwright because
+`NODE_PATH` was unset; it made no browser requests and is not counted as a pass.
+Real display/stall rechecks and restoration of the engine session remain pending
+device availability. Existing offline display tests passed. No further runtime
+code changes were made in response to this interruption.
