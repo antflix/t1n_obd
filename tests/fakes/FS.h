@@ -28,10 +28,11 @@ namespace fs {class FS;}
 class File {
  public:
  std::vector<uint8_t>* data=nullptr;size_t pos=0;bool* shortWrite=nullptr;bool* failRead=nullptr;
+ size_t *readCalls=nullptr,*maxReadBytes=nullptr;
  explicit operator bool()const{return data;}
  size_t size()const{return data?data->size():0;}
  bool seek(size_t p,int=0){if(!data||p>data->size())return false;pos=p;return true;}
- size_t read(uint8_t*out,size_t n){if(!data||(failRead&&*failRead))return 0;n=min(n,data->size()-pos);memcpy(out,data->data()+pos,n);pos+=n;return n;}
+ size_t read(uint8_t*out,size_t n){if(readCalls)(*readCalls)++;if(maxReadBytes)*maxReadBytes=max(*maxReadBytes,n);if(!data||(failRead&&*failRead))return 0;n=min(n,data->size()-pos);memcpy(out,data->data()+pos,n);pos+=n;return n;}
  size_t write(const uint8_t*in,size_t n){if(!data)return 0;if(shortWrite&&*shortWrite)n/=2;data->resize(max(data->size(),pos+n));memcpy(data->data()+pos,in,n);pos+=n;return n;}
  size_t available()const{return data?data->size()-pos:0;}
  int read(){uint8_t c;return read(&c,1)==1?c:-1;}
@@ -41,12 +42,13 @@ namespace fs {class FS {
  public:
  std::map<std::string,std::vector<uint8_t>> files;
  bool failOpen=false,shortWrite=false,failRead=false,failMkdir=false;
+ size_t readCalls=0,maxReadBytes=0;
  File open(const String&name,const char*mode){
   if(failOpen)return {};
   auto it=files.find(name);
   if(it==files.end()&&mode[0]!='w'&&mode[0]!='a')return {};
   if(mode[0]=='w')files[name].clear();
-  auto &v=files[name];File f;f.data=&v;f.shortWrite=&shortWrite;f.failRead=&failRead;f.pos=mode[0]=='a'?v.size():0;return f;
+  auto &v=files[name];File f;f.data=&v;f.shortWrite=&shortWrite;f.failRead=&failRead;f.readCalls=&readCalls;f.maxReadBytes=&maxReadBytes;f.pos=mode[0]=='a'?v.size():0;return f;
  }
  bool exists(const String&p){return files.count(p);}
  bool mkdir(const String&){return !failMkdir;}

@@ -124,7 +124,9 @@ int main(){
  // Bounded newest selection survives out-of-order timestamps and physical rollover.
  resetRings();hRings[0].capacity=240;
  for(unsigned j=1;j<=500;j++){auto rec=make(j,(uint32_t)testEpoch-500+j);assert(historyWrite(hRings[0],hRings[0].next,rec,true));}
+ SD.readCalls=0;SD.maxReadBytes=0;
  query(0,"rpm","1h");assert(web.code==200);
+ assert(SD.readCalls==15&&SD.maxReadBytes==512);
  assert(web.body.find("\"count\":200")!=String::npos&&web.body.find("\"truncated\":true")!=String::npos);
  auto first=web.body.find("\"t\":"+String((uint32_t)testEpoch-199));
  auto last=web.body.find("\"t\":"+String((uint32_t)testEpoch));assert(first<last);
@@ -155,6 +157,24 @@ int main(){
  query(0,"rpm","7d");assert(web.body.find("\"count\":5")!=String::npos);
  query(0,"rpm","30d");assert(web.body.find("\"count\":6")!=String::npos);
  query(0,"rpm","all");assert(web.body.find("\"count\":7")!=String::npos);
+ // Short ranges never open irrelevant journals, including an unreadable old tier.
+ SD.files.erase("/t1nlogs/hist_day.dat");
+ SD.readCalls=0;query(0,"rpm","1h");assert(web.code==200&&SD.readCalls==1);
+ SD.readCalls=0;query(0,"rpm","24h");assert(web.code==200&&SD.readCalls==2);
+ query(0,"rpm","7d");assert(web.code==503);
+ resetRings();
+ // A full recent journal requires 2,000 sector reads rather than 32,000 tiny reads.
+ for(unsigned j=1;j<=32000;j++){auto rec=make(j,(uint32_t)testEpoch-j%3600);assert(historyWrite(hRings[0],hRings[0].next,rec,true));}
+ SD.readCalls=0;SD.maxReadBytes=0;historyDataSend(0,"rpm","1h");
+ historyQueryTick();assert(hQueryState.slot==128&&SD.readCalls==8);
+ busy=true;historyQueryTick();assert(hQueryState.slot==128&&SD.readCalls==8);busy=false;
+ while(!hQueryState.ready)historyQueryTick();
+ historyDataSend(0,"rpm","1h");assert(web.code==200&&SD.readCalls==2000&&SD.maxReadBytes==512);
+ // Corruption in a later block is skipped; incomplete final blocks are errors.
+ SD.files["/t1nlogs/hist_now.dat"][16*sizeof(HistoryRecord)+9]^=0x55;
+ query(0,"rpm","1h");assert(web.code==200&&web.body.find("\"corruptRecordsSkipped\":1")!=String::npos);
+ SD.files["/t1nlogs/hist_now.dat"].pop_back();query(0,"rpm","1h");assert(web.code==503);
+ resetRings();
  query(1,"rpm","24h");assert(web.body.find("\"count\":0")!=String::npos);
  testEpoch=0;query(0,"rpm","1h");assert(web.code==503&&web.body.find("CLOCK_INVALID")!=String::npos);
  query(0,"rpm","all");assert(web.code==200&&web.body.find("\"clockValid\":false")!=String::npos);

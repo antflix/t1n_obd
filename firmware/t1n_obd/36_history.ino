@@ -306,6 +306,7 @@ String historyStatusJson(){
 struct HistoryPoint {HistoryRecord record;uint8_t tier;};
 static const unsigned HISTORY_QUERY_LIMIT=200;
 static HistoryPoint hQuery[HISTORY_QUERY_LIMIT];
+static HistoryRecord hQueryBlock[16]; // One SD sector; fixed storage, no allocation.
 struct HistoryQuery {
   bool active=false,ready=false,failed=false,truncated=false;
   uint8_t module=0,tier=0;
@@ -320,21 +321,25 @@ void historyQueryTick(){
   if(millis()-q.lastRequest>15000UL){if(q.file)q.file.close();q=HistoryQuery();return;}
   if(q.ready||busy||jobConnect)return;
   const uint32_t sliceStarted=millis();
-  for(unsigned step=0;step<128;step++){
+  for(unsigned step=0;step<128;){
     if(q.tier>=3){q.ready=true;break;}
     if(q.slot>=q.used[q.tier]){if(q.file)q.file.close();q.tier++;q.slot=0;continue;}
     if(!q.file){q.file=SD.open(historyPath(hRings[q.tier].path),"r");if(!q.file){q.failed=true;break;}}
-    HistoryRecord r;
-    if(q.file.read((uint8_t*)&r,sizeof(r))!=sizeof(r)){q.failed=true;break;}
-    q.slot++;
-    if(!historyValid(r)){q.corrupt++;}
-    else if(r.key==q.key&&historyInWindow(r,q.tier,q.after,q.now)){
-      unsigned pos=0;
-      while(pos<q.count&&historyNewer(hQuery[pos].record,hQuery[pos].tier,r,q.tier))pos++;
-      if(q.count==HISTORY_QUERY_LIMIT)q.truncated=true;else q.count++;
-      if(pos<HISTORY_QUERY_LIMIT){
-        for(unsigned j=q.count-1;j>pos;j--)hQuery[j]=hQuery[j-1];
-        hQuery[pos]={r,q.tier};
+    const unsigned records=min(16U,(unsigned)(q.used[q.tier]-q.slot));
+    const size_t bytes=records*sizeof(HistoryRecord);
+    if(q.file.read((uint8_t*)hQueryBlock,bytes)!=bytes){q.failed=true;break;}
+    q.slot+=records;step+=records;
+    for(unsigned i=0;i<records;i++){
+      const HistoryRecord &r=hQueryBlock[i];
+      if(!historyValid(r)){q.corrupt++;}
+      else if(r.key==q.key&&historyInWindow(r,q.tier,q.after,q.now)){
+        unsigned pos=0;
+        while(pos<q.count&&historyNewer(hQuery[pos].record,hQuery[pos].tier,r,q.tier))pos++;
+        if(q.count==HISTORY_QUERY_LIMIT)q.truncated=true;else q.count++;
+        if(pos<HISTORY_QUERY_LIMIT){
+          for(unsigned j=q.count-1;j>pos;j--)hQuery[j]=hQuery[j-1];
+          hQuery[pos]={r,q.tier};
+        }
       }
     }
     if(millis()-sliceStarted>=2)break;
@@ -364,7 +369,8 @@ void historyDataSend(uint8_t module,const String &id,const String &range){
     q.now=now?now:hLatestEpoch;q.key=historyKey(module,id.c_str());
     uint32_t span=range=="1h"?3600UL:range=="24h"?86400UL:range=="7d"?604800UL:2592000UL;
     q.after=range=="all"?0:(now>span?now-span:0);
-    for(unsigned i=0;i<3;i++)q.used[i]=hRings[i].used;
+    const unsigned tiers=range=="1h"?1:range=="24h"?2:3;
+    for(unsigned i=0;i<tiers;i++)q.used[i]=hRings[i].used;
   }
   q.lastRequest=millis();
   // readRaw() can serve HTTP from inside an ECU response wait. Keep that
