@@ -31,6 +31,9 @@ int main(){
   }));
   assert(json.body().size()>8192);
   assert(json.wire.find("Content-Length: "+std::to_string(json.body().size())+"\r\n")!=std::string::npos);
+  Socket packed;BoundedHttp packedResponse(packed.operations());
+  assert(writeHttpJson(packedResponse,[](BoundedJson &out){out.raw("{\"value\":");out.string(std::string(12000,'x').c_str());out.raw("}");}));
+  assert(packed.calls<=packed.body().size()/1436+3); // Header + full MSS chunks + tail.
   Socket asset;BoundedHttp assetResponse(asset.operations());
   assert(assetResponse.begin(3,"text/html; charset=utf-8","gzip","Content-Disposition: attachment; filename=page.gz\r\n"));
   assert(assetResponse.write("abc",3)&&assetResponse.finish());

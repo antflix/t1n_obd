@@ -43,7 +43,7 @@ inline void sendScannerFile(File &file,const char *type){
   NetworkClient client=web.client();
   BoundedHttp response(scannerHttpOperations(client));
   if(response.begin(file.size(),type)){
-    char buffer[512];
+    char buffer[1436];
     while(!response.failed()&&file.available()){
       const size_t n=file.read(reinterpret_cast<uint8_t*>(buffer),sizeof(buffer));
       if(!n)break;

@@ -21,3 +21,13 @@ Native regressions cover partial writes, permanently blocked peers, mid-body sta
 Separate known risk: the existing logger can synchronously flush many sensors at quarter-hour/daily boundaries. That SD latency is not repaired or hidden by this networking change. Extended hardware reliability still requires measurement across such boundaries.
 
 Installation evidence will be appended after the real stalled-reader and browser checks.
+
+## Hardware iteration
+
+Installed `1.10.21-bounded-http-test` through the existing OTA route; matched SD pages passed SHA-256 readback. Three non-draining clients while diagnostics were disconnected produced HTTP status latencies of 25, 28, and 22 ms, observed maximum send duration 251 ms, and continued uptime. The prior firmware timed out after three seconds under the same condition. Engine quick initialization then succeeded. A real mobile browser loaded both rail series and the selector controls with zero POSTs or JavaScript errors.
+
+Active polling exposed additional response deadlines (30 total after only four deliberate stalls). A repeated active-session test saw a status request take 1.021 seconds, followed by a transient connection timeout; the scanner subsequently responded without reset, engine still connected. This is not recorded as a fully successful loaded-system test. Native socket tests alone did not cover real packet queue behavior.
+
+The accepted sockets already have TCP_NODELAY enabled. Sending each 256-byte encoder flush separately wastes the limited lwIP packet queue (configured send buffer 5,744 bytes, MSS 1,436 bytes). `1.10.22-http-packets-test` therefore uses a fixed 1,436-byte JSON buffer and file chunks, keeping the same absolute deadline. Counter/output serializer lifetimes are separated to limit stack use; stack minimum telemetry is added. The response format and logging policy do not change. Regression tests require MSS-sized output call counts for a 12 KB JSON response.
+
+Before installation of this follow-up, the ESP32 stopped responding even to ICMP, while the router remained reachable. Power/network state confirmation was requested; this is separate from declaring the HTTP repair verified under active load.
