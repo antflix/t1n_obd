@@ -73,3 +73,34 @@ The live dual-browser harness initially could not import Playwright because
 Real display/stall rechecks and restoration of the engine session remain pending
 device availability. Existing offline display tests passed. No further runtime
 code changes were made in response to this interruption.
+
+## Recheck — 2026-10-31
+
+The user clarified that the brownout was unrelated to the scanner work. Treat
+the earlier interruption separately rather than attributing it to the reader.
+No further firmware changes or restarts were performed for this recheck.
+
+The unchanged installed `1.10.24-history-read-test` was reachable with 77 minutes
+of uptime, the engine connected/polling, and 1,568 successful history writes.
+SD read/write/corruption and HTTP error counters were all zero at that snapshot.
+This is a current uptime/status observation, not a completed continuous one-hour
+browser observation. Scheduled autonomous multi-module monitoring remains
+disabled; the existing engine session continues logging independently of pages.
+
+The previously interrupted stalled-history test now passes: a deliberately
+unread completed history response times out within the bounded sender, a
+concurrent status request returns in 15 ms, uptime continues, and sensor output
+recovers with 49 items. Exactly one intentional HTTP timeout is recorded.
+
+With the existing Playwright installation supplied via `NODE_PATH`, both actual
+mobile and Pi pages loaded rail actual/target charts (119 and 103 saved records
+respectively on both interfaces). They remained online with the engine connected
+through the subsequent 30-second dual-display observation, sending no POSTs and
+producing no JavaScript errors. Final snapshot: uptime 4,724,303 ms, 1,591 successful
+SD writes, zero SD errors/corruption, no HTTP failures, and the single intentional
+HTTP timeout. These targeted hardware checks pass; longer combined workload
+qualification and autonomous scheduling work remain separate.
+
+The next performance target is the duplicated journal search for separately
+requested metrics, especially actual/target pairs. Measure memory and read-slice
+costs before replacing that path; a browser renderer/library cannot remove it.
