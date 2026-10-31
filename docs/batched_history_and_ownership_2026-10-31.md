@@ -88,3 +88,58 @@ artifact checksum, device installation, actual paired timings, healthy/stalled
 response checks and explicit mode transitions will be recorded after completion.
 No active tests, DTC clearing, ECU coding, SD formatting or private backup upload
 are part of qualification. The installed 1.10.24 image remains the rollback.
+
+## Hardware qualification — not passed
+
+Installed source `80547bed878184ed8a00daf866c578261592690c` as
+`1.10.25-batched-owner-test`, image 1,412,992 bytes, SHA-256
+`35aa9798d49afd8269ddb76b27d31e29a0b74b29b5622848fb679f99cd5f0dce`.
+The final build uses 122,864 bytes of static RAM, 7,296 bytes more than version24.
+Matching dashboard files passed SHA-256 readback before the OTA update.
+
+The enabled preference was saved before the update. After reboot, version25
+reported automatic mode enabled while initially disconnected, then acquired the
+engine and started polling without a browser Connect request. Monitor status
+reported automatic ownership, one successful engine connection and ABS excluded
+from unattended operation. A deliberately invalid manual connection request
+(`id=-1`, safe even if the guard were missing) returned HTTP409
+`AUTO_MONITOR_OWNS_UART`.
+
+The next live test requested `ids=rail,railTarget&range=1h`. Its response headers
+arrived, but reading the body timed out after five seconds. No complete paired
+query was obtained. The test failed before reaching pause/resume or largest-pair
+checks. Later HTTP health requests and ICMP did not respond, while the router
+remained reachable. The HTTP status/length of the failed response were not
+persisted before body reading; it is unknown whether it was a pending202 or a
+completed200. No new reset reason is available. Do not attribute this interruption
+to the earlier unrelated brownout or declare the candidate stable.
+
+The immediately preceding version24 test retrieved the same two metrics
+separately in 9.318 seconds (48 actual and146 target records). This was not a
+400-point maximum-payload test. The last captured version25 startup status had
+free heap91,332 bytes, minimum85,596, largest allocation49,140 and minimum observed
+stack4,876; those are startup measurements, not measurements at failure.
+
+An independent offline review found no buffer overlap or out-of-bounds selection
+in the ELF/native tests. Worst-case host serialization produced42,794 bytes
+through the actual firmware serializer. That is not proof of Wi-Fi throughput.
+Compiled `historyDataSend` reserves3,232 bytes of stack versus3,088 in version24,
+including on its pending response path. Automatic DTC nesting may add about416
+bytes compared with the regular manual-poll path, for roughly560 additional bytes
+combined. These figures identify a stack-pressure hypothesis, not a confirmed
+overflow. Pending202 responses still use the inherited blocking WebServer sender;
+that may block HTTP but ordinarily does not explain loss of ICMP.
+
+No further runtime fixes were layered onto the unqualified image. The private
+release directory contains a checksum-verified `restore24.py`, which pauses
+automatic operation, reinstalls the retained version24 pages/image, verifies the
+version and restores the former manual engine session. It has not been executed
+because the scanner is unreachable. A physical power/reset clarification is
+pending. No unrelated USB serial device was opened or reset.
+
+Next: regain scanner access and restore the working baseline. Then capture every
+response status/Content-Length before reading its body, and isolate one-metric
+versus paired requests, followed by paused versus active diagnostics, preserving
+SD records and transport timing. Actual paired speed, mode-transition/reboot
+qualification beyond initial startup, secondary-module visits and physical Pi
+kiosk verification remain incomplete.
