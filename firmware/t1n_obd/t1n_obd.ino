@@ -25,6 +25,7 @@
     against a known-good scanner. Raw responses are always shown.
 */
 
+#include "sketch_types.h"
 #include <WiFi.h>
 #include <esp_system.h>
 #include "bounded_json.h"
