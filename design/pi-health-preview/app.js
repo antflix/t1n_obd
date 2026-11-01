@@ -3,7 +3,7 @@ import Tabs from 'framework7/components/tabs';
 import Popup from 'framework7/components/popup';
 import 'framework7/css';
 import 'framework7/components/popup/css';
-import './styles.css';
+import '../../firmware/sdcard/pi_dashboard.css';
 import * as echarts from 'echarts/core';
 import {LineChart} from 'echarts/charts';
 import {GridComponent,TooltipComponent,LegendComponent,DataZoomComponent} from 'echarts/components';

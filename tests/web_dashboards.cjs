@@ -44,46 +44,7 @@ const server=http.createServer((req,res)=>{
 });
 let base;
 async function screenshot(page,name){if(process.env.T1N_SCREENSHOT_DIR){fs.mkdirSync(process.env.T1N_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.T1N_SCREENSHOT_DIR,name+'.png')});}}
-async function piTests(browser,name){
- const page=await browser.newPage({viewport:{width:800,height:480},hasTouch:true}),errors=[];page.on('pageerror',e=>errors.push(e.message));
- mode='normal';moduleId=0;connected=1;writes=[];
- try{
-  await page.goto(base+'/pi');await page.waitForFunction(()=>document.querySelector('#gauges').textContent.includes('812'));
-  await page.waitForFunction(()=>document.querySelector('#states').textContent.includes('SD history: available'));
-  await screenshot(page,name+'-pi-dashboard');
-  await page.click('[data-page="trends"]');await page.waitForFunction(()=>document.querySelector('#chart svg'));
-  assert.equal(await page.evaluate(()=>state.series.length),2);
-  assert.deepEqual(await page.evaluate(()=>state.series[0].points),points);
-  assert.match(await page.evaluate(()=>T1NData.exportCsv(state.series)),/utc/i);
-  await screenshot(page,name+'-pi-trends');
-  await page.reload();await page.click('[data-page="trends"]');await page.waitForFunction(()=>document.querySelector('#chart svg'));
-  assert.deepEqual(await page.evaluate(()=>state.series[0].points),points,'Pi reload must re-read the same persisted records');
-  // The diagnostic session can disappear or visit transmission without changing the chart selection.
-  connected=0;await page.evaluate(()=>poll());await page.click('#refreshHistory');await page.waitForFunction(()=>document.querySelector('#chart svg'));
-  assert.match(await page.locator('#states').textContent(),/ECU: disconnected/);
-  assert.equal(await page.evaluate(()=>state.historyModule),0);
-  moduleId=2;await page.evaluate(()=>poll());assert.equal(await page.evaluate(()=>state.historyModule),0);
-  assert.doesNotMatch(await page.locator('#gauges').textContent(),/812/);
-  // Shared client handles bounded loading responses, then returns source records.
-  mode='pending';pending=0;await page.selectOption('#historyRange','30d');await page.waitForFunction(()=>document.querySelector('#chart svg'));
-  mode='historyError';await page.selectOption('#historyRange','7d');await page.waitForFunction(()=>document.querySelector('#historyMessage').textContent.includes('Card read failed'));
-  assert.equal(await page.locator('#chart svg').count(),0);assert.equal(await page.locator('#exportCsv').isDisabled(),true);
-  mode='empty';await page.selectOption('#historyRange','1h');await page.waitForFunction(()=>document.querySelector('#historyMessage').textContent.includes('No saved records'));
-  mode='truncated';await page.selectOption('#historyRange','all');await page.waitForFunction(()=>document.querySelector('#historyMessage').textContent.includes('response limited'));
-  // SD failure is independent of valid live readings.
-  mode='storageError';moduleId=0;connected=1;await page.evaluate(async()=>{await refreshHealth();await poll();});
-  assert.match(await page.locator('#gauges').textContent(),/812/);assert.match(await page.locator('#states').textContent(),/SD history: unavailable/);
-  // A sensor API error keeps scanner online, clears readings and explains the sensor error.
-  mode='sensorError';await page.evaluate(()=>poll());assert.match(await page.locator('#scanner').textContent(),/Scanner online/);assert.doesNotMatch(await page.locator('#gauges').textContent(),/812/);
-  mode='stale';await page.evaluate(()=>poll());assert.doesNotMatch(await page.locator('#gauges').textContent(),/812/);
-  mode='offline';await page.evaluate(()=>poll());assert.match(await page.locator('#scanner').textContent(),/Scanner unavailable/);
-  mode='normal';await page.evaluate(()=>poll());assert.match(await page.locator('#scanner').textContent(),/Scanner online/);assert.match(await page.locator('#gauges').textContent(),/812/);
-  for(const section of ['dashboard','alerts','modules','system'])await page.click('[data-page="'+section+'"]');
-  await page.click('[data-page="trends"]');await page.selectOption('#historyModule','2');await page.waitForFunction(()=>document.querySelector('#chart svg'));assert.equal(await page.evaluate(()=>state.snapshot.status.moduleId),0);assert.equal(await page.evaluate(()=>state.historyModule),2);
-  assert.equal(writes.length,0,'Pi navigation and reconnect must never send diagnostic or clock POSTs');
-  assert.deepEqual(errors,[],'Pi page exceptions');
- }finally{await page.close();}
-}
+async function piTests(browser,name){await require('./pi_browser.cjs').testPi(browser,name);}
 async function mobileTests(browser,name){
  // Implemented below against the canonical mobile page, not a second fixture UI.
  const page=await browser.newPage({viewport:{width:375,height:812},isMobile:true,hasTouch:true}),errors=[];page.on('pageerror',e=>errors.push(e.message));

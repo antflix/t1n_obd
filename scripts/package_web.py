@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build one matching SD UI bundle and the embedded shared-client recovery asset."""
+import gzip
 import argparse, hashlib, json, pathlib, re, zipfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 
@@ -10,7 +11,7 @@ def assets():
         match=re.search(r'String '+function+r'\(\)\{return R"HTML\((.*?)\)HTML";\}',source,re.S)
         if not match:raise ValueError('Missing page: '+file)
         contents['www/'+name]=match[1].encode()
-    contents['www/pi.html']=(ROOT/'firmware/sdcard/pi.html').read_bytes()
+    contents['www/pi.html.gz']=gzip.compress((ROOT/'firmware/sdcard/pi_bundle.html').read_bytes(),compresslevel=9,mtime=0)
     version=re.search(r'FIRMWARE_VERSION\s*=\s*"([^"]+)"',(ROOT/'firmware/t1n_obd/t1n_obd.ino').read_text())[1]
     manifest={'version':version,'historySchema':1,'pinout':{'cs':22,'clk':18,'miso':19,'mosi':17},
               'sha256':{name:hashlib.sha256(data).hexdigest() for name,data in sorted(contents.items())}}

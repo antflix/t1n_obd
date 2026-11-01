@@ -1,67 +1,26 @@
 'use strict';
-const assert=require('node:assert/strict');
-const fs=require('node:fs');
-const vm=require('node:vm');
-const html=fs.readFileSync('firmware/sdcard/pi.html','utf8');
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const shared=require('../firmware/sdcard/t1n-data.js');
+const html=fs.readFileSync('firmware/sdcard/pi.html','utf8'),source=fs.readFileSync('firmware/sdcard/pi_live.js','utf8');
 assert.match(html,/<script src="\/t1n-data\.js"><\/script>/);
-assert.doesNotMatch(html,/\bfetch\s*\(|localStorage|indexedDB|sessionStorage|XMLHttpRequest|method\s*:\s*['"]POST|api\/module\/connect|api\/monitor\/clock/);
-assert.doesNotMatch(html,/function\s+(?:history|segments|validateHistory|exportCsv|renderHistorySvg)\s*\(/);
-for(const range of ['1h','24h','7d','30d','all'])assert.ok(html.includes('value="'+range+'"'));
-const nodes=new Map();
-function node(id){if(!nodes.has(id))nodes.set(id,{id,innerHTML:'',textContent:'',className:'',disabled:false,hidden:false,value:'',dataset:{},addEventListener(){},setAttribute(){}});return nodes.get(id);}
-const pages=['dashboard','trends','alerts','modules','system'].map(node);
-let response={points:[{t:1760000000,min:100,max:120,avg:110,count:2,tier:0}],truncated:false};
-let historyError=null,historyCalls=[];
-const api={history:async query=>{historyCalls.push(query);if(historyError)throw historyError;return response;},request:async()=>({}),historyStatus:async()=>({}),snapshot:async()=>({})};
-const context=vm.createContext({T1NData:{...shared,createClient:()=>api},document:{getElementById:node,querySelectorAll:selector=>selector==='.page'?pages:[]},Date,Number,String,Math,Set,Blob,URL,setTimeout(){},setInterval(){}});
-const script=html.match(/<script>\s*([\s\S]*?)<\/script>/)[1].replace(/initialize\(\);\s*$/,'');
-vm.runInContext(script,context);
-const run=source=>vm.runInContext(source,context);
+assert.doesNotMatch(source,/\bfetch\s*\(|localStorage|indexedDB|sessionStorage|historyFixture|example|P0XXX|method\s*:\s*['"]POST|api\/module\/connect/);
+const nodes=new Map();function node(id){if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:'',style:{},disabled:false,hidden:false,addEventListener(){},setAttribute(){}});return nodes.get(id);}
+let response={points:[{t:1760000000,min:100,max:120,avg:110,count:2,tier:0}],truncated:false},error=null,calls=[],options={},cleared=0;
+const api={history:async query=>{calls.push(query);if(error)throw error;return response;},request:async()=>({}),historyStatus:async()=>({})};
+function F7(){this.popup={create:()=>({open(){},close(){}})};this.tab={show(){}};}F7.use=()=>{};
+const context=vm.createContext({window:{T1NData:{...shared,createClient:()=>api}},document:{getElementById:node},Framework7:F7,Tabs:{},Popup:{},echarts:{use(){},init:()=>({clear(){cleared++;options={};},setOption(v){options=v;},resize(){}})},LineChart:{},CustomChart:{},GridComponent:{},TooltipComponent:{},LegendComponent:{},DataZoomComponent:{},SVGRenderer:{},Date,Number,String,Math,Map,Set,Blob,URL,setTimeout(){},setInterval(){}});
+vm.runInContext(source.replace(/^import .*;\n/gm,'').replace(/initialize\(\);\s*$/,''),context);const run=s=>vm.runInContext(s,context);
 (async()=>{
- // Source records load without a diagnostic session or any prior live sample.
- run("state.online=true;state.snapshot={status:{connected:0},sensors:{moduleId:0,items:[]}};state.receivedMs=Date.now();");
- await run('loadHistory()');
- assert.equal(historyCalls.length,2);
- assert.equal(historyCalls[0].module,0);
- assert.equal(historyCalls[0].range,'24h');
- assert.equal(historyCalls[0].id,'rail');
- assert.ok(node('chart').innerHTML.includes('<svg'));
- assert.equal(run('state.series[0].points[0].t'),1760000000);
- assert.equal(node('exportCsv').disabled,false);
- // A failed subsequent read explicitly removes all previously rendered records.
- historyError=new Error('SD read failed');
- await run('loadHistory()');
- assert.equal(node('chart').innerHTML,'');
- assert.equal(run('state.series.length'),0);
- assert.match(node('historyMessage').textContent,/SD read failed/);
- assert.equal(node('exportCsv').disabled,true);
- // Empty results are distinct from an unavailable backend.
- historyError=null;response={points:[],truncated:false};await run('loadHistory()');
- assert.match(node('historyMessage').textContent,/No saved records/);
- response={points:[{t:1760000000,min:1,max:1,avg:1,count:1,tier:0}],truncated:true};await run('loadHistory()');
- assert.match(node('historyMessage').textContent,/response limited/);
- // A fresh numeric value is hidden on elapsed freshness, and on scanner loss.
- run("state.snapshot={status:{connected:1,firmware:'test'},sensors:{moduleId:0,items:[{id:'rpm',label:'Engine RPM',value:'812',unit:'rpm',valid:true,stale:false,ageMs:10,sampleMs:300}]}};state.online=true;state.receivedMs=Date.now();renderLive();");
- assert.match(node('gauges').innerHTML,/812/);
- run('state.receivedMs=Date.now()-25000;renderLive()');
- assert.doesNotMatch(node('gauges').innerHTML,/812/);
- assert.match(node('gauges').innerHTML,/Stale \/ invalid reading/);
- run('state.receivedMs=Date.now();state.online=false;renderLive()');
- assert.doesNotMatch(node('gauges').innerHTML,/812/);
- assert.match(node('scanner').textContent,/Scanner unavailable/);
- // Health states remain independent: ECU disconnected does not remove SD charts.
- run("state.online=true;state.snapshot.status.connected=0;state.health={history:{available:true,storage:'microSD',clock:{valid:true}},sd:{mounted:true,error:''},monitor:{enabled:true}};renderLive()");
- assert.match(node('states').innerHTML,/ECU: disconnected/);
- assert.match(node('states').innerHTML,/SD history: available/);
- assert.match(node('states').innerHTML,/Monitoring: enabled/);
- assert.match(node('states').innerHTML,/Clock: valid/);
- run("state.health.sd.mounted=false;state.health.history.available=false;renderLive()");
- assert.match(node('states').innerHTML,/SD history: unavailable/);
- assert.match(node('states').innerHTML,/Storage: unavailable/);
- // Viewing a page updates only presentation; history requests remain read-only.
- const count=historyCalls.length;run("navigate('modules')");assert.equal(historyCalls.length,count);
- assert.equal(node('modules').hidden,false);assert.equal(node('dashboard').hidden,true);
- assert.equal(run('state.page'),'modules');
- console.log('Pi view: shared SD history, failure/empty/limited states, stale/offline, independent health, read-only navigation passed');
-})().catch(error=>{console.error(error);process.exitCode=1;});
+ run("state.online=true;state.snapshot={status:{connected:0},sensors:{moduleId:0,items:[]}};");await run('loadHistory()');assert.equal(calls.length,2);assert.equal(calls[0].id,'rail');assert.equal(run('state.series[0].points[0].t'),1760000000);assert.equal(node('exportCsv').disabled,false);
+ assert.equal(options.yAxis.length,1);assert(options.yAxis[0].min<100&&options.yAxis[0].max>120,'Saved envelope must fit within the axis');assert(options.series.some(s=>s.type==='custom'));
+ error=Error('Card read failed');await run('loadHistory()');assert.equal(run('state.series.length'),0);assert.equal(node('exportCsv').disabled,true);assert.match(node('chartUnavailable').textContent,/Card read failed/);assert(cleared>0);
+ error=null;response={points:[],truncated:false};await run('loadHistory()');assert.match(node('chartUnavailable').textContent,/No saved records/);
+ run("state.latest.set('0:coolant',{sensor:{id:'coolant',label:'Coolant',value:'84.4',unit:'°C',valid:true,stale:false,ageMs:10,sampleMs:500,state:'neutral'},received:Date.now()});renderLive()");assert.match(node('healthGrid').innerHTML,/84.4/);assert.doesNotMatch(node('healthGrid').innerHTML,/RPM|Vehicle speed/);
+ run("state.latest.get('0:coolant').received=Date.now()-25000;renderLive()");assert.match(node('healthGrid').innerHTML,/25s old/);assert(run('issues().some(i=>i.id===\'fresh\')'));
+ run("state.online=false;renderLive()");assert.doesNotMatch(node('healthGrid').innerHTML,/84.4/);assert.match(node('faultList').innerHTML,/unavailable/);
+ run("state.online=true;state.faults={eventHistoryAvailable:true,modules:[{module:0,baseline:true,codes:[{rawCode:8192,code:'P2000',rawStatus:'E0',description:''}]}],events:[{module:0,type:'BASELINE',fault:{rawCode:8192}}]};renderLive()");assert.equal(run('newFaults().length'),0);
+ run("state.faults.events.push({module:0,type:'NEW',fault:{rawCode:8192}});renderLive()");assert.equal(run('newFaults().length'),1);assert.match(node('alertList').innerHTML,/NEW DTC/);
+ run("state.faults.events.push({module:0,type:'STATUS_CHANGED',fault:{rawCode:8192}})");assert.equal(run('newFaults().length'),0);
+ const before=calls.length;run("navigate('system')");assert.equal(calls.length,before);
+ console.log('Pi production view: real SD records/envelopes, failed/empty history, no RPM/speed, honest freshness, baseline/new/status transitions, offline and read-only navigation PASS');
+})().catch(e=>{console.error(e);process.exitCode=1});

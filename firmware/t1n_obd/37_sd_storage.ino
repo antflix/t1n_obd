@@ -16,7 +16,7 @@ static size_t sdUploadBytes=0;
 static bool sdUploadComplete=false;
 
 bool sdAllowedName(const String &name) {
-  return name=="index.html"||name=="advanced.html"||name=="pi.html"||name=="manifest.json";
+  return name=="index.html"||name=="advanced.html"||name=="pi.html.gz"||name=="manifest.json";
 }
 void sdInitialize() {
   // K-line pins are deliberately excluded from the custom SPI routing.
@@ -39,7 +39,7 @@ String sdStatusJson() {
       +",\"capacityMiB\":"+String((unsigned long)(SD.totalBytes()/1048576ULL))
       +",\"usedMiB\":"+String((unsigned long)(SD.usedBytes()/1048576ULL));
   }
-  const char* names[]={"index.html","advanced.html","pi.html","manifest.json"};
+  const char* names[]={"index.html","advanced.html","pi.html.gz","manifest.json"};
   out+=",\"files\":[";
   for(int i=0;i<4;i++){
     if(i)out+=",";
@@ -67,6 +67,7 @@ bool sdServePage(const char*path) {
   File f=SD.open(path,FILE_READ);
   if(!f||f.isDirectory()){if(f)f.close();return false;}
   web.sendHeader("Cache-Control","no-store");
+  if(String(path).endsWith(".gz"))web.sendHeader("Content-Encoding","gzip");
   web.streamFile(f,"text/html; charset=utf-8");
   f.close();
   return true;

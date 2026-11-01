@@ -229,5 +229,5 @@
     ].map(quote).join(','))));
     return lines.join('\r\n')+'\r\n';
   }
-  return {createClient,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,renderHistorySvg,exportCsv};
+  return {createClient,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,renderHistorySvg,exportCsv};
 });

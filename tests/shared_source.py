@@ -1,5 +1,5 @@
 """Integration contracts: one source for recorded data, assets and sensor enumeration."""
-import importlib.util,pathlib,re,json,hashlib
+import importlib.util,pathlib,re,json,hashlib,gzip
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 def read(name):return (ROOT/name).read_text()
 history=read('firmware/t1n_obd/36_history.ino')
@@ -29,8 +29,8 @@ assert '/api/module/select' not in routes
 spec=importlib.util.spec_from_file_location('package_web',ROOT/'scripts/package_web.py')
 package=importlib.util.module_from_spec(spec);spec.loader.exec_module(package)
 assets=package.assets();manifest=json.loads(assets['www/manifest.json'])
-assert set(assets)=={'www/index.html','www/advanced.html','www/pi.html','www/manifest.json'}
+assert set(assets)=={'www/index.html','www/advanced.html','www/pi.html.gz','www/manifest.json'}
 assert manifest['historySchema']==1
 for name,digest in manifest['sha256'].items():assert hashlib.sha256(assets[name]).hexdigest()==digest
-assert assets['www/pi.html']==(ROOT/'firmware/sdcard/pi.html').read_bytes()
+assert gzip.decompress(assets['www/pi.html.gz'])==(ROOT/'firmware/sdcard/pi_bundle.html').read_bytes()
 print('One SD history source, canonical sensor visitor, matching UI package and read-only module browsing PASS')

@@ -90,13 +90,14 @@ web.on("/t1n-data.js",HTTP_GET,[]{
   web.send_P(200,"application/javascript; charset=utf-8",T1N_SHARED_CLIENT);
 });
 web.on("/pi",HTTP_GET,[]{
-  if(sdServePage("/www/pi.html"))return;
+  if(sdServePage("/www/pi.html.gz"))return;
   web.send(503,"text/html; charset=utf-8","<!doctype html><meta name=viewport content=width=device-width><title>T1N display unavailable</title><h2>Pi display unavailable</h2><p>Mount the microSD card and install the matching dashboard files.</p><p><a href='/'>Open scanner</a></p><script>setTimeout(()=>location.reload(),10000)</script>");
 });
 web.on("/api/sd/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",sdStatusJson());});
 web.on("/api/sd/test",HTTP_POST,[]{String msg;bool ok=sdTestCard(msg);web.send(ok?200:409,"text/plain",msg);});
 web.on("/api/sd/upload",HTTP_POST,sdUploadFinish,sdUploadChunk);
 web.on("/api/sd/file",HTTP_GET,sdServeAssetDownload);
+web.on("/api/monitor/faults",HTTP_GET,monitorFaultsSend);
 web.on("/api/monitor/status",HTTP_GET,[]{
   web.sendHeader("Cache-Control","no-store");
   web.send(200,"application/json",monitorStatusJson());

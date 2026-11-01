@@ -5,3 +5,5 @@ build/
 dist/
 node_modules/
 __pycache__/
+
+firmware/sdcard/pi_bundle.html

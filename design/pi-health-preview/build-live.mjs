@@ -1,0 +1,11 @@
+import {build} from 'esbuild';
+import {readFile,writeFile} from 'node:fs/promises';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+const here=path.dirname(fileURLToPath(import.meta.url));
+const root=path.resolve(here,'../..'),folder=path.join(root,'firmware/sdcard');
+const result=await build({entryPoints:[path.join(folder,'pi_live.js')],nodePaths:[path.join(here,'node_modules')],bundle:true,minify:true,write:false,outdir:'build',format:'iife',target:'chrome100',legalComments:'inline'});
+const js=result.outputFiles.find(f=>f.path.endsWith('.js')).text,css=result.outputFiles.find(f=>f.path.endsWith('.css')).text;
+const template=await readFile(path.join(folder,'pi.html'),'utf8');
+await writeFile(path.join(folder,'pi_bundle.html'),template.replace('/* BUNDLED_CSS */',()=>css).replace('/* BUNDLED_JS */',()=>js.replaceAll('</script','<\\/script')));
+console.log('Built live Pi dashboard: no fixture data or external library requests.');
