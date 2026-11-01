@@ -90,3 +90,22 @@ On the real Pi's 800x480 Chromium, injected native touch events scrolled the
 metric list by 105px without changing selections; the system panel survived
 its next render tick and no JavaScript errors occurred. This verifies browser
 gesture handling on the Pi, not a human finger test. Scanner tab left on Health.
+
+## Physical touchscreen follow-up
+
+The user reported that finger scrolling still failed after the browser tests.
+Actual Pi configuration revealed the missing layer: labwc rc.xml explicitly
+set mouseEmulation="yes" for the ft5x06 touchscreen. The installed labwc-config(5)
+manual confirms this converts touch down/up/motion into mouse events, which
+bypasses native browser touch scrolling. Browser-injected events do not test
+that compositor conversion; the previous test therefore missed the cause.
+
+Changed only mouseEmulation to "no" in
+/home/ant/.config/labwc/rc.xml, retaining the exact device name and DSI-1 mapping.
+Original saved beside it as rc.xml.before-finger-scroll-20261101. Reloaded
+configuration using LABWC_PID=1030 labwc --reconfigure (exit 0); the existing
+labwc and Chromium processes remained running. No driver, kiosk launcher, ESP32
+firmware, diagnostic session or SD files changed. Physical finger confirmation
+requested from the user; do not treat injected browser gestures as that check.
+
+User physically tested the Pi and confirmed: "Yes, scrolling works."
