@@ -3,7 +3,8 @@
 #include <string>
 #include "bounded_json.h"
 static std::string result;
-void sink(const char* s,size_t n,void*){assert(n<=256);result.append(s,n);}
+static size_t chunkLimit=256,maxChunk=0;
+void sink(const char* s,size_t n,void*){assert(n<=chunkLimit);if(n>maxChunk)maxChunk=n;result.append(s,n);}
 int main(){
  BoundedJson json(sink);
  json.raw("{\"items\":[");
@@ -14,5 +15,10 @@ int main(){
   json.raw(",\"value\":");json.number(i*.25);json.raw("}");
  }
  json.raw("],\"invalid\":");json.number(NAN);json.raw("}");json.flush();
- assert(result.size()>8192);std::cout<<result;
+ assert(result.size()>8192);
+ const std::string expected=result;
+ result.clear();chunkLimit=2048;maxChunk=0;
+ SensorJson sensor(sink);sensor.raw(expected.c_str());sensor.flush();
+ assert(result==expected&&maxChunk==2048);
+ std::cout<<result;
 }

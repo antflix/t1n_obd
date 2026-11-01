@@ -27,6 +27,7 @@
 
 #include <WiFi.h>
 #include <esp_system.h>
+#include "bounded_json.h"
 #include <WebServer.h>
 #include <HardwareSerial.h>
 #include <Preferences.h>
@@ -54,8 +55,10 @@ int RX_PIN = 14;
 static const bool TX_DRIVE_LOW_HIGH = false; // TLIN1027 TXD LOW drives dominant
 static const bool RX_HIGH_MEANS_K_HIGH = true;
 
-static const char* FIRMWARE_VERSION = "1.10.30-automatic-cr2-test";
+static const char* FIRMWARE_VERSION = "1.10.33-memory-timing-test";
 WebServer web(80);
+static uint32_t httpLastServiceMs=0,httpMaxServiceMs=0,httpSlowServiceCalls=0;
+static uint32_t sensorResponseCount=0,sensorLastResponseMs=0,sensorMaxResponseMs=0,sensorLastResponseBytes=0;
 HardwareSerial KL(2);
 Preferences prefs;
 
