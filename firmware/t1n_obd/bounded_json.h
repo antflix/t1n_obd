@@ -4,12 +4,12 @@
 #include <stdio.h>
 #include <math.h>
 
-// No heap allocation. The sink receives at most Capacity bytes per call, including
+// No heap allocation. The sink receives at most 256 bytes per call, including
 // when a sensor label contains quotes, control bytes, or non-ASCII UTF-8.
-template <size_t Capacity> class BufferedJson {
+class BoundedJson {
  public:
   using Sink = void (*)(const char*, size_t, void*);
-  BufferedJson(Sink sink, void* context=nullptr): sink_(sink), context_(context) {}
+  BoundedJson(Sink sink, void* context=nullptr): sink_(sink), context_(context) {}
   void flush() { if(used_) { sink_(buffer_,used_,context_); used_=0; } }
   void raw(const char* s) { while(*s) character(*s++); }
   void character(char c) { buffer_[used_++]=c; if(used_==sizeof(buffer_))flush(); }
@@ -28,8 +28,5 @@ template <size_t Capacity> class BufferedJson {
     char b[40];snprintf(b,sizeof(b),"%.8g",value);raw(b);
   }
  private:
-  Sink sink_;void* context_;char buffer_[Capacity];size_t used_=0;
+  Sink sink_;void* context_;char buffer_[256];size_t used_=0;
 };
-
-using BoundedJson = BufferedJson<256>;
-using SensorJson = BufferedJson<2048>;

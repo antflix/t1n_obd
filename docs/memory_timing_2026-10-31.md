@@ -1,23 +1,24 @@
 # 1.10.33 memory and timing repair
 
-Based on 67ce642, the latest shared SD-history / automatic CR2 branch.
+Port the bounded memory fixes from the working 1.10.17-bounded-http-test
+source into 67ce642, the latest shared SD-history / automatic CR2 branch.
 The experimental .31/.32 task/queue architecture is not included.
 
-- Sensors stream through the standard WebServer API in fixed 2,048-byte
-  chunks, without allocating the whole JSON response. History keeps its
-  existing 256-byte encoder buffer to avoid increasing nested stack use.
-- RAM raw logs are capped at 8,192 bytes and activity at 4,096 bytes.
-  Both reserve their capacity at boot and trim before appending.
-- The existing removal of HTTP handling from K-line receive/timing waits
-  is retained. Only the main loop calls web.handleClient().
-- Existing heap/stack/reset diagnostics remain. /api/status adds last/max
-  HTTP service and sensor response duration, slow service call count,
-  sensor response count and byte count. These are observations, not deadlines.
-- /api/wifi adds disconnect count and retains the last disconnect reason and
-  uptime across reconnection. The Wi-Fi callback only writes scalar fields.
+- Reuse the fixed global 2,048-byte sensor packet and four-measurement batches.
+  The full response is never allocated. Preserve the latest moduleId, uptimeMs
+  and one shared freshness snapshot, required by both dashboards.
+- Reuse the working RAM log limits: 16 KiB raw, 8 KiB activity, trimming before
+  growth and reserving buffers at boot.
+- Retain the latest receive/timing isolation: HTTP is only serviced in loop(),
+  never in a K-line receive or handshake timing wait.
+- Reuse sensor request count, maximum duration, slow/failed counts and main-loop
+  heartbeat diagnostics. Existing heap/stack/reset fields remain available.
+- Reuse the working station association/IP/disconnect and AP client counters.
+- Standard WebServer chunked sending remains unchanged; no socket replacement,
+  deadlines, worker tasks or compatibility history fallback is added.
 
-The existing fixture suite passes, including exact JSON equivalence between
-256-byte and 2-KiB encoder chunks for a response over 8 KiB, and the production
-UART regression where nested HTTP makes the previous receive loop miss a reply.
-Firmware size and installation verification are recorded after the build.
-No claim of long-run hardware stability is implied by these checks.
+Checks exercise the actual sender with 500 escaped records, the 2-KiB bound,
+valid JSON on packet overflow, shared API metadata and source timestamps.
+The UART regression and shared SD-history/client checks also pass.
+Build/installation evidence is appended after deployment. These checks do not
+establish long-run hardware stability.

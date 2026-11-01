@@ -20,8 +20,7 @@ for source in [sensors,history]:
 for removed in ['bounded_http.h','http_json.h','http_scanner.h']:
     assert not (ROOT/'firmware/t1n_obd'/removed).exists()
 assert 'httpMetrics' not in sensors
-assert 'using BoundedJson = BufferedJson<256>' in read('firmware/t1n_obd/bounded_json.h')
-assert 'using SensorJson = BufferedJson<2048>' in read('firmware/t1n_obd/bounded_json.h')
+assert 'char buffer_[256]' in read('firmware/t1n_obd/bounded_json.h')
 assert 'sensorsJson' not in sensors and 'String valueJson(' not in sensors
 assert 'template <typename Add> void forEachSensor' in sensors
 assert 'void historyObserveSensors()' in sensors and 'void sensorsSend()' in sensors

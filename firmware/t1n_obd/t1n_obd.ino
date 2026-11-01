@@ -26,9 +26,9 @@
 */
 
 #include "sketch_types.h"
+#include "bounded_json.h"
 #include <WiFi.h>
 #include <esp_system.h>
-#include "bounded_json.h"
 #include <WebServer.h>
 #include <HardwareSerial.h>
 #include <Preferences.h>
@@ -58,8 +58,7 @@ static const bool RX_HIGH_MEANS_K_HIGH = true;
 
 static const char* FIRMWARE_VERSION = "1.10.33-memory-timing-test";
 WebServer web(80);
-static uint32_t httpLastServiceMs=0,httpMaxServiceMs=0,httpSlowServiceCalls=0;
-static uint32_t sensorResponseCount=0,sensorLastResponseMs=0,sensorMaxResponseMs=0,sensorLastResponseBytes=0;
+uint32_t lastMainLoopMs=0;
 HardwareSerial KL(2);
 Preferences prefs;
 

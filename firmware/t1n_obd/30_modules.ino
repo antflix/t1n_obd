@@ -398,37 +398,65 @@ template <typename Add> void forEachSensor(Add add){
 void historyObserveSensors(){
   forEachSensor([](const char *id,const char *,const ValueState &v){historyObserve(id,v);});
 }
-void sensorsWrite(SensorJson &out,uint32_t snapshotMs){
-  out.raw("{\"module\":");out.string(moduleName(activeModule).c_str());
-  out.raw(",\"moduleId\":");out.integer((uint8_t)activeModule);
-  out.raw(",\"uptimeMs\":");out.integer(snapshotMs);out.raw(",\"items\":[");
-  bool first=true;
-  forEachSensor([&](const char *id,const char *label,const ValueState &v){
-    if(!first)out.raw(",");first=false;
-    out.raw("{\"id\":");out.string(id);out.raw(",\"label\":");out.string(label);
-    out.raw(",\"value\":");out.string(v.text.c_str());out.raw(",\"unit\":");out.string(v.unit.c_str());
-    out.raw(",\"valid\":");out.integer(v.valid?1:0);
-    out.raw(",\"sampleMs\":");out.integer(v.updatedMs);
-    out.raw(",\"ageMs\":");out.integer(v.valid?(uint32_t)(snapshotMs-v.updatedMs):0);
-    out.raw(",\"stale\":");out.integer(!v.valid||(uint32_t)(snapshotMs-v.updatedMs)>24000?1:0);
-    out.raw(",\"state\":");
-    String state=activeModule==MOD_ENGINE?engineHealth(id,v,snapshotMs):String(!v.valid||(uint32_t)(snapshotMs-v.updatedMs)>24000?"stale":"neutral");
-    out.string(state.c_str());out.raw(",\"expected\":");
-    String expected=activeModule==MOD_ENGINE?engineExpected(id):String("");
-    out.string(expected.c_str());out.raw("}");
-  });
-  out.raw("]}");
+struct SensorPacket {char data[2048];size_t size=0;bool ok=true;};
+static SensorPacket sensorPacket;
+static uint32_t sensorSnapshotMs=0;
+void sensorPacketSink(const char*data,size_t len,void*ctx){
+  SensorPacket &packet=*(SensorPacket*)ctx;
+  if(!packet.ok)return;
+  if(len>sizeof(packet.data)-packet.size){packet.ok=false;return;}
+  memcpy(packet.data+packet.size,data,len);packet.size+=len;
 }
-void sensorHttpSink(const char *data,size_t length,void*){web.sendContent(data,length);sensorLastResponseBytes+=length;}
+void sensorItemWrite(BoundedJson &out,const char *id,const char *label,const ValueState &v){
+  const uint32_t ms=sensorSnapshotMs;
+  out.raw("{\"id\":");out.string(id);
+  out.raw(",\"label\":");out.string(label);
+  out.raw(",\"value\":");out.string(v.text.c_str());
+  out.raw(",\"unit\":");out.string(v.unit.c_str());
+  out.raw(",\"valid\":");out.integer(v.valid?1:0);
+  out.raw(",\"sampleMs\":");out.integer(v.updatedMs);
+  out.raw(",\"ageMs\":");out.integer(v.valid?(uint32_t)(ms-v.updatedMs):0);
+  out.raw(",\"stale\":");out.integer((!v.valid||(uint32_t)(ms-v.updatedMs)>24000)?1:0);
+  out.raw(",\"state\":");
+  String state=activeModule==MOD_ENGINE?engineHealth(id,v,ms):String((!v.valid||(uint32_t)(ms-v.updatedMs)>24000)?"stale":"neutral");
+  out.string(state.c_str());
+  out.raw(",\"expected\":");
+  String expected=activeModule==MOD_ENGINE?engineExpected(id):String("");
+  out.string(expected.c_str());out.raw("}");
+}
+uint32_t sensorHttpRequests=0,sensorHttpMaxMs=0,sensorHttpSlow=0,sensorHttpFailed=0;
 void sensorsSend(){
-  const uint32_t snapshotMs=millis();
+  const uint32_t started=millis();sensorSnapshotMs=started;
+  ++sensorHttpRequests;
+  const uint8_t module=(uint8_t)activeModule;
+  const String header="{\"module\":\""+jsonEscape(moduleName(activeModule))+"\",\"moduleId\":"+String(module)+",\"uptimeMs\":"+String(started)+",\"items\":[";
   web.sendHeader("Cache-Control","no-store");
   web.setContentLength(CONTENT_LENGTH_UNKNOWN);
   web.send(200,"application/json","");
-  sensorLastResponseBytes=0;
-  SensorJson out(sensorHttpSink);
-  sensorsWrite(out,snapshotMs);out.flush();web.sendContent("");
-  sensorResponseCount++;sensorLastResponseMs=millis()-snapshotMs;
-  if(sensorLastResponseMs>sensorMaxResponseMs)sensorMaxResponseMs=sensorLastResponseMs;
+  web.sendContent(header);
+  size_t cursor=0;
+  bool ok=true;
+  for(;;){
+    sensorPacket.size=0;sensorPacket.ok=true;
+    size_t emitted=0,index=0;
+    BoundedJson out(sensorPacketSink,&sensorPacket);
+    forEachSensor([&](const char *id,const char *label,const ValueState &v){
+      if(index++<cursor||emitted==4)return;
+      if(cursor+emitted)out.raw(",");
+      sensorItemWrite(out,id,label,v);
+      emitted++;
+    });
+    out.flush();
+    if(!sensorPacket.ok||(uint8_t)activeModule!=module){ok=false;break;}
+    if(!emitted)break;
+    web.sendContent(sensorPacket.data,sensorPacket.size);
+    cursor+=emitted;
+  }
+  web.sendContent(ok?"]}": "],\"error\":\"Sensor packet exceeded bound or module changed\"}");
+  web.sendContent("");
+  if(!ok)++sensorHttpFailed;
+  const uint32_t elapsed=millis()-started;
+  if(elapsed>sensorHttpMaxMs)sensorHttpMaxMs=elapsed;
+  if(elapsed>1000)++sensorHttpSlow;
 }
-String moduleStatusJson(){String s="{";s+="\"firmware\":\""+String(FIRMWARE_VERSION)+"\",";s+="\"loopStackMinimumBytes\":"+String(uxTaskGetStackHighWaterMark(nullptr))+",";s+="\"uptimeMs\":"+String(millis())+",\"resetReasonCode\":"+String((int)esp_reset_reason())+",\"freeHeap\":"+String(ESP.getFreeHeap())+",\"minFreeHeap\":"+String(ESP.getMinFreeHeap())+",\"maxAllocHeap\":"+String(ESP.getMaxAllocHeap())+",";s+="\"httpLastServiceMs\":"+String(httpLastServiceMs)+",\"httpMaxServiceMs\":"+String(httpMaxServiceMs)+",\"httpSlowServiceCalls\":"+String(httpSlowServiceCalls)+",\"sensorResponseCount\":"+String(sensorResponseCount)+",\"sensorLastResponseMs\":"+String(sensorLastResponseMs)+",\"sensorMaxResponseMs\":"+String(sensorMaxResponseMs)+",\"sensorLastResponseBytes\":"+String(sensorLastResponseBytes)+",";s+="\"module\":\""+jsonEscape(moduleName(activeModule))+"\",";s+="\"moduleId\":"+String((int)activeModule)+",";s+="\"address\":\"0x"+hex2(activeEcuAddr)+"\",";s+="\"obdPin\":"+String(moduleObdPin(activeModule))+",";int ri=relayIndexForModule(activeModule);s+="\"relay\":"+String(ri>=0?ri+1:0)+",";s+="\"relayGpio\":"+String(ri>=0?RX_PIN:255)+",";s+="\"connected\":"+String(diagnosticSession?1:0)+",";s+="\"polling\":"+String(livePolling?1:0)+",";s+="\"busy\":"+String(busy?1:0)+",";s+="\"status\":\""+jsonEscape(scannerStatus)+"\",";s+="\"error\":\""+jsonEscape(lastError)+"\",";s+="\"variant\":\""+jsonEscape(activeModule==MOD_EGS?egsVariantId:activeModule==MOD_ABS?(absKm20?"ABSR_5_7_KM20":"Unknown"):"")+"\",";s+="\"variantRaw\":\""+jsonEscape(activeModule==MOD_EGS?egsVariantRaw:activeModule==MOD_ABS?absPartId:"")+"\",";s+="\"identRaw\":\""+jsonEscape(activeModule==MOD_EGS?egsIdentRaw:"")+"\",";s+="\"wifi\":\""+jsonEscape(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():WiFi.softAPIP().toString())+"\"";s+="}";return s;}
+String moduleStatusJson(){String s="{";s+="\"firmware\":\""+String(FIRMWARE_VERSION)+"\",";s+="\"loopStackMinimumBytes\":"+String(uxTaskGetStackHighWaterMark(nullptr))+",";s+="\"uptimeMs\":"+String(millis())+",\"resetReasonCode\":"+String((int)esp_reset_reason())+",\"freeHeap\":"+String(ESP.getFreeHeap())+",\"minFreeHeap\":"+String(ESP.getMinFreeHeap())+",\"maxAllocHeap\":"+String(ESP.getMaxAllocHeap())+",";s+="\"sensorHttpRequests\":"+String(sensorHttpRequests)+",\"sensorHttpMaxMs\":"+String(sensorHttpMaxMs)+",\"sensorHttpSlow\":"+String(sensorHttpSlow)+",\"sensorHttpFailed\":"+String(sensorHttpFailed)+",\"loopHeartbeatMs\":"+String(lastMainLoopMs)+",";s+="\"module\":\""+jsonEscape(moduleName(activeModule))+"\",";s+="\"moduleId\":"+String((int)activeModule)+",";s+="\"address\":\"0x"+hex2(activeEcuAddr)+"\",";s+="\"obdPin\":"+String(moduleObdPin(activeModule))+",";int ri=relayIndexForModule(activeModule);s+="\"relay\":"+String(ri>=0?ri+1:0)+",";s+="\"relayGpio\":"+String(ri>=0?RX_PIN:255)+",";s+="\"connected\":"+String(diagnosticSession?1:0)+",";s+="\"polling\":"+String(livePolling?1:0)+",";s+="\"busy\":"+String(busy?1:0)+",";s+="\"status\":\""+jsonEscape(scannerStatus)+"\",";s+="\"error\":\""+jsonEscape(lastError)+"\",";s+="\"variant\":\""+jsonEscape(activeModule==MOD_EGS?egsVariantId:activeModule==MOD_ABS?(absKm20?"ABSR_5_7_KM20":"Unknown"):"")+"\",";s+="\"variantRaw\":\""+jsonEscape(activeModule==MOD_EGS?egsVariantRaw:activeModule==MOD_ABS?absPartId:"")+"\",";s+="\"identRaw\":\""+jsonEscape(activeModule==MOD_EGS?egsIdentRaw:"")+"\",";s+="\"wifi\":\""+jsonEscape(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():WiFi.softAPIP().toString())+"\"";s+="}";return s;}
