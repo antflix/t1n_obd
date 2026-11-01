@@ -62,3 +62,31 @@ WebKit fixtures passed; the compressed-page case also passed in Chromium.
 Physical driving performance and a full ignition-on live-logging soak remain
 separate hardware qualification. The .33 binary and its old SD page remain
 available for rollback.
+
+## Touch scrolling and troubleshooting references
+
+Replaced unconditional status/list DOM replacement with change-only rendering,
+retaining scroll position when content does change. Lists, dialog bodies, the
+metric picker and system details explicitly use native vertical touch panning
+and suppress text selection while swiping. The chart retains its ECharts
+gestures; no custom scrolling engine or ECU/firmware changes were introduced.
+
+The user's three troubleshooting originals are preserved privately in
+/home/ant/t1n-dtc-reference-20261101 with SHA256SUMS, outside the repository.
+The by-code CSV and JSONL each contain 355 procedures; the steps CSV has 2,578
+rows. Future lookup must key on code plus failure variant/procedure, not code
+alone. Before publishing guides, validate extracted code-to-procedure mappings
+and clean OCR/page-header artifacts. The flat steps CSV includes a P1105 row
+whose text mentions an internal ECM/injector P2352 procedure: association needs
+source verification. These documents are reference content, not executable
+scanner actions. Integration is deferred as requested.
+
+Touch update deployed as SD assets only (pi.html.gz 301,489 bytes and matching
+manifest); both readback SHA256 checks passed. No flash or restart. Production
+view tests and Chromium/WebKit browser fixtures passed. Chromium touch tests
+span a render tick, scroll the overflowing fault list and metric choices,
+preserve list position and prevent accidental code opening/checkbox changes.
+On the real Pi's 800x480 Chromium, injected native touch events scrolled the
+metric list by 105px without changing selections; the system panel survived
+its next render tick and no JavaScript errors occurred. This verifies browser
+gesture handling on the Pi, not a human finger test. Scanner tab left on Health.
