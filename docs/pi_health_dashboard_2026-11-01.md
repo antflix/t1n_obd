@@ -36,3 +36,29 @@ Version: 1.10.34-pi-health-test. No changes to diagnostic transport, UART
 ownership, poll/reconnect timing, GPIO mapping, journal formats or RAM log limits.
 The .33 firmware artifact is retained locally for rollback; NVS and logs are
 preserved. Deployment evidence and device checks are appended after installation.
+
+## Installed device verification
+
+Final application image: 1370736 bytes, below the 1,966,080-byte OTA limit.
+SHA-256: 7f6f8d800263513c4afd2fb7d0f2229630b92367e797fee49798fb3c90b0697f.
+USB flash hashes verified. Dashboard/manifest SD readback hashes verified.
+The real Pi loaded the page in about five seconds at 800x480, with all six
+health cards fitting without scrolling. Its 24-hour paired rail chart rendered
+97 saved SD records. Navigation produced no JavaScript errors or diagnostic
+POSTs. The scanner remained responsive with valid sensor/fault JSON.
+CR2 was disconnected before installation and remains in automatic retry;
+ECU connectivity and continuous live logging are not qualified by this UI check.
+NVS, journal data, wiring, kiosk startup, touchscreen setup and the HUD tab were
+preserved. The scanner tab was refreshed and left on Health.
+The first hardware page check caught a duplicate gzip header; the extra
+application header was deleted because standard WebServer.streamFile already
+sets it. The corrected installed build has exactly one gzip header. Compressed
+browser coverage and a source guard were added. Real axis labels were then
+formatted compactly and nonnegative plots retain a nonnegative lower bound;
+exported/source values are unchanged.
+Regression checks: SD storage/recovery, shared client/mobile behavior,
+production sensor/transport and fault-tail API fixtures passed. Chromium and
+WebKit fixtures passed; the compressed-page case also passed in Chromium.
+Physical driving performance and a full ignition-on live-logging soak remain
+separate hardware qualification. The .33 binary and its old SD page remain
+available for rollback.
