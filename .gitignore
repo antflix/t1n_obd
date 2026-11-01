@@ -7,3 +7,5 @@ node_modules/
 __pycache__/
 
 firmware/sdcard/pi_bundle.html
+
+firmware/sdcard/troubleshoot_bundle.html

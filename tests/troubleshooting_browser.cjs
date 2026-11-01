@@ -1,0 +1,44 @@
+'use strict';
+const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+const root=path.resolve(__dirname,'..');
+const file='dtc-0123456789abcdef.json';
+const variants={schemaVersion:1,code:'P0100',sourceSha256:'a'.repeat(64),variants:[{variant:'P0100-LOW SIGNAL',sourceId:'PROC_001',file,stepCount:2,issues:['Association needs source review']},{variant:'P0100-HIGH SIGNAL',sourceId:'PROC_001',file,stepCount:2,issues:[]}]};
+const procedure={schemaVersion:1,sourceId:'PROC_001',verified:false,possibleCauses:['Fixture source cause'],steps:[{number:1,text:'Inspect wiring. Is the connector intact?',sourceText:'Original <source> instructions.\nYes → Go To 2',yes:{target:2,text:'Go To 2'},no:{text:'Test Complete.'}},{number:2,text:'Check the source terminal.',sourceText:'Second original step',yes:{text:'Repair per original source.'},no:{text:'Go To 99',unresolved:true}}]};
+async function test(engine,name){
+ let mode='ok';const requests=[],posts=[],errors=[];
+ const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://fixture');requests.push(url.pathname+url.search);if(req.method!=='GET')posts.push(req.url);
+  if(url.pathname==='/t1n-data.js'){res.setHeader('Content-Type','application/javascript');res.end(fs.readFileSync(path.join(root,'firmware/sdcard/t1n-data.js')));return;}
+  if(url.pathname==='/pi'){res.setHeader('Content-Type','text/html');res.end(fs.readFileSync(path.join(root,'firmware/sdcard/pi_bundle.html')));return;}
+  if(url.pathname==='/api/sd/file'){
+   const asset=url.searchParams.get('name');
+   if(asset==='troubleshoot.html.gz'){res.setHeader('Content-Type','text/html');res.end(fs.readFileSync(path.join(root,'firmware/sdcard/troubleshoot_bundle.html')));return;}
+   res.setHeader('Content-Type','application/json');
+   if(mode==='unavailable'){res.statusCode=503;res.end(JSON.stringify({code:'STORAGE_UNAVAILABLE',error:'Card unavailable'}));return;}
+   res.end(JSON.stringify(asset==='dtc-P0100.json'?variants:mode==='corrupt'?{...procedure,steps:[{...procedure.steps[0],yes:{target:99,text:'Go To 99'}}]}:procedure));return;
+  }
+  const data=url.pathname==='/api/status'?{moduleId:0,connected:0}:url.pathname==='/api/sensors'?{moduleId:0,items:[]}:url.pathname==='/api/history/status'?{available:true,clock:{valid:true}}:url.pathname==='/api/monitor/status'?{enabled:true}:url.pathname==='/api/monitor/faults'?{modules:[{module:0,baseline:true,codes:[{code:'P0100',rawCode:256,rawStatus:'E0',description:'Fixture fault'}]}],events:[],eventHistoryAvailable:true}:{};
+  res.setHeader('Content-Type','application/json');res.end(JSON.stringify(data));
+ });
+ await new Promise(r=>server.listen(0,'127.0.0.1',r));const base='http://127.0.0.1:'+server.address().port;
+ const browser=await engine.launch({headless:true}),page=await browser.newPage({viewport:{width:800,height:480},hasTouch:true});page.on('pageerror',e=>errors.push(e.message));
+ const guideUrl=base+'/api/sd/file?name=troubleshoot.html.gz&module=0&code=P0100';
+ try{
+  await page.goto(guideUrl);await page.waitForSelector('[data-guide-variant]');assert.equal(await page.locator('[data-guide-variant]').count(),2);
+  assert(!requests.some(p=>p.includes(file)),'Do not load a procedure before explicit variant choice');
+  await page.locator('[data-guide-variant="0"]').tap();await page.waitForSelector('[data-guide=start]');assert((await page.locator('#guide').innerText()).includes('Association needs source review'));
+  await page.locator('[data-guide=start]').tap();assert((await page.locator('.guide-step-text').innerText()).includes('Inspect wiring'));
+  await page.locator('[data-guide-answer=yes]').tap();assert((await page.locator('.guide-step-text').innerText()).includes('source terminal'));assert(await page.locator('[data-guide-answer=no]').isDisabled());
+  assert(await page.locator('.guide-actions').evaluate(e=>e.getBoundingClientRect().bottom<=480));
+  await page.reload();await page.locator('[data-guide-variant="0"]').tap();await Promise.all([page.waitForURL(base+'/'),page.locator('[data-guide=exit]').tap()]);await page.goto(guideUrl);await page.locator('[data-guide-variant="0"]').tap();await page.locator('[data-guide=resume]').tap();assert((await page.locator('.guide-step-text').innerText()).includes('source terminal'));
+  await page.locator('[data-guide=back]').tap();await page.locator('[data-guide-answer=no]').tap();assert.equal(await page.locator('.guide-step-text').innerText(),'Test Complete.');
+  await page.locator('[data-guide=full]').tap();assert((await page.locator('.guide-full').innerText()).includes('Original <source> instructions'));assert.equal(await page.locator('.guide-full source').count(),0);
+  await page.setViewportSize({width:375,height:812});assert(await page.evaluate(()=>document.documentElement.scrollWidth<=375));
+  mode='unavailable';await page.reload();await page.waitForFunction(()=>document.body.textContent.includes('Card unavailable'));assert.equal(await page.locator('[data-guide=start]').count(),0);
+  mode='corrupt';await page.reload();await page.locator('[data-guide-variant="0"]').tap();await page.waitForFunction(()=>document.body.textContent.includes('Invalid procedure'));
+  mode='ok';await page.goto(guideUrl.replace('module=0','module=2'));await page.waitForFunction(()=>document.body.textContent.includes('no verified applicability'));
+  await page.setViewportSize({width:800,height:480});await page.goto(base+'/pi');await page.locator('[data-page=faults]').tap();await page.locator('[data-fault]').first().tap();await page.locator('[data-guide-code]').tap();await page.waitForSelector('#guide [data-guide-variant]');await page.locator('[data-guide-variant="0"]').tap();await page.waitForSelector('[data-guide=start]');await page.locator('[data-guide=start]').tap();assert(await page.locator('.guide-heading button').evaluate(e=>e.getBoundingClientRect().width<200),'Save/exit must keep its intrinsic width');assert(await page.locator('.guide-step-footer').evaluate(e=>e.getBoundingClientRect().bottom<405),'Guide controls must fit above persistent navigation');
+  if(process.env.T1N_SCREENSHOT_DIR){fs.mkdirSync(process.env.T1N_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.T1N_SCREENSHOT_DIR,name+'-troubleshooting.png')});}
+  assert.deepEqual(posts,[]);assert.deepEqual(errors,[]);console.log(name+': variant choice, source review, branching/results/back/resume, unresolved/corrupt data, SD failure, module gate, Pi and 375px mobile layout, no POSTs PASS');
+ }finally{await browser.close();await new Promise(r=>server.close(r));}
+}
+if(require.main===module)(async()=>{const{chromium,webkit}=require('playwright');for(const [engine,name] of [[chromium,'Chromium'],[webkit,'WebKit']])await test(engine,name);})().catch(e=>{console.error(e);process.exitCode=1});

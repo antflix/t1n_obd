@@ -15,8 +15,20 @@ static String sdUploadName, sdUploadError;
 static size_t sdUploadBytes=0;
 static bool sdUploadComplete=false;
 
+bool sdGuideName(const String &name) {
+  // Fixed flat filenames only. No directory traversal or access to logger files.
+  if(!name.startsWith("dtc-")||!name.endsWith(".json"))return false;
+  if(name.length()==14){
+    if(name[4]!='P'&&name[4]!='C'&&name[4]!='B'&&name[4]!='U')return false;
+    for(int i=5;i<9;i++)if(!((name[i]>='0'&&name[i]<='9')||(name[i]>='A'&&name[i]<='F')))return false;
+    return true;
+  }
+  if(name.length()!=25)return false;
+  for(int i=4;i<20;i++)if(!((name[i]>='0'&&name[i]<='9')||(name[i]>='a'&&name[i]<='f')))return false;
+  return true;
+}
 bool sdAllowedName(const String &name) {
-  return name=="index.html"||name=="advanced.html"||name=="pi.html.gz"||name=="manifest.json";
+  return name=="index.html"||name=="advanced.html"||name=="pi.html.gz"||name=="troubleshoot.html.gz"||name=="manifest.json"||sdGuideName(name);
 }
 void sdInitialize() {
   // K-line pins are deliberately excluded from the custom SPI routing.
@@ -39,9 +51,9 @@ String sdStatusJson() {
       +",\"capacityMiB\":"+String((unsigned long)(SD.totalBytes()/1048576ULL))
       +",\"usedMiB\":"+String((unsigned long)(SD.usedBytes()/1048576ULL));
   }
-  const char* names[]={"index.html","advanced.html","pi.html.gz","manifest.json"};
+  const char* names[]={"index.html","advanced.html","pi.html.gz","troubleshoot.html.gz","manifest.json"};
   out+=",\"files\":[";
-  for(int i=0;i<4;i++){
+  for(int i=0;i<5;i++){
     if(i)out+=",";
     String name=names[i],path="/www/"+name;
     File file=sdReady?SD.open(path,FILE_READ):File();
@@ -104,7 +116,7 @@ void sdUploadChunk() {
     if(!sdUploadFile)sdUploadError="Cannot create temporary SD file";
   }else if(u.status==UPLOAD_FILE_WRITE){
     if(sdUploadError.length())return;
-    if(sdUploadBytes+u.currentSize>524288){sdUploadError="SD asset exceeds 512 KiB";return;}
+    if(sdUploadBytes+u.currentSize>(sdGuideName(sdUploadName)?131072U:524288U)){sdUploadError="SD asset exceeds size limit";return;}
     if(!sdUploadFile||sdUploadFile.write(u.buf,u.currentSize)!=u.currentSize){
       sdUploadError="microSD write failed";return;
     }
@@ -141,9 +153,10 @@ void sdUploadFinish() {
 void sdServeAssetDownload() {
   String name=web.arg("name");
   if(!sdAllowedName(name)){web.send(400,"text/plain","Unknown SD asset");return;}
-  if(!sdReady){web.send(503,"text/plain",sdLastError);return;}
+  if(!sdReady){web.send(503,"application/json","{\"code\":\"STORAGE_UNAVAILABLE\",\"error\":\"microSD is not mounted\"}");return;}
   File f=SD.open("/www/"+name,FILE_READ);
-  if(!f){web.send(404,"text/plain","SD asset absent");return;}
+  if(!f){web.send(404,"application/json","{\"code\":\"ASSET_NOT_FOUND\",\"error\":\"No SD reference or asset is installed for this name\"}");return;}
+  if(sdGuideName(name)&&f.size()>131072U){f.close();web.send(413,"application/json","{\"code\":\"GUIDE_TOO_LARGE\",\"error\":\"Troubleshooting reference exceeds size limit\"}");return;}
   web.sendHeader("Cache-Control","no-store");
   web.streamFile(f,name.endsWith(".json")?"application/json":"text/html; charset=utf-8");
   f.close();

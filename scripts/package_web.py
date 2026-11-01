@@ -12,6 +12,7 @@ def assets():
         if not match:raise ValueError('Missing page: '+file)
         contents['www/'+name]=match[1].encode()
     contents['www/pi.html.gz']=gzip.compress((ROOT/'firmware/sdcard/pi_bundle.html').read_bytes(),compresslevel=9,mtime=0)
+    contents['www/troubleshoot.html.gz']=gzip.compress((ROOT/'firmware/sdcard/troubleshoot_bundle.html').read_bytes(),compresslevel=9,mtime=0)
     version=re.search(r'FIRMWARE_VERSION\s*=\s*"([^"]+)"',(ROOT/'firmware/t1n_obd/t1n_obd.ino').read_text())[1]
     manifest={'version':version,'historySchema':1,'pinout':{'cs':22,'clk':18,'miso':19,'mosi':17},
               'sha256':{name:hashlib.sha256(data).hexdigest() for name,data in sorted(contents.items())}}

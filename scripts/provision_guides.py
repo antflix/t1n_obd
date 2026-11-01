@@ -1,0 +1,33 @@
+#!/usr/bin/env python3
+"""Upload imported guide JSON through existing SD asset upload/readback checks."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import re
+import provision_sd
+
+
+def main():
+    ap=argparse.ArgumentParser(description=__doc__)
+    ap.add_argument('--base',required=True)
+    ap.add_argument('--folder',required=True,type=Path)
+    args=ap.parse_args()
+    files=sorted(p for p in args.folder.iterdir() if re.fullmatch(r'dtc-(?:[PCBU][0-9A-F]{4}|[a-f0-9]{16})\.json',p.name))
+    if not files:raise SystemExit('No imported guide files')
+    # Content files first, code lookups last: an index never points at a pending upload.
+    files.sort(key=lambda p: (len(p.name)==14,p.name))
+    for p in files:
+        body=p.read_bytes()
+        if len(body)>131072:raise SystemExit('Guide exceeds size bound: '+p.name)
+        data=json.loads(body)
+        if data.get('schemaVersion')!=1:raise SystemExit('Invalid guide schema: '+p.name)
+        if len(p.name)==25 and hashlib.sha256(body).hexdigest()[:16]!=p.name[4:20]:raise SystemExit('Guide checksum differs from filename: '+p.name)
+    for p in files:
+        status=json.loads(provision_sd.request(args.base,'/api/status'))
+        if status['connected'] or status['busy'] or status['polling']:raise SystemExit('Active diagnostics: guide upload stopped without pausing monitoring')
+        provision_sd.upload(args.base,p.name,p.read_bytes())
+    print('Verified guide assets:',len(files))
+
+
+if __name__=='__main__':main()
