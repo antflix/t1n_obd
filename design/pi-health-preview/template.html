@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en" class="dark"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sprinter · Health dashboard preview</title><style>/* BUNDLED_CSS */</style></head>
+<body><div class="preview-toolbar"><div><b>SPRINTER / HEALTH MONITOR</b><span>Interactive design preview · 800 × 480 · example data</span></div><label>Preview scenario <select id="scenario"><option value="attention">Needs attention</option><option value="normal">Normal readings</option><option value="stale">Live data stale</option><option value="offline">Scanner offline</option></select></label></div>
+<div id="frame"><div id="app"><div class="device-shell">
+<header class="topbar"><div class="wordmark"><span class="brand-mark">S<span></span></span><div>SPRINTER<small>VEHICLE HEALTH</small></div></div><div id="connection" class="connection"></div><div class="preview-tag">PREVIEW</div></header>
+<main class="tabs">
+<section id="health" class="tab tab-active"><div id="healthBanner"></div><div id="healthGrid" class="health-grid"></div></section>
+<section id="trends" class="tab"><div class="page-heading"><div><span class="eyebrow">SAVED MEASUREMENTS</span><h1 id="trendTitle">Fuel rail pressure</h1></div><button id="chooseMetric" class="quiet">Measurements <span>⌄</span></button><button id="rangeButton" class="quiet">Last hour</button></div><div class="chart-panel"><div id="chart"></div><div id="chartUnavailable" hidden></div><div class="chart-footer"><span id="chartMeta">Example SD records · UTC · gaps preserved</span><div class="zoom-buttons"><button id="zoomIn" aria-label="Zoom in">+</button><button id="zoomOut" aria-label="Zoom out">−</button><button id="resetZoom">Reset</button></div></div></div></section>
+<section id="alerts" class="tab"><div class="page-heading"><div><span class="eyebrow">VEHICLE & MONITORING</span><h1>Alerts</h1></div><span class="muted">Acknowledgment keeps the event</span></div><div id="alertList" class="list-page"></div></section>
+<section id="faults" class="tab"><div class="page-heading"><div><span class="eyebrow">VERIFIED SCANS & CHANGES</span><h1>Faults</h1></div><span class="muted">Engine / CR2 · EGS</span></div><div id="faultList" class="list-page"></div></section>
+<section id="system" class="tab"><div class="page-heading"><div><span class="eyebrow">SCANNER & MODULES</span><h1>System</h1></div><span class="muted">Monitoring continues independently</span></div><div id="systemGrid" class="system-grid"></div></section>
+</main><nav id="navigation" aria-label="Main navigation"></nav>
+<div class="device-footer"><span>OM612 · T1N</span><span>DESIGN PREVIEW · EXAMPLE DATA</span><span id="footerState">microSD history</span></div>
+</div>
+<div id="detail" class="popup" role="dialog" aria-modal="true" aria-labelledby="detailTitle"><header class="dialog-heading"><div><span id="detailEyebrow" class="eyebrow"></span><h1 id="detailTitle"></h1></div><button id="closeDetail" class="quiet">Close <span>×</span></button></header><div id="detailBody" class="dialog-body"></div></div>
+</div></div>
+<p class="preview-caption">Tap a reading for its saved trend. Explore Alerts and Faults to preview the detail screens. Values, fault placeholders, and alert limits here are examples, not readings or diagnostic advice.</p>
+<script>/* BUNDLED_JS */</script></body></html>

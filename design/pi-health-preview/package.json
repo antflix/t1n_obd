@@ -1,0 +1,9 @@
+{
+  "name": "sprinter-health-dashboard-preview",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "dependencies": { "echarts": "6.1.0", "framework7": "9.3.0" },
+  "devDependencies": { "esbuild": "0.25.12" }
+}

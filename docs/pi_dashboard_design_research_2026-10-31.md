@@ -32,10 +32,10 @@ on selected components. Pin and bundle assets for use without internet.
 ## Proposed screen budget (design targets, not deployed)
 
 28 px status strip + 392 px dashboard content + 60 px bottom navigation = 480 px.
-Dashboard content includes padding: one prominent RPM panel, four companion
-cards (coolant, charging voltage, rail actual/target, boost actual/target), and
-a small secondary strip for speed/transmission information. Use large numeric
-readings and restrained gauges. Aim for 48-56 px touch controls. Main dashboard
+Updated direction, November 1: dashboard content focuses on coolant, oil,
+charging voltage, rail actual/target, boost actual/target and transmission
+temperature. RPM and road speed are excluded because the instrument cluster
+already displays them. Use large numeric readings and restrained decoration. Aim for 48-56 px touch controls. Main dashboard
 requires no vertical scrolling; detail lists can scroll within their page.
 
 History uses most of the content area, with explicit touch controls for range,
@@ -52,3 +52,13 @@ Next implementation: an offline 800 x 480 fixture preview using the selected
 components, then measure chart interaction and update cost on the real Pi
 before replacing its dashboard asset. Firmware and kiosk were not modified
 by this research.
+
+## November 1 health-focused prototype
+
+The user prioritizes vehicle condition, easy navigation, sensor alerts, new DTC
+notifications, code information and eventual verified troubleshooting guidance.
+The prototype in design/pi-health-preview uses Health, Trends, Alerts, Faults
+and System. Its 800 x 480 layout is locally browser-verified and includes
+clearly marked examples and stale/offline states. No scanner or Pi deployment
+was performed. Full persistent alerts and structured DTC detail APIs remain
+backend work; the prototype never pretends those services are live.
