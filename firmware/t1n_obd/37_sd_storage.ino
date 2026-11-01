@@ -67,7 +67,6 @@ bool sdServePage(const char*path) {
   File f=SD.open(path,FILE_READ);
   if(!f||f.isDirectory()){if(f)f.close();return false;}
   web.sendHeader("Cache-Control","no-store");
-  if(String(path).endsWith(".gz"))web.sendHeader("Content-Encoding","gzip");
   web.streamFile(f,"text/html; charset=utf-8");
   f.close();
   return true;

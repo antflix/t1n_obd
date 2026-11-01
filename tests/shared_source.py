@@ -34,3 +34,8 @@ assert manifest['historySchema']==1
 for name,digest in manifest['sha256'].items():assert hashlib.sha256(assets[name]).hexdigest()==digest
 assert gzip.decompress(assets['www/pi.html.gz'])==(ROOT/'firmware/sdcard/pi_bundle.html').read_bytes()
 print('One SD history source, canonical sensor visitor, matching UI package and read-only module browsing PASS')
+
+# WebServer.streamFile already sets gzip from the .gz filename.
+sd=read('firmware/t1n_obd/37_sd_storage.ino')
+serve=sd[sd.index('bool sdServePage('):sd.index('bool sdTestCard(')]
+assert 'Content-Encoding' not in serve

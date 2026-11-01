@@ -1,12 +1,12 @@
 'use strict';
-const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path');
+const assert=require('node:assert/strict'),http=require('node:http'),fs=require('node:fs'),path=require('node:path'),zlib=require('node:zlib');
 const root=path.resolve(__dirname,'..');
 async function testPi(browser,name='Chromium'){
  let mode='normal',posts=[],historyQueries=[];
  const point={t:1793490000,min:920,avg:950,max:970,count:3,tier:0};
  const server=http.createServer((req,res)=>{
   const url=new URL(req.url,'http://fixture');if(req.method!=='GET')posts.push(req.url);
-  if(!url.pathname.startsWith('/api/')){const file=url.pathname==='/t1n-data.js'?'t1n-data.js':'pi_bundle.html';res.setHeader('Content-Type',file.endsWith('.js')?'application/javascript':'text/html');res.end(fs.readFileSync(path.join(root,'firmware/sdcard',file)));return;}
+  if(!url.pathname.startsWith('/api/')){const file=url.pathname==='/t1n-data.js'?'t1n-data.js':'pi_bundle.html';res.setHeader('Content-Type',file.endsWith('.js')?'application/javascript':'text/html');const body=fs.readFileSync(path.join(root,'firmware/sdcard',file));if(file.endsWith('.html')){res.setHeader('Content-Encoding','gzip');res.end(zlib.gzipSync(body));}else res.end(body);return;}
   if(mode==='offline'){res.destroy();return;}
   const sensor=(id,value,unit='°C',state='neutral')=>({id,label:id,value:String(value),unit,valid:1,stale:mode==='stale'?1:0,ageMs:mode==='stale'?40000:10,sampleMs:5000,state});
   let data={},code=200;
