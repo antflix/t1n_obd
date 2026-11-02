@@ -97,3 +97,21 @@ Prepared files are `dist/t1n-1.10.36-subfault-test.bin`,
 `dist/sdcard-1.10.36.zip`, and `dist/dtc-references-1.10.36.zip`.
 `dist/release-1.10.36-manifest.json` records their SHA256 hashes and explicitly
 marks deployment and hardware verification as false.
+
+## Installation, 2026-11-02
+
+With parked conditions confirmed, installed the same prepared application over
+USB on the CP2102-connected ESP32 (20:50:0d:d2:9c:a4). Wi-Fi OTA attempts had
+closed partway through without changing the installed .34 version. The existing
+partition table and active app0 selection were checked; only the application at
+0x10000 was written. Esptool verified its flash hash. NVS, partition layout and
+SD journals were preserved.
+
+The running API now reports `1.10.36-subfault-test`. All five matching SD UI
+assets and all 257 reference JSON files passed SHA256 readback verification.
+SD is mounted with no reported storage error; the fault API reports schema 2.
+The scanner currently has no ECU session, so actual vehicle sub-fault decoding
+remains unverified. Older fault-event rows are explicitly counted as skipped;
+the next successful scan establishes the new snapshot baseline. The local
+release manifest now records deployment and asset verification as complete,
+with vehicle decoding verification still false.
