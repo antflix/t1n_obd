@@ -56,7 +56,7 @@ int RX_PIN = 14;
 static const bool TX_DRIVE_LOW_HIGH = false; // TLIN1027 TXD LOW drives dominant
 static const bool RX_HIGH_MEANS_K_HIGH = true;
 
-static const char* FIRMWARE_VERSION = "1.10.36-subfault-test";
+static const char* FIRMWARE_VERSION = "1.10.37-log-memory-test";
 WebServer web(80);
 uint32_t lastMainLoopMs=0;
 HardwareSerial KL(2);
@@ -196,6 +196,7 @@ String egsVariantRaw = "";
 String egsIdentRaw = "";
 String logText = "";
 String activityLogText = "";
+static const size_t RAW_LOG_BYTES=2048, ACTIVITY_LOG_BYTES=2048;
 
 struct LiveGroup {
   uint8_t id;

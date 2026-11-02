@@ -19,6 +19,7 @@ for test in ['shared_client','fault_client','mobile_view','pi_view']:
 run(sys.executable,'tests/shared_source.py')
 run(sys.executable,'tests/transport_isolation.py')
 run(sys.executable,'tests/sensor_stream.py')
+run(sys.executable,'tests/ram_logs.py')
 run(sys.executable,'tests/automatic_monitor.py')
 run(sys.executable,'tests/fault_api.py')
 run(sys.executable,'tests/dtc_import.py')

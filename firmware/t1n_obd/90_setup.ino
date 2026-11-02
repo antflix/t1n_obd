@@ -78,6 +78,12 @@ String wifiPage(){
 #endif
 
 #include "shared_client_generated.h"
+void sendTextResponse(const String &text){
+  web.setContentLength(text.length());
+  web.send(200,"text/plain; charset=utf-8","");
+  for(size_t at=0;at<text.length();at+=2048)
+    web.sendContent(text.c_str()+at,min((size_t)2048,text.length()-at));
+}
 void setupRoutes(){
  // Automatic monitoring owns the UART, including between connection attempts.
  const char* manualRoutes[]={"/api/monitor/enable","/api/module/read","/api/relay/test","/api/shared-probe/run","/api/shared-probe/timing","/api/module/connect","/api/hzr/fan/status","/api/hzr/fan/on","/api/disconnect","/api/poll/start","/api/poll/stop","/api/dtc/read","/api/test","/api/test/actuator","/api/test/release","/config/save","/config/importlab","/config/defaults","/connect","/disconnect","/poll/start","/poll/stop","/dtc/read","/dtc/clear","/payload"};
@@ -179,9 +185,9 @@ web.on("/api/history/clock",HTTP_POST,[]{
 });
 
 web.on("/sensors",HTTP_GET,[]{sensorsSend();});
-web.on("/api/dtc",HTTP_GET,[]{web.send(200,"text/plain",dtcText);});
-web.on("/api/activity-log",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"text/plain; charset=utf-8",activityLogText);});
-web.on("/api/activity-log.txt",HTTP_GET,[]{web.sendHeader("Content-Disposition","attachment; filename=t1n_scanner_activity_log.txt");web.send(200,"text/plain; charset=utf-8",activityLogText);});
+web.on("/api/dtc",HTTP_GET,[]{sendTextResponse(dtcText);});
+web.on("/api/activity-log",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");sendTextResponse(activityLogText);});
+web.on("/api/activity-log.txt",HTTP_GET,[]{web.sendHeader("Content-Disposition","attachment; filename=t1n_scanner_activity_log.txt");sendTextResponse(activityLogText);});
 web.on("/api/activity-log/clear",HTTP_POST,[]{activityLogText="";activity("Activity log cleared");web.send(200,"text/plain","Cleared");});
 web.on("/api/relay/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",relayDiagnosticsJson());});
 
@@ -193,12 +199,12 @@ web.on("/api/shared-probe/targets",HTTP_GET,[]{web.send(200,"application/json",s
 
  web.on("/api/hzr/fan/state",HTTP_GET,[]{web.send(200,"application/json",hzrFanFeedbackJson());});
 
-web.on("/status",HTTP_GET,[]{web.send(200,"application/json",statusJson());});web.on("/live",HTTP_GET,[]{web.send(200,"application/json",liveJson());});web.on("/dtc",HTTP_GET,[]{web.send(200,"text/plain",dtcText);});web.on("/log",HTTP_GET,[]{web.send(200,"text/plain",logText);});web.on("/api/raw-log.txt",HTTP_GET,[]{web.sendHeader("Content-Disposition","attachment; filename=t1n_scanner_raw_log.txt");web.send(200,"text/plain; charset=utf-8",logText);});web.on("/log/clear",HTTP_POST,[]{logText="";web.send(200,"text/plain","CLEARED");});web.on("/config",HTTP_GET,[]{web.send(200,"application/json",configJson());});
+web.on("/status",HTTP_GET,[]{web.send(200,"application/json",statusJson());});web.on("/live",HTTP_GET,[]{web.send(200,"application/json",liveJson());});web.on("/dtc",HTTP_GET,[]{sendTextResponse(dtcText);});web.on("/log",HTTP_GET,[]{sendTextResponse(logText);});web.on("/api/raw-log.txt",HTTP_GET,[]{web.sendHeader("Content-Disposition","attachment; filename=t1n_scanner_raw_log.txt");sendTextResponse(logText);});web.on("/log/clear",HTTP_POST,[]{logText="";web.send(200,"text/plain","CLEARED");});web.on("/config",HTTP_GET,[]{web.send(200,"application/json",configJson());});
 
 web.on("/api/update-latest",HTTP_POST,[]{if(busy){web.send(409,"text/plain","Scanner busy");return;}activity("Firmware update check/install requested");livePolling=false;diagnosticSession=false;releaseKL();String v,u,sha,r;if(!fetchLatestManifest(v,u,sha,r)){web.send(502,"text/plain","Manifest failed: "+r);return;}bool ok=installFirmwareFromUrl(u,sha,r);web.sendHeader("Connection","close");web.send(ok?200:500,"text/plain",ok?"Installed "+v+". "+r+". Rebooting...":r);if(ok){delay(800);ESP.restart();}});
 web.on("/api/update",HTTP_POST,[]{bool ok=!Update.hasError();web.sendHeader("Connection","close");web.send(ok?200:500,"text/plain",ok?"Firmware installed. Rebooting...":String("Update failed: ")+Update.errorString());if(ok){delay(700);ESP.restart();}},[]{HTTPUpload&up=web.upload();if(up.status==UPLOAD_FILE_START){livePolling=false;diagnosticSession=false;releaseKL();if(!up.filename.endsWith(".bin")){Update.abort();return;}Update.begin(UPDATE_SIZE_UNKNOWN,U_FLASH);}else if(up.status==UPLOAD_FILE_WRITE){if(!Update.hasError())Update.write(up.buf,up.currentSize);}else if(up.status==UPLOAD_FILE_END){if(!Update.hasError())Update.end(true);}else if(up.status==UPLOAD_FILE_ABORTED)Update.abort();});
 }
-void setup(){Serial.begin(115200);logText.reserve(16384);activityLogText.reserve(8192);pinMode(RX_PIN,INPUT);loadAllSettings();applyWifiSettings();initRelayRouting();releaseKL();// Connect the station *before* starting SoftAP. A single-radio ESP32 otherwise
+void setup(){Serial.begin(115200);logText.reserve(RAW_LOG_BYTES);activityLogText.reserve(ACTIVITY_LOG_BYTES);pinMode(RX_PIN,INPUT);loadAllSettings();applyWifiSettings();initRelayRouting();releaseKL();// Connect the station *before* starting SoftAP. A single-radio ESP32 otherwise
 // has to arbitrate channels while authenticating to AntNet.
 WiFi.mode(WIFI_STA);WiFi.setSleep(false);WiFi.onEvent(wifiEventLog);
 WiFi.setAutoReconnect(true);
