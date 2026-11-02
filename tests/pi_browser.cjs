@@ -31,7 +31,7 @@ async function testPi(browser,name='Chromium'){
   assert(await page.locator('#health').evaluate(e=>e.scrollHeight<=e.clientHeight));
   assert(!/RPM|Vehicle speed|PREVIEW|P0XXX/.test(await page.locator('#app').innerText()));
   assert.equal(await page.locator('#healthGrid .health-card').count(),6);
-  await page.locator('[data-page=faults]').tap();await page.waitForSelector('#faultList [data-fault]');assert((await page.locator('#faultList').innerText()).includes('BASELINE'));
+  await page.locator('[data-page=faults]').tap();await page.waitForSelector('#faultList [data-fault]');assert((await page.locator('#faultList').innerText()).includes('Saved fault'));await page.locator('.fault-history>summary').tap();assert((await page.locator('#faultList').innerText()).includes('Present at first scan'));assert(!(await page.locator('#faultList').innerText()).includes('BASELINE'));
   // Stable lists must retain their touch targets across the one-second render tick.
   const original=await page.locator('#faultList [data-fault]').elementHandle();
   await page.waitForTimeout(1200);assert(await original.evaluate(e=>e.isConnected));
