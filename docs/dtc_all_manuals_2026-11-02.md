@@ -1,7 +1,8 @@
 # Four-manual troubleshooting import
 
-Prepared locally on `feat/dtc-all-manuals-20261102` as
-`1.10.38-dtc-library-test`. Not installed. The scanner remains on .37.
+Prepared on `feat/dtc-all-manuals-20261102` as
+`1.10.38-dtc-library-test`. Installed on 2026-11-02; see the installation record
+below. Original staging and test details follow.
 
 The supplied `sprinter_dtc_webapp_package.zip` contains four diagnostic manuals:
 
@@ -83,7 +84,7 @@ Firmware changes only extend the flat SD filename allowlist for library indexes
 and change the version. ECU transport, scheduling, sensor responses, the .37 RAM
 log limits, UART ownership and measurement history are unchanged. The full
 2 MB reference collection is never built into firmware or served as one response.
-One procedure is loaded on demand; the largest generated reference is 33,583
+One procedure is loaded on demand; the largest generated reference is 33,588
 bytes, below the existing 128 KiB SD response limit.
 
 The complete offline regression suite passed. Added tests cover graph targets,
@@ -121,4 +122,43 @@ Install the matching firmware, UI and schema-3 references together when an
 installation is requested. Existing schema-2 references are not silently used
 as substitutes. Provisioning uploads content before indexes, with library root
 last, and verifies readback hashes; it refuses active diagnostic sessions.
-No live firmware, Pi configuration or SD files were changed for this task.
+The preparation stage did not change live firmware, Pi configuration or SD files.
+
+## Installation record — 2026-11-02
+
+Installed at the user's explicit request over the existing CP2102 USB connection.
+Before installation, .37 had uptime 9,207,873 ms (over 2.5 hours), free heap
+89,060 bytes and zero recorded sensor encoding failures. No new van-on state was
+reported; the existing van-off configuration and USB connection remained in use.
+
+All three prepared artifact hashes matched the release manifest. Esptool wrote
+only the application at 0x10000 and verified the flash hash. Partition layout,
+NVS/settings and measurement journals were preserved. The installed API reports
+`1.10.38-dtc-library-test`.
+
+All 336 reference files and five matching UI assets passed SD readback SHA256
+checks. References preceded UI activation, with indexes and library directory
+published after procedure content. The library API reports schema 3, twelve
+module groups and 254 procedures. The fault API retains schema 2 with all seven
+saved engine codes and sub-fault values. Historical storage remains available,
+with zero read/write errors and zero corrupt records reported.
+
+After installation, uptime was 587,904 ms, free heap 89,676 bytes, minimum heap
+52,988 bytes and minimum loop stack 5,120 bytes. Sensor sender maximum was 98 ms,
+with zero slow/failed sensor responses recorded. The engine remains disconnected
+with the van off; active ECU logging stability was not qualified by this upload.
+
+The actual Pi Chromium tab was refreshed and checked through its existing
+debugging connection. Faults -> Browse troubleshooting library displayed all
+twelve groups. The airbag group displayed 22 procedures; the first opened its
+source review with the correct manual filename and PDF pages. The System view
+showed .38. The scanner tab was returned to Health. No procedure answers or
+vehicle actions were initiated, no Pi configuration changed, and the separate
+HUD tab was preserved. Procedure source verification remains distinct from this
+installation/UI verification.
+
+Private installation evidence: `dist/usb-flash-1.10.38.log`,
+`dist/install-assets-1.10.38.log`, `dist/postupload-1.10.38.json`, and
+`dist/pi-verified-1.10.38.json`. The release manifest records deployment and SD
+asset verification as complete. The .37 binary, matching UI bundle and prior
+schema-2 reference bundle remain available locally for rollback.
