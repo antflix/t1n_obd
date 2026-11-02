@@ -16,46 +16,10 @@ String scannerPage(){return R"HTML(<!doctype html><html><head><meta name="viewpo
 <button onclick="setTrendRange('30d')">30 days</button>
 <button onclick="setTrendRange('all')">All</button>
 </div><div id="trendPlot" aria-live="polite" aria-label="Saved microSD history"></div><div id="trendLegend" class="note"></div><div class="note" id="trendFoot"></div><div class="note" id="historyStorage">Checking microSD storage…</div><button onclick="syncHistoryClock()">Set clock from this device</button></div><div id="allCards" class="cards"></div><div class="sectionTitle">ECU diagnostic groups / raw responses</div><div class="note">Raw frames are preserved for every captured group. Unlabelled bytes are displayed without guessing units or physical meaning. Frames below are captured by automatic monitoring.</div><div id="liveGroupCatalog" class="moduleGrid"></div></section>
-<section id="faults" class="view"><div class="sectionTitle">Fault Codes · <span id="faultModule">...</span></div><div class="note">Verified fault scans are refreshed automatically. A failed scan is not an empty fault list.</div><div id="absDtcNote" class="notice" style="display:none">ABS fault-code definitions are available below. The ECU rejected the standard 18 02 FF 00 read request (NRC 12). An Autel fault-screen capture is needed before enabling stored-fault reads. No fault codes have been read or cleared.</div><div id="absFaultLookup" class="module" style="display:none"><b>ABS code lookup (CBF catalog)</b><div class="note">Search a code or description; this is a reference, not a live fault list.</div><input id="absCode" placeholder="C1401 or wheel sensor" oninput="renderAbsFaultLookup()" style="width:100%;max-width:360px;padding:9px;background:var(--panel);border:1px solid var(--line);border-radius:8px;color:inherit;margin:8px 0"><div id="absDtcResult" style="max-height:270px;overflow:auto"></div></div><div id="faultText" class="faultBox">No fault-code read yet.</div><form action="/api/sd/file" method="get" class="module" style="margin-top:10px"><b>Engine troubleshooting references</b><div class="note">Choose the exact failure variant after entering a code. Imported procedures require source verification.</div><input type="hidden" name="name" value="troubleshoot.html.gz"><input type="hidden" name="module" value="0"><div class="actions"><input name="code" aria-label="Engine DTC code" placeholder="P0100" pattern="[PCBU][0-9A-Fa-f]{4}" maxlength="5" required style="width:125px;padding:10px;background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:8px;text-transform:uppercase"><button type="submit">Troubleshoot</button></div></form><div class="note" style="margin-top:8px">Fault clearing and manual commands are unavailable during automatic monitoring.</div></section>
+<section id="faults" class="view"><div class="sectionTitle">Fault Codes · <span id="faultModule">...</span></div><div class="note">Verified fault scans are refreshed automatically. A failed scan is not an empty fault list.</div><div id="faultText">Loading saved fault information…</div><div class="module" style="margin-top:12px"><b>Module code reference</b><div class="note">Reference catalog from microSD. Listed codes do not mean this module has been scanned.</div><div class="actions"><select id="faultFamily" aria-label="Reference module" onchange="loadFaultReference()"></select><input id="faultSearch" aria-label="Search reference" placeholder="Code or description" oninput="renderFaultReference()"></div><div id="faultReference" style="max-height:260px;overflow:auto"></div></div><div class="note" style="margin-top:8px">Fault clearing and manual commands are unavailable during automatic monitoring.</div></section>
 <section id="logs" class="view"><div class="sectionTitle">Diagnostic Activity Log</div><div class="note">Human-readable scanner events. Raw KWP traffic is still available in Advanced.</div><div class="logBtns"><button id="pauseLogBtn" onclick="toggleLog()">Pause</button><button onclick="copyLog()">Copy</button><button onclick="exportLog()">Export .txt</button><button onclick="clearActivityLog()">Clear</button></div><pre id="activityLog" class="faultBox" style="min-height:360px;max-height:65vh;overflow:auto">Loading...</pre></section><a class="footerLink" href="/advanced">Advanced tools, raw terminal, settings & firmware update →</a><div class="tiny" style="text-align:center;margin-top:8px">Diagnostics and recording run automatically.</div></div>
 <script src="/t1n-data.js"></script>
-<script>const absDtcCatalog=`C1000|ABS controller internal
-C1010|Low battery voltage
-C1011|Valve relay or supply
-C1020|CAN initialization/communication
-C1022|CAN participants 210/212/218/240/308/310/312/608
-C1024|CAN participant 408
-C1100|Front-left wheel sensor open circuit
-C1101|Front-right wheel sensor open circuit
-C1102|Rear-left wheel sensor open circuit
-C1103|Rear-right wheel sensor open circuit
-C1104|Front-left wheel sensor implausible
-C1105|Front-right wheel sensor implausible
-C1106|Rear-left wheel sensor implausible
-C1107|Rear-right wheel sensor implausible
-C1200|Brake-light switch
-C1300|Front-left inlet valve
-C1301|Front-left outlet valve
-C1302|Front-right inlet valve
-C1303|Front-right outlet valve
-C1304|Rear-left inlet valve
-C1305|Rear-left outlet valve
-C1306|Rear-right inlet valve
-C1307|Rear-right outlet valve
-C1311|Switchover valve 1
-C1312|Switchover valve 2
-C1313|Shutoff valve 1
-C1314|Shutoff valve 2
-C1401|ABS pump motor relay or motor supply
-C1407|Shutoff EEPROM checksum
-C1408|Pressure sensor
-C1409|Options coding
-C140A|ASG present, AAS missing
-C1410|ASG present, AAS missing
-C1411|Retarder shutoff relay
-C1500|Incorrect tone wheel or tire size
-P0000|Retarder relay (CBF alias, unverified)`.trim().split('\n').map(x=>x.split('|'));
-function renderAbsFaultLookup(){const q=$('absCode').value.trim().toUpperCase(),matches=absDtcCatalog.filter(x=>x.join(' ').toUpperCase().includes(q));$('absDtcResult').innerHTML=matches.length?matches.map(x=>'<div style="padding:5px 0;border-bottom:1px solid var(--line)"><b>'+esc(x[0])+'</b> · '+esc(x[1])+'</div>').join(''):'No matching ABS code';}
+<script>
 const client=T1NData.createClient();
 let S={moduleId:0,connected:0,polling:0},modulesCatalog=[],lastGroupUpdate=0,lastGroupModule=-1,items=[],logPaused=false,
 selectedTrend=null,chartModule=0,multiPicked=[],multiAutoTargets=true,multiStored={},multiFetchedAt=0,multiFetchToken=0,
@@ -232,11 +196,26 @@ function render(){
   $('dot').className='statusDot '+(scannerOnline?'ok':'bad');
   $('pollBadge').textContent=scannerOnline?'ECU '+(pending?'connecting':S.connected?'connected':'disconnected')+' · '+(S.polling?'polling enabled':'polling off'):'ECU status unavailable';
   $('err').textContent=scannerOnline?S.error||'':'';$('sensorError').textContent=sensorError;
-  $('absDtcNote').style.display=S.moduleId===1?'block':'none';$('absFaultLookup').style.display=S.moduleId===1?'block':'none';
-  if(S.moduleId===1&&!$('absDtcResult').textContent)renderAbsFaultLookup();
+
   document.querySelectorAll('[data-module-id]').forEach(x=>x.classList.toggle('active',Number(x.dataset.moduleId)===S.moduleId));
 
 }
+let referenceCatalog=null;
+function renderFaults(data){
+  $('faultText').innerHTML=data.modules.map(m=>'<div class="module"><b>'+esc(['Engine / CR2','ABS','Transmission / EGS','HVAC','Shifter','Cluster'][m.module]||'Module '+m.module)+'</b>'+(!m.baseline?'<p>Fault status unknown: no complete successful scan.</p>':!m.codes.length?'<p>No codes in the last complete scan.</p>':m.codes.map(f=>'<div style="border-top:1px solid var(--line);padding:12px 0"><b>'+esc(f.code)+'</b> · '+esc(f.description)+'<p>'+esc(T1NData.subFaultLabel(f))+'</p><p>'+f.subFaultDescriptions.map(esc).join('<br>')+'</p>'+(f.referenceNotes||[]).map(note=>'<p class=note>'+esc(note)+'</p>').join('')+(f.catalogError?'<p class="error">Catalog unavailable: '+esc(f.catalogError)+'</p>':'')+'<div class="tiny">Raw status '+esc(f.rawStatus)+' · Saved observation '+(m.lastScanEpoch?esc(new Date(m.lastScanEpoch*1000).toISOString()):'UTC unknown')+'</div><a class="footerLink" style="text-align:left" href="/api/sd/file?name=troubleshoot.html.gz&module='+m.module+'&code='+encodeURIComponent(f.code)+'">Troubleshoot this recorded fault →</a></div>').join(''))+'</div>').join('')+(data.invalidRows?'<p class=note>'+data.invalidRows+' older-format or invalid event rows skipped.</p>':'')+(data.error?'<p class="error">'+esc(data.error)+'</p>':'');
+}
+function renderFaultReference(){
+  if(!referenceCatalog)return;
+  const q=$('faultSearch').value.trim().toUpperCase(),rows=referenceCatalog.records.filter(r=>(r.code+' '+r.label+' '+r.meaning).toUpperCase().includes(q));
+  $('faultReference').innerHTML=rows.slice(0,50).map(r=>'<div style="padding:7px 0;border-bottom:1px solid var(--line)"><b>'+esc(r.code)+(r.subFault===null?'':' / '+r.subFault)+'</b> · '+esc(r.label)+'<div class="note">'+esc(r.definitionMeaning||r.meaning)+'</div></div>').join('')+(rows.length>50?'<p>Showing 50 matches. Refine your search.</p>':!rows.length?'<p>No matching reference.</p>':'');
+}
+async function loadFaultReference(){
+  const family=$('faultFamily').value;referenceCatalog=null;$('faultReference').textContent='Loading module reference…';
+  try{const result=await client.faultCatalog(family);if($('faultFamily').value!==family)return;referenceCatalog=result;renderFaultReference();}
+  catch(error){$('faultReference').textContent='Reference unavailable: '+error.message;}
+}
+$('faultFamily').innerHTML=T1NData.catalogFamilies.map(f=>'<option value="'+f+'">'+f.toUpperCase()+'</option>').join('');
+loadFaultReference();
 async function refresh(){
   if(refreshRunning)return;
   refreshRunning=true;clearTimeout(refreshTimer);
@@ -254,7 +233,7 @@ async function refresh(){
     if(Date.now()-historyStorageChecked>15000)await checkHistoryStorage();
     if($('logs').classList.contains('on'))await refreshLog();
     if($('faults').classList.contains('on')){
-      try{const r=await fetch('/api/dtc',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);$('faultText').textContent=await r.text();}
+      try{renderFaults(await client.faults());}
       catch(e){$('faultText').textContent='Fault results unavailable: '+e.message;}
     }
 

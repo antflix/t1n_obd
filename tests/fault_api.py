@@ -12,13 +12,14 @@ fake=r'''
 #include <iostream>
 #include <algorithm>
 #include "bounded_json.h"
+#include "dtc_detail.h"
 class String:public std::string{public:using std::string::string;String()=default;String(const std::string &s):std::string(s){}};
 std::string disk;bool mounted=true,failOpen=false,failRead=false;size_t maxRead=0;
 struct File{bool valid=false;size_t cursor=0;explicit operator bool()const{return valid;}size_t size(){return disk.size();}bool seek(size_t p){cursor=p;return true;}int read(uint8_t *p,size_t n){maxRead=std::max(maxRead,n);assert(n<=2048);if(failRead)return -1;memcpy(p,disk.data()+cursor,n);return n;}void close(){}};
 constexpr int FILE_READ=0,CONTENT_LENGTH_UNKNOWN=-1;
 struct {bool exists(const char*){return !disk.empty();}File open(const char*,int){return File{!failOpen,0};}}SD;
 bool sdCardReady(){return mounted;}
-struct MonModule{bool dtcBaseline=false;uint32_t lastDtcEpoch=0,lastDtcUptimeMs=0;uint8_t dtcCount=0;uint16_t codes[32]={};uint8_t statuses[32]={};}monModules[6];
+struct MonModule{bool dtcBaseline=false;uint32_t lastDtcEpoch=0,lastDtcUptimeMs=0;uint8_t dtcCount=0;uint16_t codes[32]={};uint8_t statuses[32]={};DtcSubFault details[32];}monModules[6];
 String dtcCodeString(uint16_t code){char b[8];snprintf(b,sizeof(b),"P%04X",code);return b;}
 String hex2(uint8_t b){char s[3];snprintf(s,sizeof(s),"%02X",b);return s;}
 String engineKnownDtcDescription(uint16_t){return "Verified engine description";}
@@ -27,10 +28,10 @@ struct {std::string body;void sendHeader(const char*,const char*){}void setConte
 '''
 main=r'''
 int main(){
- monModules[0].dtcBaseline=true;monModules[0].dtcCount=1;monModules[0].codes[0]=0x2017;monModules[0].statuses[0]=0xe0;
- disk="1793490000,1000,0,BASELINE,2017E0\n1793490010,2000,0,NEW,2018E0\nBAD,ROW\n1793490020,3000,2,STATUS_CHANGED,260020\n";
+ monModules[0].dtcBaseline=true;monModules[0].dtcCount=1;monModules[0].codes[0]=0x2017;monModules[0].statuses[0]=0xe0;monModules[0].details[0]={1,4,1,0};
+ disk="1793490000,1000,0,BASELINE,2017E001040100\n1793490010,2000,0,NEW,2018E001020100\nBAD,ROW\n1793490020,3000,2,STATUS_CHANGED,26002002150100\n";
  monitorFaultsSend();std::cout<<web.body<<"\n";
- disk.clear();for(unsigned i=0;i<120;i++)disk+=std::to_string(1793490000+i)+","+std::to_string(i)+",0,NEW,2017E0\n";
+ disk.clear();for(unsigned i=0;i<120;i++)disk+=std::to_string(1793490000+i)+","+std::to_string(i)+",0,NEW,2017E001040100\n";
  disk+="1793499999,1,0,NEW,20";monitorFaultsSend();std::cout<<web.body<<"\n";
  failRead=true;monitorFaultsSend();std::cout<<web.body<<"\n";
  failRead=false;mounted=false;monitorFaultsSend();std::cout<<web.body<<"\n";
@@ -46,6 +47,8 @@ with tempfile.TemporaryDirectory() as folder:
  assert [x['type'] for x in a['events']]==['BASELINE','NEW','STATUS_CHANGED'] and a['invalidRows']==1
  assert a['modules'][0]['baseline'] and a['modules'][0]['codes'][0]['rawCode']==0x2017
  assert a['modules'][1]['baseline'] is False
+ assert a['schemaVersion']==2 and a['modules'][0]['codes'][0]['subFault']['value']==4
+ assert a['events'][2]['fault']['subFault']['value']==21
  assert b['truncated'] and len(b['events'])==32 and b['events'][-1]['epoch']==1793490119
  assert not c['eventHistoryAvailable'] and c['error'] and c['events']==[]
  assert not d['eventHistoryAvailable'] and d['modules'][0]['codes']

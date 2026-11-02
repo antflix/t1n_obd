@@ -13,15 +13,15 @@ def main():
     ap.add_argument('--base',required=True)
     ap.add_argument('--folder',required=True,type=Path)
     args=ap.parse_args()
-    files=sorted(p for p in args.folder.iterdir() if re.fullmatch(r'dtc-(?:[PCBU][0-9A-F]{4}|[a-f0-9]{16})\.json',p.name))
+    files=sorted(p for p in args.folder.iterdir() if re.fullmatch(r'dtc-(?:guide-(?:cr2|cr3|egs|ewm|abs|esp|airbag|alarm|ki|radio|park|wsp|zv|hzr|zhe|zuh)-(?:[PCBU][0-9A-F]{4}|N[0-9A-F]{4}|[0-9A-F]{1,5})|catalog-(?:cr2|cr3|egs|ewm|abs|esp|airbag|alarm|ki|radio|park|wsp|zv|hzr|zhe|zuh)|[a-f0-9]{16})\.json',p.name))
     if not files:raise SystemExit('No imported guide files')
     # Content files first, code lookups last: an index never points at a pending upload.
-    files.sort(key=lambda p: (len(p.name)==14,p.name))
+    files.sort(key=lambda p: (p.name.startswith('dtc-guide-'),p.name))
     for p in files:
         body=p.read_bytes()
         if len(body)>131072:raise SystemExit('Guide exceeds size bound: '+p.name)
         data=json.loads(body)
-        if data.get('schemaVersion')!=1:raise SystemExit('Invalid guide schema: '+p.name)
+        if data.get('schemaVersion')!=(1 if p.name.startswith('dtc-catalog-') else 2):raise SystemExit('Invalid guide schema: '+p.name)
         if len(p.name)==25 and hashlib.sha256(body).hexdigest()[:16]!=p.name[4:20]:raise SystemExit('Guide checksum differs from filename: '+p.name)
     for p in files:
         status=json.loads(provision_sd.request(args.base,'/api/status'))

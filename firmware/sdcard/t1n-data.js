@@ -37,6 +37,37 @@
     });
     Object.freeze(metricCatalog[module]);
   });
+  const faultFamilies=Object.freeze(['cr2','abs','egs','hzr','ewm','ki']);
+  const catalogFamilies=Object.freeze(['cr2','cr3','egs','ewm','abs','esp','airbag','alarm','ki','radio','park','wsp','zv','hzr','zhe','zuh']);
+  function validSubFault(module,sub){
+    const kind=module===0?'cr2-mask':module===2?'egs-symptom':null;
+    return !!sub&&sub.state==='known'&&sub.kind===kind&&Number.isInteger(sub.value)&&sub.value>=0&&sub.value<=255;
+  }
+  function subFaultLabel(fault){
+    const s=fault.subFault;
+    if(!validSubFault(fault.module,s))return 'Sub-fault '+(s?.state||'unknown')+(Number.isInteger(s?.nrc)?' (NRC 0x'+s.nrc.toString(16).toUpperCase()+')':'');
+    return (s.kind==='cr2-mask'?'Failure mask ':'Symptom ')+s.value+' (0x'+s.value.toString(16).toUpperCase().padStart(2,'0')+')';
+  }
+  function matchingGuideIndexes(fault,entries){
+    if(!validSubFault(fault.module,fault.subFault))return null;
+    if(fault.referenceConflict||fault.catalogError)return [];
+    const sub=fault.subFault;
+    return entries.map((entry,index)=>({entry,index})).filter(({entry})=>entry.selector?.verified===true&&entry.selector.kind===sub.kind&&Array.isArray(entry.selector.values)&&entry.selector.values.some(value=>Number.isInteger(value)&&value>=0&&value<=255&&(sub.kind==='cr2-mask'?value>0&&(value&(value-1))===0&&(sub.value&value)===value:sub.value===value))).map(item=>item.index);
+  }
+  function resolveFault(fault,module,catalog){
+    const result={...fault,module,family:faultFamilies[module],description:'',subFaultDescriptions:[],catalogError:'',referenceNotes:[],referenceConflict:false};
+    const records=catalog.records.filter(r=>r.code===fault.code);
+    result.description=[...new Set(records.map(r=>r.label).filter(Boolean))].join(' / ')||'Code not present in this module’s reference catalog';
+    if(validSubFault(module,fault.subFault)){
+      const sub=fault.subFault;
+      const selected=records.filter(r=>r.subFault!==null&&(sub.kind==='cr2-mask'?r.subFault>0&&(sub.value&r.subFault)===r.subFault:r.subFault===sub.value));
+      result.subFaultDescriptions=[...new Set(selected.map(r=>r.definitionMeaning||r.meaning||r.label))];
+      result.referenceNotes=[...new Set(selected.flatMap(r=>r.notes||[]))];
+      result.referenceConflict=selected.some(r=>r.definitionMeaning&&r.meaning&&r.definitionMeaning!==r.meaning&&r.notes?.some(note=>/differs|guide says/i.test(note)));
+      if(!result.subFaultDescriptions.length)result.subFaultDescriptions=['No verified description for the returned sub-fault value'];
+    }
+    return result;
+  }
   function failure(code, message) { return Object.assign(new Error(message), {code}); }
   function yes(value) { return value === true || value === 1; }
   function normalizeSensor(item) {
@@ -90,7 +121,7 @@
   function createClient(options) {
     const opts = options || {}, fetcher = opts.fetchImpl || globalThis.fetch.bind(globalThis);
     const now = opts.now || Date.now, base = (opts.baseUrl || '').replace(/\/$/,'');
-    const cache = new Map(), pending = new Map();
+    const cache = new Map(), pending = new Map(), catalogs = new Map();
     let queue = Promise.resolve(), historyQueue = Promise.resolve(), cacheGeneration = 0;
     function serialize(task) {
       const result = queue.then(task);
@@ -130,6 +161,27 @@
           sensorsError:err.message || 'Sensor readings unavailable',sensorsErrorCode:err.code || 'SENSORS_UNAVAILABLE'};
       }
     }
+    async function faultCatalog(family){
+      if(!catalogFamilies.includes(family))throw failure('INVALID_MODULE','Unsupported fault catalog module');
+      if(catalogs.has(family))return catalogs.get(family);
+      const result=await request('/api/sd/file?name=dtc-catalog-'+family+'.json');
+      if(result.schemaVersion!==1||result.family!==family||!Array.isArray(result.records)||result.records.length>600||result.records.some(r=>typeof r.code!=='string'||typeof r.label!=='string'||typeof r.meaning!=='string'||r.subFault!==null&&(!Number.isInteger(r.subFault)||r.subFault<0||r.subFault>255)))throw failure('INVALID_CATALOG','Invalid module fault catalog');
+      catalogs.set(family,result);return result;
+    }
+    async function faults(){
+      const data=await request('/api/monitor/faults');
+      if(data.schemaVersion!==2||!Array.isArray(data.modules)||!Array.isArray(data.events))throw failure('INVALID_FAULTS','Unsupported fault response');
+      const loaded=new Map();
+      for(const module of new Set([...data.modules.filter(m=>m.codes?.length).map(m=>m.module),...data.events.map(e=>e.module)])){
+        try{loaded.set(module,await faultCatalog(faultFamilies[module]));}
+        catch(error){loaded.set(module,{error:error.message});}
+      }
+      const enrich=(fault,module)=>{
+        const catalog=loaded.get(module);
+        return catalog&&!catalog.error?resolveFault(fault,module,catalog):{...fault,module,family:faultFamilies[module],description:'Description unavailable',subFaultDescriptions:[],referenceNotes:[],referenceConflict:false,catalogError:catalog?.error||'Module catalog unavailable'};
+      };
+      return {...data,modules:data.modules.map(m=>({...m,codes:m.codes.map(f=>({...enrich(f,m.module),scanEpoch:m.lastScanEpoch}))})),events:data.events.map(e=>({...e,fault:enrich(e.fault,e.module)}))};
+    }
     function history(query) {
       const q = {module:Number(query.module),id:String(query.id),range:String(query.range || '24h')};
       if (!Number.isInteger(q.module) || q.module < 0 || q.module > 5 || !/^[a-z0-9_]+$/i.test(q.id) || !['1h','24h','7d','30d','all'].includes(q.range))
@@ -163,7 +215,7 @@
       result.then(() => pending.delete(key),() => pending.delete(key));
       return result.then(clone);
     }
-    return {request,snapshot,history,historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
+    return {request,snapshot,history,faults,faultCatalog,historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
   }
   const escape = value => String(value === undefined ? '' : value).replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const palette = ['#4abfff','#f7ba52','#66dca9','#ed829e','#ae94ff','#e0dc72','#8dd9db','#f29261'];
@@ -229,5 +281,5 @@
     ].map(quote).join(','))));
     return lines.join('\r\n')+'\r\n';
   }
-  return {createClient,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,renderHistorySvg,exportCsv};
+  return {createClient,faultFamilies,catalogFamilies,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,renderHistorySvg,exportCsv};
 });

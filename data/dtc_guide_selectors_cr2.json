@@ -1,0 +1,44 @@
+{
+  "P0100|P0100-MASS AIR FLOW SENSOR SIGNAL VOLTAGE TOO LOW": {
+    "kind": "cr2-mask",
+    "values": [
+      1
+    ],
+    "verified": true
+  },
+  "P1482|P1482-GLOW PLUG MODULE - COMMUNICATION ERROR": {
+    "kind": "cr2-mask",
+    "values": [
+      1
+    ],
+    "verified": true
+  },
+  "P1482|P1482-GLOW PLUG MODULE - EXCESS CURRENT": {
+    "kind": "cr2-mask",
+    "values": [
+      4
+    ],
+    "verified": true
+  },
+  "P1482|P1482-GLOW PLUG MODULE - INTERNAL FAULT": {
+    "kind": "cr2-mask",
+    "values": [
+      2
+    ],
+    "verified": true
+  },
+  "P2009|P2009-WATER IN FUEL SENSOR - WATER IN FUEL": {
+    "kind": "cr2-mask",
+    "values": [
+      128
+    ],
+    "verified": true
+  },
+  "P2009|P2009-WATER IN FUEL SENSOR SIGNAL ERROR": {
+    "kind": "cr2-mask",
+    "values": [
+      128
+    ],
+    "verified": true
+  }
+}

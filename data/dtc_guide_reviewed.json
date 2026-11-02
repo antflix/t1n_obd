@@ -1,0 +1,321 @@
+{
+  "sourceSha256": "918097caec265eab621d47e975ec9730c83ee6940dc6b04478b7160a208062ef",
+  "rows": {
+    "cr3|50|225.0": [
+      "P1630"
+    ],
+    "cr3|52|136.0": [
+      "P2025"
+    ],
+    "cr3|52|330.0": [
+      "P2030"
+    ],
+    "cr3|52|344.0": [
+      "P2030"
+    ],
+    "cr3|54|187.0": [
+      "P2057"
+    ],
+    "cr3|59|104.0": [
+      "P2204"
+    ],
+    "cr3|62|239.0": [
+      "P2330"
+    ],
+    "cr3|68|185.0": [
+      "P2600"
+    ],
+    "cr3|68|199.0": [
+      "P2600"
+    ],
+    "egs|71|231.5": [
+      "P2003"
+    ],
+    "abs|94|125.0": [
+      "C1515",
+      "C1600"
+    ],
+    "esp|98|77.0": [
+      "511B"
+    ],
+    "esp|98|204.5": [
+      "513B"
+    ],
+    "esp|98|305.0": [
+      "515B"
+    ],
+    "esp|98|321.5": [
+      "518D"
+    ],
+    "esp|99|241.5": [
+      "51B2"
+    ],
+    "esp|99|276.0": [
+      "51B3"
+    ],
+    "esp|100|296.0": [
+      "5101"
+    ],
+    "esp|101|66.0": [
+      "51D3"
+    ],
+    "esp|101|102.0": [
+      "51D4"
+    ],
+    "esp|101|115.0": [
+      "51D5"
+    ],
+    "esp|101|173.0": [
+      "51D6"
+    ],
+    "esp|101|197.0": [
+      "51D7"
+    ],
+    "esp|101|270.0": [
+      "51DA"
+    ],
+    "esp|101|294.0": [
+      "51DB"
+    ],
+    "esp|101|309.0": [
+      "51DC"
+    ],
+    "esp|102|238.0": [
+      "51FA"
+    ],
+    "esp|111|210.0": [
+      "551D"
+    ],
+    "ki|129|156.0": [
+      "B1041"
+    ],
+    "hzr|150|253.5": [
+      "B100B"
+    ],
+    "hzr|151|165.0": [
+      "B100D"
+    ]
+  },
+  "corrections": {
+    "abs|94|C1514|None": {
+      "label": "All-wheel-drive steering relief valve",
+      "meaning": "ABS shutoff function blocked."
+    },
+    "abs|94|C1515|None": {
+      "label": "All-wheel-drive coding",
+      "meaning": "Incorrect configuration parameters."
+    },
+    "abs|94|C1600|None": {
+      "label": "ABS hydraulic pump",
+      "meaning": "Pump temperature excessive."
+    },
+    "hzr|152|B100E|None": {
+      "label": "HVAC self-test / general operating conditions",
+      "meaning": "Required operating conditions for the air-conditioning self-test were not met.",
+      "subFault": 15
+    },
+    "cr2|36|P1187|64": {
+      "definitionMeaning": "Rail-pressure regulator output excessive.",
+      "notes": [
+        "The guide wording differs from the CR2 ECU definition; do not infer an RPM threshold from this fault."
+      ]
+    },
+    "cr2|40|P1482|8": {
+      "definitionMeaning": "Glow-controller wiring fault or short to ground.",
+      "notes": [
+        "The guide says short to voltage; the CR2 definition says short to ground. Confirm against the installed controller before following circuit-specific instructions."
+      ]
+    },
+    "cr2|43|P2009|128": {
+      "definitionMeaning": "Fuel-filter water level high or sensor range fault.",
+      "notes": [
+        "The CR2 definition does not distinguish actual water contamination from a sensor range fault with this bit alone."
+      ]
+    },
+    "cr2|39|P1481|1": {
+      "definitionMeaning": "Glow-plug channel 1 indicated; individual identification requires a controller with individual plug monitoring.",
+      "notes": [
+        "Individual glow-plug monitoring capability has not been qualified on this van."
+      ]
+    },
+    "cr2|39|P1481|2": {
+      "definitionMeaning": "Glow-plug channel 2 indicated; individual identification requires a controller with individual plug monitoring.",
+      "notes": [
+        "Individual glow-plug monitoring capability has not been qualified on this van."
+      ]
+    },
+    "cr2|39|P1481|4": {
+      "definitionMeaning": "Glow-plug channel 3 indicated; individual identification requires a controller with individual plug monitoring.",
+      "notes": [
+        "Individual glow-plug monitoring capability has not been qualified on this van."
+      ]
+    },
+    "cr2|39|P1481|8": {
+      "definitionMeaning": "Glow-plug channel 4 indicated; individual identification requires a controller with individual plug monitoring.",
+      "notes": [
+        "Individual glow-plug monitoring capability has not been qualified on this van."
+      ]
+    },
+    "cr2|39|P1481|16": {
+      "definitionMeaning": "Glow-plug channel 5 indicated; individual identification requires a controller with individual plug monitoring.",
+      "notes": [
+        "Individual glow-plug monitoring capability has not been qualified on this van."
+      ]
+    },
+    "cr3|68|266.0|P2025|8": {
+      "code": "P2625"
+    },
+    "egs|81|183.5|P2338|None": {
+      "code": "P233B"
+    },
+    "esp|97|191.0|5100|None": {
+      "code": "510D"
+    },
+    "esp|97|162.0|5108|None": {
+      "code": "510B"
+    },
+    "esp|98|106.0|5110|None": {
+      "code": "511D"
+    },
+    "esp|99|200.5|5180|None": {
+      "code": "51B0"
+    },
+    "esp|100|213.5|5180|None": {
+      "code": "51BD"
+    },
+    "esp|100|320.0|5102|None": {
+      "code": "51D2"
+    },
+    "esp|101|222.0|5108|None": {
+      "code": "51D8"
+    },
+    "esp|101|236.0|5109|None": {
+      "code": "51D9"
+    },
+    "esp|101|359.0|5100|None": {
+      "code": "51DD"
+    },
+    "esp|110|189.0|5508|None": {
+      "code": "550B"
+    },
+    "esp|111|162.0|5518|None": {
+      "code": "551B"
+    }
+  },
+  "egsSymptoms": {
+    "P2000": 58,
+    "P2001": 60,
+    "P2002": 59,
+    "P2003": 61,
+    "P2004": 57,
+    "P2005": 62,
+    "P2006": 66,
+    "P2007": 67,
+    "P2008": 63,
+    "P200A": 65,
+    "P200B": 68,
+    "P200C": 69,
+    "P2010": 48,
+    "P2011": 47,
+    "P2012": 46,
+    "P2013": 56,
+    "P2030": 107,
+    "P2100": 2,
+    "P2101": 71,
+    "P2102": 3,
+    "P2103": 72,
+    "P2104": 4,
+    "P2105": 73,
+    "P2106": 5,
+    "P2107": 6,
+    "P2108": 7,
+    "P2109": 8,
+    "P210A": 9,
+    "P2200": 12,
+    "P2203": 13,
+    "P2206": 16,
+    "P2207": 1,
+    "P220A": 14,
+    "P220B": 15,
+    "P2210": 17,
+    "P2211": 18,
+    "P2212": 76,
+    "P2220": 20,
+    "P2221": 74,
+    "P2222": 75,
+    "P2226": 79,
+    "P2300": 37,
+    "P2301": 45,
+    "P2310": 38,
+    "P2311": 39,
+    "P2312": 36,
+    "P2313": 34,
+    "P2314": 30,
+    "P2315": 35,
+    "P2316": 40,
+    "P2317": 41,
+    "P2318": 104,
+    "P2322": 111,
+    "P2323": 112,
+    "P2330": 81,
+    "P2331": 82,
+    "P2332": 83,
+    "P2333": 80,
+    "P2334": 84,
+    "P2335": 85,
+    "P2336": 86,
+    "P2337": 87,
+    "P2338": 105,
+    "P233B": 114,
+    "P233C": 115,
+    "P2400": 22,
+    "P2401": 23,
+    "P2402": 24,
+    "P2403": 25,
+    "P2404": 33,
+    "P2405": 26,
+    "P2406": 27,
+    "P2407": 32,
+    "P2408": 29,
+    "P2409": 31,
+    "P240A": 28,
+    "P240B": 43,
+    "P240C": 42,
+    "P240D": 44,
+    "P2415": 91,
+    "P2418": 90,
+    "P2430": 98,
+    "P2440": 70,
+    "P2450": 116,
+    "P2451": 118,
+    "P2452": 120,
+    "P2460": 88,
+    "P2500": 50,
+    "P2501": 49,
+    "P2502": 51,
+    "P2503": 55,
+    "P2507": 15,
+    "P2508": 99,
+    "P2510": 52,
+    "P2511": 53,
+    "P2512": 113,
+    "P2520": 54,
+    "P2560": 51,
+    "P2561": 100,
+    "P2562": 101,
+    "P2563": 102,
+    "P2564": 103,
+    "P2600": 21,
+    "P2601": 19,
+    "P2602": 10,
+    "P2603": 11,
+    "P260E": 11,
+    "P260F": 106
+  },
+  "egsDefinitionSha256": "26d1af9fe229a97befdd86083d3423d7fb1b833482d501975988a9fe736041c7",
+  "ignored": {
+    "cr3|54|ieee)": "Second-pass OCR recognized table marks as a hexadecimal code; original row is retained.",
+    "egs|71|P2008": "Second-pass OCR duplicate; original code row is retained.",
+    "esp|96|3500": "Vehicle model in introductory text, outside the code table."
+  }
+}

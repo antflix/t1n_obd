@@ -14,6 +14,7 @@ program=r'''
 #include <functional>
 #include <iostream>
 #include "FS.h"
+#include "dtc_detail.h"
 enum ModuleId:uint8_t {MOD_ENGINE=0,MOD_ABS=1,MOD_EGS=2,MOD_HZR=3,MOD_EWM=4,MOD_KI=5};
 uint32_t ticks=0;uint32_t millis(){return ticks;}
 bool busy=false,hzrFanOverrideActive=false,diagnosticSession=false,livePolling=false,respond=false;
@@ -27,6 +28,7 @@ void monitorLog(const String&,ModuleId,const String&){}
 void disconnectCurrentModule(){diagnosticSession=false;livePolling=false;}
 bool connectModule(ModuleId m){connections.push_back(m);activeModule=m;
  diagnosticSession=livePolling=respond;lastError=respond?"":"No ECU reply";return respond;}
+void dtcDetailBeginSession(uint8_t){}
 bool readDTCs(){ticks+=10;return true;}
 void monitorStart(ModuleId);
 '''+monitor[a:b]+r'''
@@ -88,7 +90,7 @@ int main(){
 '''
 with tempfile.TemporaryDirectory(prefix='t1n-auto-monitor-') as temp:
     src=pathlib.Path(temp)/'monitor.cpp';binary=pathlib.Path(temp)/'monitor';src.write_text(program)
-    subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-I'+str(ROOT/'tests/fakes'),str(src),'-o',str(binary)],check=True)
+    subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-I'+str(ROOT/'tests/fakes'),'-I'+str(ROOT/'firmware/t1n_obd'),str(src),'-o',str(binary)],check=True)
     subprocess.run([str(binary)],check=True)
 for obsolete in ['monitorManualOverride','monitorManualHold','monHoldUntil','monEnabled','monAbsDue']:
     assert obsolete not in monitor,obsolete

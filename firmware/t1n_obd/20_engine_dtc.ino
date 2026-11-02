@@ -90,11 +90,6 @@ void engineLivePollTick(){if(!livePolling||!diagnosticSession||busy)return;if((i
 
 String dtcCodeString(uint16_t raw){const char kinds[4]={'P','C','B','U'};char out[7];char kind=kinds[(raw>>14)&3];uint8_t d1=(raw>>12)&3;uint16_t rest=raw&0x0FFF;sprintf(out,"%c%1X%03X",kind,d1,rest);return String(out);}
 String dtcStatusText(uint8_t s){uint8_t storage=(s>>5)&3;String st;if(storage==0)st="not detected";else if(storage==1)st="stored / not currently present";else if(storage==2)st="pending/implementation-specific";else st="active/stored";st+=(s&0x10)?", test incomplete":", test complete";if(s&0x80)st+=", warning requested";return st;}
-// T1N Sprinter DTC P-code list. Entries with several manufacturer variants
-// use a broad category: the 2-byte DTC alone cannot identify the exact variant.
-// Source: https://sprinter-rv.com/wp-content/uploads/2010/09/T1N_Sprinter_DTC-P-Code-List1.pdf
-String engineKnownDtcDescription(uint16_t code){switch(code){case 0x1105:return "Atmospheric pressure sensor: signal voltage fault";case 0x1222:return "Accelerator pedal position sensor 1: plausibility or voltage fault";case 0x1234:return "Accelerator pedal position sensor 2: plausibility or voltage fault";case 0x1482:return "Glow plug control module: communication, timer, overcurrent, or internal fault";case 0x1610:return "Engine control relay switching timing fault";case 0x1611:return "Sensor supply 1 voltage too high or too low";case 0x1612:return "Ignition voltage error";case 0x1615:return "ECM supply voltage too high or too low";case 0x1630:return "Immobilizer fault";case 0x2008:return "Fuel pressure sensor signal voltage fault";case 0x2009:return "Water-in-fuel sensor: water detected or signal error";case 0x2011:return "Mass air flow: measured air mass too low";case 0x2017:return "Fuel rail pressure too low";case 0x2018:return "Fuel rail pressure too high";case 0x2025:return "Intake pressure sensor: plausibility or signal voltage fault";case 0x2040:return "Engine oil level sensor: invalid level or out of range";case 0x2041:return "Engine oil quality sensor: quality or plausibility fault";case 0x2042:return "Water contamination reported by engine oil sensor";case 0x2043:return "Camshaft position sensor circuit: open/short fault";case 0x2045:return "Crankshaft position sensor: missing or implausible signal";case 0x2066:return "Mass air flow: implausibly high or low";case 0x2067:return "Mass air flow circuit: open, short, or voltage fault";case 0x2100:return "Fuel pump relay circuit: open, short, or excess current";case 0x2112:return "Boost pressure servo motor: open circuit or excess current";case 0x2132:return "Glow plug control module circuit fault";case 0x2133:return "Glow plug failure: cylinder 1";case 0x2134:return "Glow plug failure: cylinder 2";case 0x2135:return "Glow plug failure: cylinder 3";case 0x2136:return "Glow plug failure: cylinder 4";case 0x2137:return "Glow plug failure: cylinder 5";case 0x2201:return "Immobilizer CAN message error";case 0x2203:return "ABS torque reduction CAN message fault or implausibility";case 0x2204:return "Transmission torque reduction CAN message fault";case 0x2208:return "ABS brake signal CAN message implausible";case 0x2209:return "Missing or incorrect ABS CAN message";case 0x2210:return "Electronic selector module CAN message missing or incorrect";case 0x2243:return "No message received from immobilizer/SKREEM";case 0x0105:return "Boost pressure sensor: plausibility, voltage, or CAN signal fault";case 0x0110:return "Intake air temperature sensor: signal voltage fault";case 0x0115:return "Coolant temperature sensor: signal/plausibility fault";case 0x0180:return "Fuel temperature sensor: signal voltage fault";case 0x0190:return "Fuel pressure sensor circuit: signal voltage fault";case 0x0201:return "Cylinder 1 injector circuit: open, short, or excess current";case 0x0202:return "Cylinder 2 injector circuit: open, short, or excess current";case 0x0203:return "Cylinder 3 injector circuit: open, short, or excess current";case 0x0204:return "Cylinder 4 injector circuit: open, short, or excess current";case 0x0205:return "Cylinder 5 injector circuit: open, short, or excess current";case 0x0500:return "Wheel speed signal plausibility from ABS over CAN";case 0x0600:return "CAN data bus circuit fault";default:return "";}}
-String egsKnownDtcDescription(uint16_t code){switch(code){case 0x2600:return"Terminal 87 supply voltage undervoltage";case 0x2316:return"CAN communication with A/C disturbed";case 0x2315:return"CAN communication with instrument cluster disturbed";default:return"";}}
 String egsEnvActualGear(uint8_t x){switch(x&0x0F){case 0:return"N";case 1:return"1";case 2:return"2";case 3:return"3";case 4:return"4";case 5:return"5";case 11:return"R";case 12:return"R2";case 13:return"P";case 14:return"Free";case 15:return"Implausible";default:return"Raw "+String(x&0x0F);}}
 String egsEnvTargetGear(uint8_t x){switch(x&0xF0){case 0x00:return"N";case 0x10:return"1";case 0x20:return"2";case 0x30:return"3";case 0x40:return"4";case 0x50:return"5";case 0xB0:return"R";case 0xC0:return"R2";case 0xD0:return"P";case 0xE0:return"Shift abort";case 0xF0:return"Implausible";default:return"Raw 0x"+hex2(x&0xF0);}}
 String egsEnvSelector(uint8_t x){switch(x){case 0:return"N/A";case 1:return"1";case 2:return"2";case 3:return"3";case 4:return"4";case 5:return"D";case 6:return"N";case 7:return"R";case 8:return"P";case 9:return"+";case 10:return"-";case 11:return"N-D";case 12:return"R-N";case 13:return"P-R";case 15:return"Implausible";default:return"Raw "+String(x);}}
@@ -123,39 +118,80 @@ String decodeEgsEnvironment(const uint8_t*p,size_t pn){
   if(history!=0)addFrame("Last occurrence",31,33,35,36,37,38,40,41,43);
   return s;
 }
-bool readEgsDtcEnvironment(uint16_t code,String&out){
-  uint8_t req[3]={0x17,(uint8_t)(code>>8),(uint8_t)code},r[256];size_t rn=0;busy=true;bool ok=sendKwpPayload(req,sizeof(req),r,rn,1000);busy=false;
-  if(!ok){out+="  Environment read failed: "+lastError+"\n";return false;}
-  const uint8_t*p=nullptr;size_t pn=0;if(!responsePayload(r,rn,p,pn)){out+="  Environment response invalid.\n";return false;}
-  if(pn>=3&&p[0]==0x7F){out+="  Environment negative response: NRC "+hex2(p[2])+"\n";return false;}
-  if(pn<5||p[0]!=0x57||p[1]!=0x01||p[2]!=(uint8_t)(code>>8)||p[3]!=(uint8_t)code){out+="  Unexpected environment response: "+bytesHex(r,rn)+"\n";return false;}
-  out+=decodeEgsEnvironment(p,pn);return true;
+// One optional detail transaction per scheduler slot. No detail reads in GETs.
+static bool dtcTextTruncated=false;
+static uint8_t dtcUnsupportedService[6]={};
+void dtcDetailBeginSession(uint8_t module){if(module<6)dtcUnsupportedService[module]=0;}
+static struct {
+  bool pending=false; uint8_t module=0,count=0,index=0;
+  uint32_t due=0; uint16_t codes[32]={}; uint8_t statuses[32]={};
+  DtcSubFault details[32];
+} dtcScan;
+void finishDtcScan(){
+  if(!dtcScan.pending)return;
+  monitorDtcSnapshot(dtcScan.module,dtcScan.codes,dtcScan.statuses,dtcScan.count,dtcScan.details);
+  dtcScan.pending=false;
+}
+void dtcDetailTick(){
+  if(!dtcScan.pending)return;
+  if(!diagnosticSession||(uint8_t)activeModule!=dtcScan.module){finishDtcScan();return;}
+  if(busy||(int32_t)(millis()-dtcScan.due)<0||(int32_t)(millis()-nextPollMs)<0)return;
+  uint8_t i=dtcScan.index;uint16_t code=dtcScan.codes[i];
+  uint8_t req[]={0x17,(uint8_t)(code>>8),(uint8_t)code},frame[256];size_t size=0;
+  busy=true;bool ok=sendKwpPayload(req,sizeof(req),frame,size,1000);busy=false;
+  const uint8_t *payload=nullptr;size_t length=0;
+  if(ok)ok=responsePayload(frame,size,payload,length);
+  DtcSubFault value=decodeDtcSubFault(dtcScan.module,code,ok?payload:nullptr,ok?length:0);
+  dtcScan.details[i]=value;
+  String line="\n"+dtcCodeString(code)+" sub-fault: ";
+  if(value.state==DTC_DETAIL_OK){
+    line+=(value.kind==DTC_CR2_MASK?"CR2 mask ":"EGS symptom ")+String(value.value)+" (0x"+hex2(value.value)+")\n";
+    if(dtcScan.module==2)line+=decodeEgsEnvironment(payload,length);
+  }else line+=String(value.state==DTC_DETAIL_UNSUPPORTED?"unsupported":"unavailable")+(value.nrc?"; NRC "+hex2(value.nrc):"")+"\n";
+  // Preserve the existing raw/environment view without an unbounded scan String.
+  if(!dtcTextTruncated&&dtcText.length()+line.length()<=8000)dtcText+=line;
+  else if(!dtcTextTruncated){dtcText+="\nFurther environment text omitted; all sub-fault values remain in the structured fault API.\n";dtcTextTruncated=true;}
+  dtcScan.index++;
+  if(value.nrc==0x11||value.nrc==0x12){
+    dtcUnsupportedService[dtcScan.module]=value.nrc;
+    for(uint8_t j=dtcScan.index;j<dtcScan.count;j++)dtcScan.details[j]=value;
+    dtcScan.index=dtcScan.count;
+  }
+  nextPollMs=millis()+cfg.pollIntervalMs;
+  dtcScan.due=nextPollMs+cfg.pollIntervalMs;
+  if(dtcScan.index>=dtcScan.count)finishDtcScan();
 }
 bool readDTCs(){
+  if(dtcScan.pending)finishDtcScan();
   if(activeModule==MOD_ABS){dtcText="ABS DTC definitions are loaded, but the ABSBR901 CBF did not expose a verified fault-read request. No unverified command will be sent.";return false;}
+  if(activeModule!=MOD_ENGINE&&activeModule!=MOD_EGS){dtcText="DTC service is not qualified for this module.";return false;}
   if(!diagnosticSession){dtcText="Not connected.";return false;}
-  uint8_t payload[64];size_t plen=0;
-  if(activeModule==MOD_EGS){payload[0]=0x18;payload[1]=0x02;payload[2]=0xFF;payload[3]=0x00;plen=4;logx("EGS DTC summary request from AP200 capture: 18 02 FF 00");}
-  else if(!parseHexString(cfg.dtcReadPayload,payload,plen,sizeof(payload))){dtcText="Invalid DTC read payload setting.";return false;}
+  // Only the two verified read-only summary requests are allowed here.
+  const uint8_t payload[]={0x18,0x02,(uint8_t)(activeModule==MOD_EGS?0xFF:0x00),0x00};
+  const size_t plen=sizeof(payload);
   uint8_t r[256];size_t rn=0;busy=true;bool ok=sendKwpPayload(payload,plen,r,rn,900);busy=false;if(!ok){dtcText="DTC read failed: "+lastError+"\nRAW: "+lastRxHex;return false;}
   const uint8_t*p=nullptr;size_t pn=0;if(!responsePayload(r,rn,p,pn)){dtcText="Invalid KWP DTC response.";return false;}
   if(pn>=3&&p[0]==0x7F){dtcText="ECU negative response to service "+hex2(p[1])+": NRC "+hex2(p[2])+"\nRAW: "+bytesHex(r,rn);return false;}
   uint8_t expected=(uint8_t)(payload[0]+0x40);if(pn<1||p[0]!=expected){dtcText="Unexpected DTC response. Expected positive service "+hex2(expected)+".\nRAW: "+bytesHex(r,rn);return false;}
-  if(payload[0]!=0x18){dtcText="Positive response received, but built-in DTC parser only decodes service 18.\nRAW: "+bytesHex(r,rn);return true;}
   if(pn<2){dtcText="Service 18 response too short.\nRAW: "+bytesHex(r,rn);return false;}
-  uint8_t count=p[1];String out="Reported DTC count: "+String(count)+"\n";size_t pos=2;int parsed=0;uint16_t codes[32];uint8_t statuses[32];int stored=0;
-  while(pos+2<pn&&parsed<count&&stored<32){uint16_t code=((uint16_t)p[pos]<<8)|p[pos+1];uint8_t status=p[pos+2];codes[stored]=code;statuses[stored]=status;stored++;String desc=activeModule==MOD_EGS?egsKnownDtcDescription(code):engineKnownDtcDescription(code);out+=dtcCodeString(code)+"  raw="+hex2(p[pos])+hex2(p[pos+1])+"  status="+hex2(status);if(activeModule!=MOD_EGS)out+="  "+dtcStatusText(status);else out+="  (raw EGS status; bit meaning not yet source-validated)";if(desc.length())out+="\n  Meaning: "+desc+"\n  Note: exact failure variant may require ECU-specific subcode";else out+="\n  Meaning: no verified description in local catalog";out+="\n";pos+=3;parsed++;}
+  uint8_t count=p[1];if(count>32||pn!=2U+3U*count){dtcText="DTC response incomplete or oversized; previous snapshot retained.";return false;}String out="Reported DTC count: "+String(count)+"\n";size_t pos=2;int parsed=0;uint16_t codes[32];uint8_t statuses[32];int stored=0;
+  while(pos+2<pn&&parsed<count&&stored<32){uint16_t code=((uint16_t)p[pos]<<8)|p[pos+1];uint8_t status=p[pos+2];for(uint8_t i=0;i<stored;i++)if(codes[i]==code){dtcText="Duplicate DTC in summary; previous snapshot retained.";return false;}codes[stored]=code;statuses[stored]=status;stored++;out+=dtcCodeString(code)+"  raw="+hex2(p[pos])+hex2(p[pos+1])+"  status="+hex2(status);if(activeModule!=MOD_EGS)out+="  "+dtcStatusText(status);else out+="  (raw EGS status; bit meaning not yet source-validated)";out+="\n";pos+=3;parsed++;}
   if(count>32 || parsed!=count){
     dtcText="DTC response incomplete or exceeds 32 entries; previous snapshot retained.";
     return false;
   }
   // A success is different from a communications failure. Only validated,
   // complete snapshots participate in NEW/CLEARED/status-transition tracking.
-  monitorDtcSnapshot((uint8_t)activeModule,codes,statuses,(uint8_t)stored);
+  dtcScan.module=(uint8_t)activeModule;dtcScan.count=(uint8_t)stored;dtcScan.index=0;
+  for(uint8_t i=0;i<stored;i++){
+    dtcScan.codes[i]=codes[i];dtcScan.statuses[i]=statuses[i];dtcScan.details[i]=DtcSubFault{};
+    if(dtcUnsupportedService[dtcScan.module])dtcScan.details[i]={0,0,DTC_DETAIL_UNSUPPORTED,dtcUnsupportedService[dtcScan.module]};
+  }
+  dtcScan.pending=true;dtcScan.due=millis()+cfg.pollIntervalMs;
   if(count==0)out+="No stored DTCs reported.\n";
   out+="Summary RAW: "+bytesHex(r,rn)+"\n";
-  if(activeModule==MOD_EGS&&stored){out+="\n=== EGS52 environment records (AP200 service 17) ===\n";for(int i=0;i<stored;i++){out+="\n"+dtcCodeString(codes[i])+" status="+hex2(statuses[i])+"\n";readEgsDtcEnvironment(codes[i],out);}}
-  dtcText=out;return true;
+  if(stored)out+=dtcUnsupportedService[dtcScan.module]?"\nDetailed sub-fault service unsupported in this session; live readings continue.\n":"\nDetailed sub-fault reads are being scheduled between live requests.\n";
+  dtcText=out;dtcTextTruncated=false;if(!stored||dtcUnsupportedService[dtcScan.module])finishDtcScan();return true;
 }
 
 bool parseHexString(String s,uint8_t*out,size_t&n,size_t maxn){s.replace(","," ");s.replace("-"," ");s.trim();n=0;int p=0;while(p<(int)s.length()&&n<maxn){while(p<(int)s.length()&&s[p]==' ')p++;if(p>=(int)s.length())break;int e=s.indexOf(' ',p);if(e<0)e=s.length();String t=s.substring(p,e);char*ep;long v=strtol(t.c_str(),&ep,16);if(*ep||v<0||v>255)return false;out[n++]=(uint8_t)v;p=e+1;}return n>0;}

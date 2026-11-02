@@ -14,7 +14,8 @@ async function testPi(browser,name='Chromium'){
   else if(url.pathname==='/api/sensors')data={moduleId:0,module:'Engine / CR2',items:[sensor('coolant',84.4),sensor('oilTemp',116,'°C','warn'),sensor('battery',13.8,'V'),sensor('rail',954,'bar'),sensor('railTarget',962,'bar'),sensor('boost',1634,'hPa'),sensor('boostTarget',1638,'hPa')]};
   else if(url.pathname==='/api/history/status')data={available:mode!=='storageError',storage:'microSD',successfulWrites:100,writeErrors:0,error:mode==='storageError'?'Card read failed':'',clock:{valid:true}};
   else if(url.pathname==='/api/monitor/status')data={enabled:true,modules:[],error:''};
-  else if(url.pathname==='/api/monitor/faults')data={eventHistoryAvailable:true,truncated:false,modules:[{module:0,baseline:true,codes:[{rawCode:8215,code:'P2017',rawStatus:'E0',description:'Verified fixture definition'}]},{module:2,baseline:false,codes:[]}],events:Array.from({length:12},(_,i)=>({id:i+1,module:0,type:'BASELINE',epoch:1793490000+i,fault:{rawCode:8215,code:'P2017',rawStatus:'E0',description:'Verified fixture definition'}}))};
+  else if(url.pathname==='/api/monitor/faults')data={schemaVersion:2,eventHistoryAvailable:true,truncated:false,modules:[{module:0,baseline:true,codes:[{rawCode:8215,code:'P2017',rawStatus:'E0',description:'Verified fixture definition'}]},{module:2,baseline:false,codes:[]}],events:Array.from({length:12},(_,i)=>({id:i+1,module:0,type:'BASELINE',epoch:1793490000+i,fault:{rawCode:8215,code:'P2017',rawStatus:'E0',description:'Verified fixture definition'}}))};
+  else if(url.pathname==='/api/sd/file')data={schemaVersion:1,family:'cr2',records:[{code:'P2017',subFault:null,label:'Verified fixture definition',meaning:''}]};
   else if(url.pathname==='/api/history/data'){
    historyQueries.push(url.searchParams.toString());
    if(mode==='historyError'){code=503;data={error:'Card read failed',code:'HISTORY_READ_FAILED'};}

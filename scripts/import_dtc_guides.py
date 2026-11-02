@@ -11,9 +11,9 @@ import json
 from pathlib import Path
 import re
 
-SCHEMA = 1
+SCHEMA = 2
 MAX_BYTES = 131072
-CODE = re.compile(r"^[PCBU][0-9A-F]{4}$")
+CODE = re.compile(r"^(?:[PCBU][0-9A-F]{4}|N[0-9A-F]{4}|[0-9A-F]{1,5})$")
 
 
 def encoded(value):
@@ -46,7 +46,12 @@ def branch(raw, numbers, issues, step):
     return {"text": text}
 
 
-def convert(rows, source_sha):
+FAMILIES = {'cr2','cr3','egs','ewm','abs','esp','airbag','alarm','ki','radio','park','wsp','zv','hzr','zhe','zuh'}
+
+
+def convert(rows, source_sha, family='cr2', selectors=None):
+    if family not in FAMILIES:raise ValueError('Unknown module family')
+    selectors=selectors or {}
     records, procedures, report = {}, {}, []
     identities = {}
     source_payloads = collections.defaultdict(set)
@@ -101,14 +106,21 @@ def convert(rows, source_sha):
         if not isinstance(causes, list):
             issues.append("Possible causes are not a list")
             causes = []
-        procedure = {"schemaVersion": SCHEMA, "sourceId": source_id,
+        procedure = {"schemaVersion": SCHEMA, "family": family, "sourceId": source_id,
                      "verified": False, "steps": steps, "possibleCauses": [clean(v) for v in causes]}
         digest = hashlib.sha256(encoded(procedure)).hexdigest()
         filename = "dtc-" + digest[:16] + ".json"
         if filename in procedures and procedures[filename] != procedure:
             raise ValueError("Procedure filename hash collision")
         procedures[filename] = procedure
-        entry = {"variant": variant, "sourceId": source_id, "file": filename,
+        selector=selectors.get(code+'|'+variant, row.get('selector'))
+        if selector is not None:
+            if not isinstance(selector,dict) or selector.get('verified') is not True or selector.get('kind') not in {'cr2-mask','cr3-mask','egs-symptom','manufacturer'} or not isinstance(selector.get('values'),list) or not selector['values'] or any(type(v) is not int or not 0<=v<=255 for v in selector['values']):
+                raise ValueError(f'Row {position}: invalid verified sub-fault selector')
+            if selector['kind'] in ('cr2-mask','cr3-mask') and (selector['kind']!=family+'-mask' or any(v==0 or v&(v-1) for v in selector['values'])):
+                raise ValueError(f'Row {position}: incompatible bit-mask selector')
+            if selector['kind']=='egs-symptom' and family!='egs':raise ValueError('EGS selector on another ECU')
+        entry = {"selector": selector, "variant": variant, "sourceId": source_id, "file": filename,
                  "sha256": digest, "stepCount": len(steps), "verified": False,
                  "issues": sorted(set(issues))}
         records.setdefault(code, []).append(entry)
@@ -116,7 +128,7 @@ def convert(rows, source_sha):
             report.append({"row": position, "code": code, "variant": variant, "sourceId": source_id, "issues": entry["issues"]})
     files = dict(procedures)
     for code, entries in sorted(records.items()):
-        files["dtc-" + code + ".json"] = {"schemaVersion": SCHEMA, "code": code,
+        files["dtc-guide-" + family + "-" + code + ".json"] = {"schemaVersion": SCHEMA, "family": family, "code": code,
             "sourceSha256": source_sha, "verified": False,
             "applicability": "ECU and failure variant require confirmation against source service information",
             "variants": sorted(entries, key=lambda e: (e["variant"], e["sourceId"]))}
@@ -133,9 +145,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("source", type=Path)
     ap.add_argument("--output", required=True, type=Path)
+    ap.add_argument("--family", choices=sorted(FAMILIES), default="cr2")
+    ap.add_argument("--selectors", type=Path, help="Reviewed module/code/variant to numeric sub-fault associations")
     args = ap.parse_args()
     raw = args.source.read_bytes()
-    files, report = convert([json.loads(line) for line in raw.decode().splitlines() if line.strip()], hashlib.sha256(raw).hexdigest())
+    files, report = convert([json.loads(line) for line in raw.decode().splitlines() if line.strip()], hashlib.sha256(raw).hexdigest(), args.family, json.loads(args.selectors.read_text()) if args.selectors else None)
     args.output.mkdir(parents=True, exist_ok=True)
     for name, data in files.items():
         (args.output / name).write_bytes(encoded(data))

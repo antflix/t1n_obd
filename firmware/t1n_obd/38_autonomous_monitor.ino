@@ -2,6 +2,7 @@
 // sessions are time-sliced; engine is intentionally prioritized.
 // No actuator commands, DTC clearing or unverified DTC services are issued.
 #include <Preferences.h>
+#include <ctype.h>
 #include <SD.h>
 #include <time.h>
 #include "monitor_dtc_diff.h"
@@ -14,6 +15,7 @@ struct MonModule {
   uint8_t dtcCount=0;
   uint16_t codes[32]={};
   uint8_t statuses[32]={};
+  DtcSubFault details[32];
 };
 static MonModule monModules[6];
 static bool monOwnSession=false;
@@ -39,35 +41,41 @@ void monitorLog(const String &type,ModuleId mod,const String &detail){
   f.println(safe);f.flush();f.close();
 }
 String monitorEncodeDtc(const MonModule &m){
-  String s="";
+  String s="2:";s.reserve(450);
   for(uint8_t i=0;i<m.dtcCount;i++){
-    char item[7];snprintf(item,sizeof(item),"%04X%02X",m.codes[i],m.statuses[i]);s+=item;
+    const DtcSubFault &d=m.details[i];char item[15];
+    snprintf(item,sizeof(item),"%04X%02X%02X%02X%02X%02X",m.codes[i],m.statuses[i],d.kind,d.value,d.state,d.nrc);s+=item;
   }
   return s;
 }
 void monitorLoadDtcSnapshots(){
-  Preferences p;
-  if(!p.begin("t1ndtc",true))return;
-  for(uint8_t mod: {0,2}){
+  Preferences p;if(!p.begin("t1ndtc",true))return;
+  for(uint8_t mod:{0,2}){
     String raw=p.getString(mod==0?"cr2":"egs","");
-    if(raw.length()%6 || raw.length()>192)continue;
-    MonModule &m=monModules[mod];
-    m.dtcCount=raw.length()/6;
+    if(!raw.startsWith("2:")||(raw.length()-2)%14||raw.length()>450)continue;
+    bool valid=true;for(size_t i=2;i<raw.length();i++)if(!isxdigit((unsigned char)raw[i]))valid=false;
+    if(!valid)continue;
+    MonModule &m=monModules[mod];m.dtcCount=(raw.length()-2)/14;
     for(uint8_t i=0;i<m.dtcCount;i++){
-      m.codes[i]=(uint16_t)strtoul(raw.substring(i*6,i*6+4).c_str(),nullptr,16);
-      m.statuses[i]=(uint8_t)strtoul(raw.substring(i*6+4,i*6+6).c_str(),nullptr,16);
+      size_t at=2+i*14;
+      m.codes[i]=(uint16_t)strtoul(raw.substring(at,at+4).c_str(),nullptr,16);
+      m.statuses[i]=(uint8_t)strtoul(raw.substring(at+4,at+6).c_str(),nullptr,16);
+      uint8_t fields[4];for(uint8_t j=0;j<4;j++)fields[j]=(uint8_t)strtoul(raw.substring(at+6+j*2,at+8+j*2).c_str(),nullptr,16);
+      m.details[i]={fields[0],fields[1],fields[2],fields[3]};
+      if(fields[0]>DTC_EGS_SYMPTOM||fields[2]>DTC_DETAIL_UNSUPPORTED||
+         (fields[2]==DTC_DETAIL_OK&&fields[0]!=(mod==0?DTC_CR2_MASK:DTC_EGS_SYMPTOM)))valid=false;
     }
-    // An empty snapshot is still a valid baseline after a successful read.
-    m.dtcBaseline=p.getBool(mod==0?"cr2valid":"egsvalid",false);
+    if(!valid){m.dtcCount=0;continue;}
+    m.dtcBaseline=true;m.lastDtcEpoch=p.getUInt(mod==0?"cr2time":"egstime",0);
   }
   p.end();
 }
 void monitorSaveDtcSnapshot(uint8_t mod){
   Preferences p;if(!p.begin("t1ndtc",false))return;
   p.putString(mod==0?"cr2":"egs",monitorEncodeDtc(monModules[mod]));
-  p.putBool(mod==0?"cr2valid":"egsvalid",true);p.end();
+  p.putUInt(mod==0?"cr2time":"egstime",monModules[mod].lastDtcEpoch);p.end();
 }
-bool monitorDtcEvent(uint8_t mod,uint16_t code,uint8_t status,const char *change){
+bool monitorDtcEvent(uint8_t mod,uint16_t code,uint8_t status,const char *change,const DtcSubFault &detail){
   if(!sdCardReady()){
     monLastError="Cannot persist DTC changes: SD unavailable";
     return false;
@@ -78,7 +86,7 @@ bool monitorDtcEvent(uint8_t mod,uint16_t code,uint8_t status,const char *change
   const uint32_t epoch=historyNow();
   f.print(epoch);f.print(',');f.print(millis());f.print(',');
   f.print(mod);f.print(',');f.print(change);f.print(',');
-  char raw[7];snprintf(raw,sizeof(raw),"%04X%02X",code,status);
+  char raw[15];snprintf(raw,sizeof(raw),"%04X%02X%02X%02X%02X%02X",code,status,detail.kind,detail.value,detail.state,detail.nrc);
   f.println(raw);f.flush();
   bool okay=f.size()>before;
   f.close();
@@ -86,29 +94,42 @@ bool monitorDtcEvent(uint8_t mod,uint16_t code,uint8_t status,const char *change
   monLastError="DTC event SD write failed";
   return false;
 }
-void monitorDtcSnapshot(uint8_t mod,const uint16_t *codes,const uint8_t *statuses,uint8_t count){
+void monitorDtcSnapshot(uint8_t mod,const uint16_t *codes,const uint8_t *statuses,uint8_t count,const DtcSubFault *details){
   if((mod!=0&&mod!=2)||count>32)return;
   MonModule &m=monModules[mod];
   MonitorDtcItem previous[32],current[32];
-  for(uint8_t j=0;j<m.dtcCount;j++)previous[j]={m.codes[j],m.statuses[j]};
-  for(uint8_t i=0;i<count;i++)current[i]={codes[i],statuses[i]};
+  for(uint8_t j=0;j<m.dtcCount;j++)previous[j]={m.codes[j],m.statuses[j],m.details[j]};
+  for(uint8_t i=0;i<count;i++){
+    current[i]={codes[i],statuses[i],details[i]};
+    // Retain the last verified value for change detection across a failed
+    // optional detail read. Its current state remains failed/unknown and the
+    // API returns value:null, so it cannot be presented as a current subtype.
+    if(details[i].state!=DTC_DETAIL_OK)for(uint8_t j=0;j<m.dtcCount;j++)if(m.codes[j]==codes[i]&&m.details[j].kind){
+      current[i].detail.kind=m.details[j].kind;current[i].detail.value=m.details[j].value;break;
+    }
+  }
   MonitorDtcChange events[64];
   size_t n=monitorDiffDtc(previous,m.dtcCount,m.dtcBaseline,
                           current,count,events,64);
   bool changed=!m.dtcBaseline || count!=m.dtcCount || n!=0;
+  for(uint8_t i=0;i<count&&!changed;i++){
+    bool same=false;for(uint8_t j=0;j<m.dtcCount;j++)if(m.codes[j]==codes[i]&&m.statuses[j]==statuses[i]&&dtcDetailEqual(m.details[j],current[i].detail)){same=true;break;}
+    if(!same)changed=true;
+  }
   bool allEventsSaved=true;
   for(size_t i=0;i<n;i++){
     const char *kind=events[i].kind==MON_DTC_NEW?"NEW":
                      events[i].kind==MON_DTC_STATUS_CHANGED?"STATUS_CHANGED":
-                     events[i].kind==MON_DTC_NOT_REPORTED?"NOT_REPORTED":"BASELINE";
-    if(!monitorDtcEvent(mod,events[i].code,events[i].status,kind))
+                     events[i].kind==MON_DTC_NOT_REPORTED?"NOT_REPORTED":
+                     events[i].kind==MON_DTC_SUBFAULT_CHANGED?"SUBFAULT_CHANGED":"BASELINE";
+    if(!monitorDtcEvent(mod,events[i].code,events[i].status,kind,events[i].detail))
       allEventsSaved=false;
   }
   // Keep previous successful baseline if an event could not be persisted;
   // the next ECU scan can retry rather than silently losing a new fault.
   if(!allEventsSaved)return;
   m.dtcCount=count;
-  for(uint8_t i=0;i<count;i++){m.codes[i]=codes[i];m.statuses[i]=statuses[i];}
+  for(uint8_t i=0;i<count;i++){m.codes[i]=codes[i];m.statuses[i]=statuses[i];m.details[i]=current[i].detail;}
   m.dtcBaseline=true;
   m.lastDtcUptimeMs=millis();m.lastDtcEpoch=historyNow();
   if(changed)monitorSaveDtcSnapshot(mod);
@@ -144,7 +165,7 @@ void monitorStart(ModuleId mod){
   monitorLog("CONNECTED",mod,moduleName(mod));
   if(mod==MOD_ENGINE||mod==MOD_EGS){
     // Only previously verified service 18 paths are used.
-    readDTCs();lastDtcScanMs=millis();
+    dtcDetailBeginSession((uint8_t)mod);readDTCs();lastDtcScanMs=millis();
   }
 }
 void monitorTick(){

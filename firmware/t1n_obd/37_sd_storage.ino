@@ -16,14 +16,20 @@ static size_t sdUploadBytes=0;
 static bool sdUploadComplete=false;
 
 bool sdGuideName(const String &name) {
-  // Fixed flat filenames only. No directory traversal or access to logger files.
-  if(!name.startsWith("dtc-")||!name.endsWith(".json"))return false;
-  if(name.length()==14){
-    if(name[4]!='P'&&name[4]!='C'&&name[4]!='B'&&name[4]!='U')return false;
-    for(int i=5;i<9;i++)if(!((name[i]>='0'&&name[i]<='9')||(name[i]>='A'&&name[i]<='F')))return false;
+  // Flat, bounded reference filenames. No access to arbitrary SD/logger paths.
+  if(!name.endsWith(".json")||name.length()>40)return false;
+  if(name.startsWith("dtc-catalog-")||name.startsWith("dtc-guide-")){
+    bool catalog=name.startsWith("dtc-catalog-");int at=catalog?12:10;
+    int end=catalog?name.length()-5:name.indexOf('-',at);
+    if(end<=at)return false;String family=name.substring(at,end);
+    bool known=false;for(const char *id:{"cr2","cr3","egs","ewm","abs","esp","airbag","alarm","ki","radio","park","wsp","zv","hzr","zhe","zuh"})if(family==id)known=true;
+    if(!known)return false;if(catalog)return true;
+    String code=name.substring(end+1,name.length()-5);
+    if(!code.length()||code.length()>5)return false;
+    for(size_t i=0;i<code.length();i++)if(!((code[i]>='0'&&code[i]<='9')||(code[i]>='A'&&code[i]<='F')||(i==0&&(code[i]=='P'||code[i]=='U'||code[i]=='N'))))return false;
     return true;
   }
-  if(name.length()!=25)return false;
+  if(!name.startsWith("dtc-")||name.length()!=25)return false;
   for(int i=4;i<20;i++)if(!((name[i]>='0'&&name[i]<='9')||(name[i]>='a'&&name[i]<='f')))return false;
   return true;
 }

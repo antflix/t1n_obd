@@ -41,7 +41,7 @@
 // Cross-sketch declarations for the autonomous logger; no simulation data is
 // presented as real ECU history.
 struct MonModule;
-void monitorDtcSnapshot(uint8_t mod,const uint16_t* codes,const uint8_t* statuses,uint8_t count);
+void monitorDtcSnapshot(uint8_t mod,const uint16_t* codes,const uint8_t* statuses,uint8_t count,const DtcSubFault* details);
 void monitorPersistedSample(uint8_t mod);
 void monitorBegin();
 void monitorTick();
@@ -56,7 +56,7 @@ int RX_PIN = 14;
 static const bool TX_DRIVE_LOW_HIGH = false; // TLIN1027 TXD LOW drives dominant
 static const bool RX_HIGH_MEANS_K_HIGH = true;
 
-static const char* FIRMWARE_VERSION = "1.10.35-dtc-guides-test";
+static const char* FIRMWARE_VERSION = "1.10.36-subfault-test";
 WebServer web(80);
 uint32_t lastMainLoopMs=0;
 HardwareSerial KL(2);

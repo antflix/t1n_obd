@@ -11,6 +11,8 @@ class String:public std::string {
  public:
  using std::string::string;
  String()=default;String(const std::string& s):std::string(s){}
+ bool startsWith(const char *s)const{return rfind(s,0)==0;}
+ String substring(size_t a,size_t b)const{return substr(a,b-a);}
  bool reserve(size_t n){std::string::reserve(n);return true;}
  void remove(size_t at,size_t n){erase(at,n);}
  int indexOf(char c,size_t at){auto i=find(c,at);return i==npos?-1:(int)i;}
