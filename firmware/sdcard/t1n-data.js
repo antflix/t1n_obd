@@ -39,6 +39,7 @@
   });
   const faultFamilies=Object.freeze(['cr2','abs','egs','hzr','ewm','ki']);
   const catalogFamilies=Object.freeze(['cr2','cr3','egs','ewm','abs','esp','airbag','alarm','ki','radio','park','wsp','zv','hzr','zhe','zuh']);
+  const faultFamilyLabels=Object.freeze({cr2:'Engine / CR2',cr3:'Engine / CR3',egs:'Transmission / EGS',ewm:'Shifter / EWM',abs:'ABS brakes',esp:'Stability / ESP',airbag:'Airbag / SRS',alarm:'Alarm / SSM',ki:'Instrument cluster',radio:'Radio',park:'Park assist',wsp:'Immobilizer / SKREEM',zv:'Central locking / RKE',hzr:'Heating & A/C',zhe:'Cabin heater',zuh:'Heater booster'});
   function validSubFault(module,sub){
     const kind=module===0?'cr2-mask':module===2?'egs-symptom':null;
     return !!sub&&sub.state==='known'&&sub.kind===kind&&Number.isInteger(sub.value)&&sub.value>=0&&sub.value<=255;
@@ -281,5 +282,5 @@
     ].map(quote).join(','))));
     return lines.join('\r\n')+'\r\n';
   }
-  return {createClient,faultFamilies,catalogFamilies,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,renderHistorySvg,exportCsv};
+  return {createClient,faultFamilies,catalogFamilies,faultFamilyLabels,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,renderHistorySvg,exportCsv};
 });

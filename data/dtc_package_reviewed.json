@@ -1,0 +1,160 @@
+{
+  "packageSha256": "0041e93f773a0af3277b36cb3bcc7e20ae527ac16d0e4a286b5f43e02c5f22ea",
+  "selectorEvidence": "Numeric condition associations checked against the CR2 catalog/CBF meanings; procedures remain machine-extracted and unverified. P2009 is intentionally unselected because the returned bit does not distinguish water from sensor failure.",
+  "blockedCodes": {
+    "powertrain-proc-001": [
+      "P1105"
+    ]
+  },
+  "procedureNotes": {
+    "powertrain-proc-001": [
+      "Extraction boundary needs review: atmospheric-pressure aliases precede an ECM-internal-error procedure. P1105 linkage excluded."
+    ]
+  },
+  "selectors": {
+    "cr2|powertrain-proc-022|P1187-FUEL RAIL PRESSURE MALFUNCTION ACTUATOR STICKING": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        8
+      ]
+    },
+    "cr2|powertrain-proc-022|P1187-FUEL RAIL PRESSURE MALFUNCTION LEAKAGE DETECTED": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        16,
+        32
+      ]
+    },
+    "cr2|powertrain-proc-022|P1187-FUEL RAIL PRESSURE MALFUNCTION PRESSURE TOO HIGH-SHUT OFF": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        1
+      ]
+    },
+    "cr2|powertrain-proc-022|P1187-FUEL RAIL PRESSURE MALFUNCTION PRESSURE TOO LOW": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        2
+      ]
+    },
+    "cr2|powertrain-proc-030|P1330-STARTER RELAY CIRCUIT OPEN CIRCUIT": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        8
+      ]
+    },
+    "cr2|powertrain-proc-030|P1330-STARTER RELAY CIRCUIT SHORT CIRCUIT": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        4
+      ]
+    },
+    "cr2|powertrain-proc-036|P1403-EGR SOLENOID CIRCUIT OPEN CIRCUIT": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        8
+      ]
+    },
+    "cr2|powertrain-proc-037|P1403-EGR SOLENOID CIRCUIT SHORT CIRCUIT": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        4
+      ]
+    },
+    "cr2|powertrain-proc-042|P1482-GLOW PLUG MODULE - COMMUNICATION FAULT": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        1
+      ]
+    },
+    "cr2|powertrain-proc-042|P1482-GLOW PLUG MODULE - INCORRECT RECEPTION MESSAGE": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        64
+      ]
+    },
+    "cr2|powertrain-proc-043|P1482-GLOW PLUG MODULE - EXCESS CURRENT": {
+      "kind": "cr2-mask",
+      "values": [
+        4
+      ],
+      "verified": true
+    },
+    "cr2|powertrain-proc-043|P1482-GLOW PLUG MODULE - INCORRECT DIAGNOSTIC SEQUENCE": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        32
+      ]
+    },
+    "cr2|powertrain-proc-043|P1482-GLOW PLUG MODULE - INTERNAL FAULT": {
+      "kind": "cr2-mask",
+      "values": [
+        2
+      ],
+      "verified": true
+    },
+    "cr2|powertrain-proc-052|P1630-IMMOBILIZER MESSAGE MISSING": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        16
+      ]
+    },
+    "cr2|powertrain-proc-041|P1481-GLOW PLUG FAILURE - CYLINDER #1": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        1
+      ]
+    },
+    "cr2|powertrain-proc-041|P1481-GLOW PLUG FAILURE - CYLINDER #2": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        2
+      ]
+    },
+    "cr2|powertrain-proc-041|P1481-GLOW PLUG FAILURE - CYLINDER #3": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        4
+      ]
+    },
+    "cr2|powertrain-proc-041|P1481-GLOW PLUG FAILURE - CYLINDER #4": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        8
+      ]
+    },
+    "cr2|powertrain-proc-041|P1481-GLOW PLUG FAILURE - CYLINDER #5": {
+      "verified": true,
+      "kind": "cr2-mask",
+      "values": [
+        16
+      ]
+    },
+    "cr2|powertrain-proc-002|P0100-MASS AIR FLOW SENSOR SIGNAL VOLTAGE TOO LOW": {
+      "kind": "cr2-mask",
+      "values": [
+        1
+      ],
+      "verified": true
+    }
+  },
+  "displayTitles": {
+    "powertrain-proc-001": "ECM internal-error reference \u2014 source heading requires review"
+  }
+}

@@ -23,7 +23,7 @@ class Import(unittest.TestCase):
         index=files['dtc-guide-cr2-P0100.json'];proc=files[index['variants'][0]['file']]
         self.assertEqual(proc['steps'][0]['text'],'Inspect wiring.')
         self.assertEqual(proc['steps'][0]['sourceText'],row['steps'][0]['text'])
-        self.assertEqual(proc['steps'][0]['yes']['target'],2)
+        self.assertEqual(proc['steps'][0]['choices'][0]['target'],2)
         self.assertFalse(proc['verified'])
         self.assertEqual(report['verifiedProcedures'],0)
 
@@ -39,7 +39,7 @@ class Import(unittest.TestCase):
     def test_missing_destination_never_guessed(self):
         row=fixture();row['steps'][0]['yes']='Go To 99'
         files,report=imp.convert([row],'a'*64)
-        branch=next(v for v in files.values() if 'steps' in v)['steps'][0]['yes']
+        branch=next(v for v in files.values() if 'steps' in v)['steps'][0]['choices'][0]
         self.assertTrue(branch['unresolved']);self.assertNotIn('target',branch)
         self.assertIn('missing step 99',str(report))
 
@@ -47,7 +47,7 @@ class Import(unittest.TestCase):
         row=fixture();row['steps'][0]['yes']='Go To 2 P0100-LOW SIGNAL — Continued'
         files,report=imp.convert([row],'a'*64)
         self.assertIn('page-header',str(report))
-        self.assertIn('Continued',next(v for v in files.values() if 'steps' in v)['steps'][0]['yes']['text'])
+        self.assertIn('Continued',next(v for v in files.values() if 'steps' in v)['steps'][0]['choices'][0]['text'])
 
     def test_bad_identity_and_duplicate_step_numbers_rejected(self):
         for change in ['identity','steps']:

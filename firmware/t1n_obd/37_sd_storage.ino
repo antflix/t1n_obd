@@ -18,8 +18,9 @@ static bool sdUploadComplete=false;
 bool sdGuideName(const String &name) {
   // Flat, bounded reference filenames. No access to arbitrary SD/logger paths.
   if(!name.endsWith(".json")||name.length()>40)return false;
-  if(name.startsWith("dtc-catalog-")||name.startsWith("dtc-guide-")){
-    bool catalog=name.startsWith("dtc-catalog-");int at=catalog?12:10;
+  if(name=="dtc-library.json")return true;
+  if(name.startsWith("dtc-catalog-")||name.startsWith("dtc-library-")||name.startsWith("dtc-guide-")){
+    bool catalog=name.startsWith("dtc-catalog-")||name.startsWith("dtc-library-");int at=catalog?12:10;
     int end=catalog?name.length()-5:name.indexOf('-',at);
     if(end<=at)return false;String family=name.substring(at,end);
     bool known=false;for(const char *id:{"cr2","cr3","egs","ewm","abs","esp","airbag","alarm","ki","radio","park","wsp","zv","hzr","zhe","zuh"})if(family==id)known=true;

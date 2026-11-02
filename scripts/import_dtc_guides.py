@@ -11,7 +11,7 @@ import json
 from pathlib import Path
 import re
 
-SCHEMA = 2
+SCHEMA = 3
 MAX_BYTES = 131072
 CODE = re.compile(r"^(?:[PCBU][0-9A-F]{4}|N[0-9A-F]{4}|[0-9A-F]{1,5})$")
 
@@ -100,8 +100,8 @@ def convert(rows, source_sha, family='cr2', selectors=None):
             if not body:
                 issues.append(f"Step {number}: empty instruction")
             steps.append({"number": number, "text": body, "sourceText": original,
-                          "yes": branch(raw.get("yes"), numbers, issues, number),
-                          "no": branch(raw.get("no"), numbers, issues, number)})
+                          "choices": [{"label": label, **value} for label, field in [("Yes", "yes"), ("No", "no")]
+                                      if (value := branch(raw.get(field), numbers, issues, number)) is not None]})
         causes = row.get("possible_causes", [])
         if not isinstance(causes, list):
             issues.append("Possible causes are not a list")

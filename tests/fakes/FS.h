@@ -12,10 +12,11 @@ class String:public std::string {
  using std::string::string;
  String()=default;String(const std::string& s):std::string(s){}
  bool startsWith(const char *s)const{return rfind(s,0)==0;}
+ bool endsWith(const char *s)const{size_t n=strlen(s);return size()>=n&&compare(size()-n,n,s)==0;}
  String substring(size_t a,size_t b)const{return substr(a,b-a);}
  bool reserve(size_t n){std::string::reserve(n);return true;}
  void remove(size_t at,size_t n){erase(at,n);}
- int indexOf(char c,size_t at){auto i=find(c,at);return i==npos?-1:(int)i;}
+ int indexOf(char c,size_t at)const{auto i=find(c,at);return i==npos?-1:(int)i;}
  void concat(const char*p,size_t n){append(p,n);}
  String(unsigned long n):std::string(std::to_string(n)){}
  String(unsigned n):std::string(std::to_string(n)){}
