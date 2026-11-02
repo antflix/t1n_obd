@@ -28,8 +28,7 @@ function ageText(entry){const seconds=Math.floor(age(entry)/1000);return !Number
 function number(value){return Number(value).toLocaleString(undefined,{maximumFractionDigits:2});}
 function utc(epoch){return Number(epoch)>0?new Date(epoch*1000).toISOString().slice(0,19).replace('T',' ')+' UTC':'Time unknown';}
 function currentFaults(){return state.faults?.modules?.flatMap(m=>(m.codes||[]).map(code=>({module:m.module,...code})))||[];}
-function lastEvent(fault){return state.faults?.eventHistoryAvailable?[...(state.faults.events||[])].reverse().find(e=>e.module===fault.module&&e.fault.rawCode===fault.rawCode):null;}
-function newFaults(){return currentFaults().filter(f=>['NEW','SUBFAULT_CHANGED'].includes(lastEvent(f)?.type));}
+function newFaults(){return (state.faults?.notifications||[]).map(n=>({...n.fault,module:n.module,notificationId:n.id,detectedEpoch:n.epoch}));}
 function issues(){
  const out=[];
  if(!state.online)return [{id:'offline',title:'Scanner connection lost',detail:state.error,severity:'warning'}];
@@ -42,9 +41,10 @@ function issues(){
  if(state.healthError)out.push({id:'health',title:'System status unavailable',detail:state.healthError,severity:'warning'});
  if(state.faults?.error)out.push({id:'faultHistory',title:'Saved fault changes unavailable',detail:state.faults.error,severity:'warning'});
  const catalogFailure=currentFaults().find(f=>f.catalogError);if(catalogFailure)out.push({id:'faultCatalog',title:'Fault descriptions unavailable',detail:catalogFailure.catalogError,severity:'warning'});
+ if(state.faults?.notificationError)out.push({id:'faultNotifications',title:'Fault notifications need attention',detail:state.faults.notificationError,severity:'warning'});
  if(state.faultError)out.push({id:'faultError',title:'Fault information unavailable',detail:state.faultError,severity:'warning'});
  if(monitor?.error)out.push({id:'monitor',title:'Monitoring needs attention',detail:monitor.error,severity:'warning'});
- for(const f of newFaults())out.push({id:'fault:'+f.module+':'+f.rawCode,title:(lastEvent(f)?.type==='SUBFAULT_CHANGED'?'Fault condition changed: ':'New fault: ')+f.code,detail:moduleName(f.module)+' · '+[f.description,T1NData.subFaultLabel(f),...(f.subFaultDescriptions||[])].filter(Boolean).join(' · '),severity:'warning',fault:f});
+ for(const f of newFaults())out.push({id:'fault:'+f.module+':'+f.rawCode,title:'New fault: '+f.code,detail:moduleName(f.module)+' · '+[f.description,...(f.subFaultDescriptions||[])].filter(Boolean).join(' · '),severity:'warning',fault:f});
  return out;
 }
 function navigation(){const count=issues().length,faultCount=state.online?currentFaults().length:0;renderHtml('navigation',[['health','Health'],['trends','Trends'],['alerts','Alerts'],['faults','Faults'],['system','System']].map(([id,label])=>`<button data-page="${id}" aria-current="${(state.page===id||state.page==='guide'&&id==='faults')?'page':'false'}">${icon(id)}${label}${(id==='alerts'?count:id==='faults'?faultCount:0)?`<span class="nav-count">${id==='alerts'?count:faultCount}</span>`:''}</button>`).join(''));}
@@ -64,16 +64,15 @@ function renderLive(){
  }).join(''));
  $('footerState').textContent=state.online?'microSD history':'Scanner unavailable';navigation();renderIssues();renderFaults();renderSystem();
 }
-function renderIssues(){const list=issues();renderHtml('alertList',list.length?list.map((i,index)=>`<button class="event-card ${i.severity==='critical'?'critical':''}" data-issue="${index}"><span class="event-symbol">${icon(i.fault?'faults':'alerts')}</span><span class="event-copy"><strong>${escape(i.title)}</strong><p>${escape(i.detail)}</p></span><span class="event-tag">${i.fault?(lastEvent(i.fault)?.type==='SUBFAULT_CHANGED'?'CHANGED DTC':'NEW DTC'):i.severity.toUpperCase()}</span><span class="event-arrow">›</span></button>`).join(''):'<div class="empty-state">No current warnings reported.<br>Continuous sensor alerts are shown here; persistent sensor alert history is not yet available.</div>');}
+function renderIssues(){const list=issues();renderHtml('alertList',list.length?list.map((i,index)=>`<button class="event-card ${i.severity==='critical'?'critical':''}" data-issue="${index}"><span class="event-symbol">${icon(i.fault?'faults':'alerts')}</span><span class="event-copy"><strong>${escape(i.title)}</strong><p>${escape(i.detail)}</p></span><span class="event-tag">${i.fault?'NEW DTC':i.severity.toUpperCase()}</span><span class="event-arrow">›</span></button>`).join(''):'<div class="empty-state">No current warnings reported.<br>Continuous sensor alerts are shown here; persistent sensor alert history is not yet available.</div>');}
 function renderFaults(){
  if(!state.online||state.faultError||!state.faults){renderHtml('faultList',`<div class="empty-state">Fault information unavailable.<br>${escape(state.faultError||state.error||'Waiting for scanner')}</div>`);return;}
- const list=currentFaults();let html='<button class="guide-secondary" data-guide-library>Browse troubleshooting library</button>'+list.map(f=>{const event=lastEvent(f),kind=event?.type||'STORED';return `<button class="event-card" data-fault="${f.module}:${f.rawCode}"><span class="event-symbol">${icon('faults')}</span><span class="event-copy"><strong>${escape(f.code)} <span class="muted">/ ${moduleName(f.module)}</span></strong><p>${escape([f.description,...(f.subFaultDescriptions||[])].join(' · '))}</p></span><span class="event-tag ${kind==='NEW'?'':'baseline'}">${escape(T1NData.faultEventLabel(kind==='BASELINE'?'STORED':kind))}</span><span class="event-arrow">›</span></button>`;}).join('');
- for(const module of state.faults.modules||[]){if(!module.baseline)html+=`<div class="event-card"><span class="event-copy"><strong>${moduleName(module.module)}: fault status unknown</strong><p>No successful fault scan has been saved yet.</p></span></div>`;else if(!module.codes.length)html+=`<div class="event-card"><span class="event-copy"><strong>${moduleName(module.module)}: no codes in stored snapshot</strong><p>Last complete scan: ${utc(module.lastScanEpoch)}</p></span></div>`;}
- if(!state.faults.eventHistoryAvailable)html+='<p class="list-note">Saved fault-change history unavailable. Stored snapshots remain separate from current ECU availability.</p>';
- if(state.faults.invalidRows)html+='<p class="list-note">'+state.faults.invalidRows+' older-format or invalid event rows were not interpreted as sub-fault records.</p>';
- if(state.faults.truncated)html+='<p class="list-note">Showing the newest saved change events; older events remain on microSD.</p>';
- const events=[...(state.faults.events||[])].reverse();if(events.length)html+='<details class="fault-history"><summary>Fault history ('+events.length+')</summary><p class="list-note">The first scan records faults already present. Later successful scans record newly detected faults and changes. A fault no longer reported is not proof of a repair.</p>'+events.map(e=>`<button class="event-card" data-event="${e.id}"><span class="event-copy"><strong>${escape(e.fault.code)} · ${escape(T1NData.faultEventLabel(e.type))}</strong><p>${moduleName(e.module)} · ${utc(e.epoch)}</p></span><span class="event-arrow">›</span></button>`).join('')+'</details>';
- renderHtml('faultList',html||'<div class="empty-state">No verified fault information available.</div>');
+ const list=currentFaults();let html='<button class="guide-secondary" data-guide-library>Browse troubleshooting library</button> <button class="guide-secondary" id="clearFaults" '+(state.faults.clear?.available?'':'disabled')+'>Clear engine codes</button><p class="list-note">'+escape(state.faults.clear?.reason||'Clearing applies to the engine only and requires confirmation.')+'</p>';
+ html+=list.map(f=>`<button class="event-card" data-fault="${f.module}:${f.rawCode}"><span class="event-symbol">${icon('faults')}</span><span class="event-copy"><strong>${escape(f.code)} <span class="muted">/ ${moduleName(f.module)}</span></strong><p>${escape([f.description,...(f.subFaultDescriptions||[])].join(' · '))}</p></span>${f.notificationId?'<span class="event-tag">NEW</span>':''}<span class="event-arrow">›</span></button>`).join('');
+ if(!list.length)html+='<div class="empty-state">No codes reported in the available scans.</div>';
+ for(const module of state.faults.modules||[])html+=`<p class="list-note">${moduleName(module.module)} · ${module.baseline?'Last successful scan: '+utc(module.lastScanEpoch):'Not scanned successfully; fault status unknown'}</p>`;
+ if(!state.snapshot?.status?.connected)html+='<p class="list-note">ECU disconnected. Showing the last successful scans, not a fresh fault check.</p>';
+ renderHtml('faultList',html);
 }
 function renderSystem(){
  const h=state.health?.history,m=state.health?.monitor,s=state.snapshot?.status;
@@ -112,7 +111,24 @@ function drawChart(){
 }
 const popup=app.popup.create({el:'#detail',animate:false,closeOnEscape:true,closeByBackdropClick:true});
 function detail(title,eyebrow,html){$('detailTitle').textContent=title;$('detailEyebrow').textContent=eyebrow;$('detailBody').innerHTML=html;popup.open(false);}
-function faultDetail(fault,event){state.guideFault=fault;detail(fault.code,moduleName(fault.module)+' · '+T1NData.faultEventLabel(event?.type),`<div class="fault-detail-layout"><div><h2>CODE INFORMATION</h2><p>${escape(fault.description||'Description unavailable')}</p><p>${(fault.subFaultDescriptions||[]).map(escape).join('<br>')}</p>${(fault.referenceNotes||[]).map(note=>'<p class=detail-note>'+escape(note)+'</p>').join('')}${fault.catalogError?'<p class=detail-note>Catalog error: '+escape(fault.catalogError)+'</p>':''}<details class="fault-technical"><summary>Technical details</summary><p>${escape(T1NData.subFaultLabel(fault))}</p><div class="system-row"><span>Raw code / status</span><strong>${fault.rawCode.toString(16).toUpperCase().padStart(4,'0')} / ${escape(fault.rawStatus)}</strong></div></details><div class="system-row"><span>Saved observation</span><strong>${utc(event?.epoch||fault.scanEpoch)}</strong></div></div><div><h2>WHAT THIS MEANS</h2><p>${event?.type==='SUBFAULT_CHANGED'?'The ECU reported a different detailed failure condition for this code.':event?.type==='NEW'?'This code appeared after an earlier complete successful scan.':event?.type==='BASELINE'?'This code was present in the first complete successful scan.':event?.type==='NOT_REPORTED'?'This code was no longer reported in a later complete scan.':'Stored fault data. Current presence requires a complete successful scan.'}</p><h2>TROUBLESHOOTING</h2><p>Troubleshooting uses the recorded fault condition to select a matching procedure.</p><button class="action" data-guide-code="${escape(fault.code)}" data-guide-module="${fault.module}">Troubleshoot</button></div></div>`);}
+async function faultDetail(fault){
+ state.guideFault=fault;
+ detail(fault.code,moduleName(fault.module),`<div class="fault-detail-layout"><div><h2>CODE INFORMATION</h2><p>${escape(fault.description||'Description unavailable')}</p><p>${(fault.subFaultDescriptions||[]).map(escape).join('<br>')}</p>${(fault.referenceNotes||[]).map(note=>'<p class=detail-note>'+escape(note)+'</p>').join('')}${fault.catalogError?'<p class=detail-note>Catalog error: '+escape(fault.catalogError)+'</p>':''}<details class="fault-technical"><summary>Technical details</summary><p>${escape(T1NData.subFaultLabel(fault))}</p><div class="system-row"><span>Raw code / status</span><strong>${fault.rawCode.toString(16).toUpperCase().padStart(4,'0')} / ${escape(fault.rawStatus)}</strong></div></details><div class="system-row"><span>Last successful scan</span><strong>${utc(fault.scanEpoch||fault.detectedEpoch)}</strong></div><p id="faultAckStatus" class="detail-note"></p></div><div><h2>TROUBLESHOOTING</h2><p>Troubleshooting uses the recorded fault condition to select a matching procedure.</p><button class="action" data-guide-code="${escape(fault.code)}" data-guide-module="${fault.module}">Troubleshoot</button></div></div>`);
+ const ackStatus=$('faultAckStatus');
+ if(fault.notificationId)try{
+  await client.acknowledgeFault(fault.notificationId);
+  await refreshHealth();renderLive();
+ }catch(error){if(ackStatus?.isConnected)ackStatus.textContent='Could not mark this fault as read: '+error.message;}
+}
+async function clearEngineFaults(){
+ detail('Clear engine codes','CONFIRM VEHICLE CONDITIONS','<p class="detail-summary">Park the van, stop the engine and leave the ignition on.</p><p>This erases engine fault memory and associated diagnostic evidence. It does not repair the cause; codes may return. Transmission and other modules are not cleared.</p><button class="action" id="confirmClearFaults">Confirm and clear engine codes</button><p id="clearFaultResult" class="detail-note"></p>');
+}
+async function confirmClearEngineFaults(){
+ $('confirmClearFaults').disabled=true;
+ try{const result=await client.clearEngineFaults();$('clearFaultResult').textContent=result.message;await refreshHealth();renderLive();}
+ catch(error){$('clearFaultResult').textContent=error.message;}
+ finally{if($('confirmClearFaults'))$('confirmClearFaults').disabled=false;}
+}
 function metricPicker(){const module=state.draft.module;detail('Choose measurements','SAVED MICROSD HISTORY',`<div class="picker-layout"><select id="pickerModule" aria-label="History module">${Object.keys(T1NData.metricCatalog).map(id=>`<option value="${id}" ${Number(id)===module?'selected':''}>${moduleName(Number(id))}</option>`).join('')}</select><div class="metric-options">${(T1NData.metricCatalog[module]||[]).map(m=>`<label><input type="checkbox" data-select="${m.id}" ${state.draft.selected.has(m.id)?'checked':''}>${escape(m.label)} ${escape(m.unit)}</label>`).join('')}</div><div class="picker-bottom"><span id="pickerStatus" class="muted">Up to 8 series · separate axes for different units</span><button id="pickerDone" class="action">Done</button></div></div>`);}
 function navigate(page){state.page=page;app.tab.show('#'+page,false);navigation();if(page==='trends')loadHistory();}
 function saveFile(data,name,type){const url=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -123,10 +139,11 @@ $('app').addEventListener('click',event=>{
  if(el.dataset.metric&&el.dataset.warning==='1'){navigate('alerts');return;}
  if(el.dataset.metric){state.historyModule=Number(el.dataset.module);state.selected=new Set([el.dataset.metric]);const pair=T1NData.pairSpecs[el.dataset.metric];if(pair)state.selected.add(pair.target);navigate('trends');}
  if(el.dataset.review==='issues')navigate('alerts');if(el.dataset.review==='faults')navigate('faults');
- if(el.dataset.issue!==undefined){const issue=issues()[Number(el.dataset.issue)];if(issue?.fault)faultDetail(issue.fault,lastEvent(issue.fault));else if(issue)detail(issue.title,issue.severity.toUpperCase(),`<p class="detail-summary">${escape(issue.detail)}</p><p class="detail-note">This is the current reported condition. Persistent sensor alert history and acknowledgment are not available yet.</p>`);}
- if(el.dataset.fault){const fault=currentFaults().find(f=>f.module+':'+f.rawCode===el.dataset.fault);if(fault)faultDetail(fault,lastEvent(fault));}
+ if(el.dataset.issue!==undefined){const issue=issues()[Number(el.dataset.issue)];if(issue?.fault)faultDetail(issue.fault);else if(issue)detail(issue.title,issue.severity.toUpperCase(),`<p class="detail-summary">${escape(issue.detail)}</p><p class="detail-note">This is the current reported condition. Persistent sensor alert history and acknowledgment are not available yet.</p>`);}
+ if(el.dataset.fault){const fault=currentFaults().find(f=>f.module+':'+f.rawCode===el.dataset.fault);if(fault)faultDetail(fault);}
  if(el.hasAttribute('data-guide-library')){navigate('guide');guide.browse();}
- if(el.dataset.event){const item=state.faults?.events?.find(e=>String(e.id)===el.dataset.event);if(item)faultDetail({...item.fault,module:item.module},item);}
+ if(el.id==='clearFaults')clearEngineFaults();
+ if(el.id==='confirmClearFaults')confirmClearEngineFaults();
  if(el.id==='chooseMetric'){state.draft={module:state.historyModule,selected:new Set(state.selected)};metricPicker();}
  if(el.id==='pickerDone'){state.historyModule=state.draft.module;state.selected=state.draft.selected;popup.close(false);state.draft=null;loadHistory();}
  if(el.id==='closeDetail')popup.close(false);

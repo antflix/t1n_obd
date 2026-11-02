@@ -1,3 +1,4 @@
+extern uint32_t lastDtcScanMs; // scheduled scan timestamp, defined in 90_setup.ino
 // Shared negative-response descriptions, also used by HVAC diagnostics.
 String kwpNrcText(uint8_t nrc){switch(nrc){case 0x10:return"General reject";case 0x11:return"Service not supported";case 0x12:return"Sub-function not supported";case 0x21:return"Busy / repeat request";case 0x22:return"Conditions not correct";case 0x31:return"Request out of range";case 0x33:return"Security access denied";case 0x35:return"Invalid key";case 0x36:return"Exceeded attempts";case 0x37:return"Required delay not expired";case 0x78:return"Response pending";default:return"Unknown NRC 0x"+hex2(nrc);}}
 // ---------------- Live data ----------------
@@ -195,3 +196,30 @@ bool readDTCs(){
 }
 
 bool parseHexString(String s,uint8_t*out,size_t&n,size_t maxn){s.replace(","," ");s.replace("-"," ");s.trim();n=0;int p=0;while(p<(int)s.length()&&n<maxn){while(p<(int)s.length()&&s[p]==' ')p++;if(p>=(int)s.length())break;int e=s.indexOf(' ',p);if(e<0)e=s.length();String t=s.substring(p,e);char*ep;long v=strtol(t.c_str(),&ep,16);if(*ep||v<0||v>255)return false;out[n++]=(uint8_t)v;p=e+1;}return n>0;}
+
+// Explicit engine-only clear, using the original scanner's service 14 00 00.
+// Never switches sessions, never runs from polling or from a GET request.
+const char *faultClearBlocked(){
+ if(!diagnosticSession||activeModule!=MOD_ENGINE)return "Engine ECU must be connected";
+ if(busy||dtcScan.pending)return "Fault scan in progress; try again shortly";
+ if(stale(engRpm)||stale(engSpeed))return "Fresh engine speed and vehicle speed are required";
+ if(engRpm.value!=0||engSpeed.value!=0)return "Park the van and stop the engine; leave ignition on";
+ return "";
+}
+void faultClearRequest(){
+ if(web.arg("confirm")!="parked-engine-off"){
+  web.send(400,"application/json","{\"error\":\"Confirm parked, engine stopped and ignition on\"}");return;
+ }
+ const char *blocked=faultClearBlocked();
+ if(blocked[0]){web.send(409,"application/json",String("{\"error\":\"")+blocked+"\"}");return;}
+ const uint8_t payload[]={0x14,0x00,0x00};uint8_t response[256];size_t length=0;
+ busy=true;bool okay=sendKwpPayload(payload,sizeof(payload),response,length,900);busy=false;
+ const uint8_t *p=nullptr;size_t size=0;
+ if(!okay||!responsePayload(response,length,p,size)||size<1||p[0]!=0x54){
+  web.send(502,"application/json","{\"error\":\"ECU did not confirm code clearing; previous fault list retained\"}");return;
+ }
+ // Read back real ECU results. Acceptance alone must never empty the UI list.
+ activity("Engine fault clear explicitly requested and accepted");
+ bool readOkay=readDTCs();lastDtcScanMs=millis();
+ web.send(200,"application/json",readOkay?"{\"ok\":true,\"message\":\"Clear accepted. Refreshing ECU fault results; faults may return.\"}":"{\"ok\":true,\"message\":\"Clear accepted, but readback failed. Previous fault list retained.\"}");
+}

@@ -19,8 +19,8 @@ vm.runInContext(source.replace(/^import .*;\n/gm,'').replace(/initialize\(\);\s*
  run("state.latest.get('0:coolant').received=Date.now()-25000;renderLive()");assert.match(node('healthGrid').innerHTML,/25s old/);assert(run('issues().some(i=>i.id===\'fresh\')'));
  run("state.online=false;renderLive()");assert.doesNotMatch(node('healthGrid').innerHTML,/84.4/);assert.match(node('faultList').innerHTML,/unavailable/);
  run("state.online=true;state.faults={eventHistoryAvailable:true,modules:[{module:0,baseline:true,codes:[{rawCode:8192,code:'P2000',rawStatus:'E0',description:''}]}],events:[{module:0,type:'BASELINE',fault:{rawCode:8192}}]};renderLive()");assert.equal(run('newFaults().length'),0);
- run("state.faults.events.push({module:0,type:'NEW',fault:{rawCode:8192}});renderLive()");assert.equal(run('newFaults().length'),1);assert.match(node('alertList').innerHTML,/NEW DTC/);
- run("state.faults.events.push({module:0,type:'STATUS_CHANGED',fault:{rawCode:8192}})");assert.equal(run('newFaults().length'),0);
+ run("state.faults.notifications=[{id:1,module:0,fault:{rawCode:8192,code:'P2000'}}];renderLive()");assert.equal(run('newFaults().length'),1);assert.match(node('alertList').innerHTML,/NEW DTC/);
+ run("state.faults.events.push({module:0,type:'STATUS_CHANGED',fault:{rawCode:8192}})");assert.equal(run('newFaults().length'),1);run('state.faults.modules[0].codes=[]');assert.equal(run('newFaults().length'),1);run('state.faults.notifications=[]');assert.equal(run('newFaults().length'),0);
  const before=calls.length;run("navigate('system')");assert.equal(calls.length,before);
  console.log('Pi production view: real SD records/envelopes, failed/empty history, no RPM/speed, honest freshness, baseline/new/status transitions, offline and read-only navigation PASS');
 })().catch(e=>{console.error(e);process.exitCode=1});

@@ -6,8 +6,9 @@ static char faultTail[2049];
 static FaultEventView faultEvents[32];
 void faultHttpSink(const char *data,size_t length,void*){web.sendContent(data,length);}
 void faultCodeWrite(BoundedJson &out,uint8_t module,uint16_t code,uint8_t status,const DtcSubFault &sub){
- (void)module;
+
  out.raw("{\"rawCode\":");out.integer(code);out.raw(",\"code\":");out.string(dtcCodeString(code).c_str());
+ out.raw(",\"notificationId\":");out.integer(faultInbox.find(module,code));
  out.raw(",\"rawStatus\":");out.string(hex2(status).c_str());
  out.raw(",\"subFault\":{\"kind\":");
  out.string(sub.kind==DTC_CR2_MASK?"cr2-mask":sub.kind==DTC_EGS_SYMPTOM?"egs-symptom":"unknown");
@@ -55,6 +56,15 @@ void monitorFaultsSend(){
  BoundedJson out(faultHttpSink);out.raw("{\"schemaVersion\":2,\"eventHistoryAvailable\":");out.raw(available&&readOkay?"true":"false");
  out.raw(",\"error\":");out.string(!available?"SD unavailable":!readOkay?"DTC event history read failed":"");
  out.raw(",\"truncated\":");out.raw(truncated?"true":"false");out.raw(",\"invalidRows\":");out.integer(invalid);
+ out.raw(",\"notificationError\":");out.string(faultInboxError.c_str());
+ out.raw(",\"notifications\":[");
+ for(uint32_t i=0;i<faultInbox.count;i++){
+  if(i)out.raw(",");const auto &notice=faultInbox.items[i];
+  out.raw("{\"id\":");out.integer(notice.id);out.raw(",\"module\":");out.integer(notice.module);
+  out.raw(",\"epoch\":");out.integer(notice.epoch);out.raw(",\"fault\":");faultCodeWrite(out,notice.module,notice.code,notice.status,notice.detail);out.raw("}");
+ }
+ out.raw("],\"clear\":{\"module\":0,\"available\":");out.raw(faultClearBlocked()[0]?"false":"true");
+ out.raw(",\"reason\":");out.string(faultClearBlocked());out.raw("}");
  out.raw(",\"modules\":[");bool first=true;
  for(uint8_t module:{0,2}){
   if(!first)out.raw(",");first=false;const MonModule &snapshot=monModules[module];

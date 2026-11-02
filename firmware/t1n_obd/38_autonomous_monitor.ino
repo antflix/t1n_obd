@@ -6,6 +6,7 @@
 #include <SD.h>
 #include <time.h>
 #include "monitor_dtc_diff.h"
+#include "fault_inbox.h"
 extern uint32_t lastDtcScanMs; // defined in 90_setup.ino
 
 struct MonModule {
@@ -24,6 +25,30 @@ static uint32_t monEgsDue=0,monHzrDue=0;
 static ModuleId monTarget=MOD_ENGINE;
 static uint32_t monDtcEvents=0,monLastClockLogMs=0;
 static String monLastError="";
+static FaultInbox faultInbox;
+static String faultInboxError="";
+static bool faultInboxDirty=false;
+bool faultInboxSave(){
+ Preferences p;if(!p.begin("t1nnotices",false)){faultInboxError="Cannot save unread fault alerts";return false;}
+ bool ok=p.putBytes("inbox",&faultInbox,sizeof(faultInbox))==sizeof(faultInbox);p.end();
+ faultInboxDirty=!ok;faultInboxError=ok?"":"Cannot save unread fault alerts";return ok;
+}
+void faultInboxLoad(){
+ Preferences p;if(!p.begin("t1nnotices",true))return;
+ size_t length=p.getBytesLength("inbox");
+ if(length){if(length!=sizeof(faultInbox)||p.getBytes("inbox",&faultInbox,sizeof(faultInbox))!=sizeof(faultInbox)||!faultInbox.valid()){faultInbox=FaultInbox{};faultInboxError="Unread fault alert storage is invalid";}}
+ p.end();
+}
+bool faultAcknowledge(uint32_t id){
+ for(uint32_t i=0;i<faultInbox.count;i++)if(faultInbox.items[i].id==id){
+  FaultNotice previous=faultInbox.items[i];
+  faultInbox.remove(id);
+  if(faultInboxSave())return true;
+  for(uint32_t j=faultInbox.count;j>i;j--)faultInbox.items[j]=faultInbox.items[j-1];
+  faultInbox.items[i]=previous;faultInbox.count++;return false;
+ }
+ return true; // Already acknowledged by another display.
+}
 
 void monitorPersistedSample(uint8_t mod){
   if(mod<6)monModules[mod].recentWrites++;
@@ -125,6 +150,14 @@ void monitorDtcSnapshot(uint8_t mod,const uint16_t *codes,const uint8_t *statuse
     if(!monitorDtcEvent(mod,events[i].code,events[i].status,kind,events[i].detail))
       allEventsSaved=false;
   }
+  bool noticesChanged=false,noticesFull=false;
+  for(size_t i=0;i<n;i++)if(events[i].kind==MON_DTC_NEW&&!faultInbox.find(mod,events[i].code)){
+    if(!faultInbox.add(mod,events[i].code,events[i].status,events[i].detail,historyNow())){
+      noticesFull=true;allEventsSaved=false;
+    }else{noticesChanged=true;faultInboxDirty=true;}
+  }
+  if((noticesChanged||faultInboxDirty)&&!faultInboxSave())allEventsSaved=false;
+  if(noticesFull)faultInboxError="Unread fault alerts full; open alerts to acknowledge them";
   // Keep previous successful baseline if an event could not be persisted;
   // the next ECU scan can retry rather than silently losing a new fault.
   if(!allEventsSaved)return;
@@ -137,6 +170,7 @@ void monitorDtcSnapshot(uint8_t mod,const uint16_t *codes,const uint8_t *statuse
 }
 void monitorBegin(){
   monitorLoadDtcSnapshots();
+  faultInboxLoad();
   uint32_t now=millis();
   monRetryMs=now+1000UL;monEgsDue=now+240000UL;
   monHzrDue=now+900000UL;

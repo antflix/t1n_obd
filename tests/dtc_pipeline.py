@@ -18,6 +18,9 @@ support=r'''
 #include <iostream>
 #include "FS.h"
 #include "monitor_dtc_diff.h"
+#include "fault_inbox.h"
+FaultInbox faultInbox;String faultInboxError;bool faultInboxDirty=false;
+bool faultInboxSave(){faultInboxDirty=false;return true;}
 uint32_t ticks=0,epoch=0;uint32_t millis(){return ticks;}uint32_t historyNow(){return epoch;}
 bool busy=false,diagnosticSession=true,eventsWritable=true;uint8_t activeModule=0;
 uint32_t nextPollMs=0;struct {uint32_t pollIntervalMs=1000;}cfg;String dtcText;
@@ -73,6 +76,12 @@ int main(){
  saved["cr2"]="148120";monModules[0]=MonModule{};monitorLoadDtcSnapshots();assert(!monModules[0].dtcBaseline);
  saved["cr2"]="2:1481200104010Z";monitorLoadDtcSnapshots();assert(!monModules[0].dtcBaseline);
  saved["cr2"]="2:";times["cr2time"]=0;monitorLoadDtcSnapshots();assert(monModules[0].dtcBaseline&&monModules[0].dtcCount==0&&monModules[0].lastDtcEpoch==0);
+ // New-code notices survive later status changes and disappearance until acknowledged.
+ monitorDtcSnapshot(0,before.codes,before.statuses,1,before.details);
+ auto notice=faultInbox.find(0,before.codes[0]);assert(notice&&faultInbox.count==1);
+ before.statuses[0]^=0x20;monitorDtcSnapshot(0,before.codes,before.statuses,1,before.details);
+ assert(faultInbox.find(0,before.codes[0])==notice);
+ monitorDtcSnapshot(0,before.codes,before.statuses,0,before.details);assert(faultInbox.count==1);
  std::cout<<"Production DTC pipeline: spaced single-owner reads, unavailable details, versioned reboot persistence, unchanged scans, subtype events, failed SD event, module switch, malformed snapshots and unknown time PASS\n";
 }
 '''

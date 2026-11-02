@@ -5,8 +5,6 @@ const cr2={schemaVersion:1,family:'cr2',records:[
  {code:'P1481',subFault:4,label:'Glow-plug failure',meaning:'Channel 3'}]};
 const egs={schemaVersion:1,family:'egs',records:[{code:'P1481',subFault:5,label:'Transmission-specific description',meaning:'Symptom five'}]};
 const fault={code:'P1481',rawCode:0x1481,rawStatus:'20',subFault:{kind:'cr2-mask',value:5,state:'known',nrc:null}};
-assert.equal(T.faultEventLabel('BASELINE'),'Present at first scan');
-assert.equal(T.faultEventLabel('NOT_REPORTED'),'Not seen on later scan');
 const resolved=T.resolveFault(fault,0,cr2);
 assert.deepEqual(resolved.subFaultDescriptions,['Channel 1','Channel 3']);
 assert.match(T.subFaultLabel(resolved),/5.*0x05/);

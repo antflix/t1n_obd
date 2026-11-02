@@ -24,6 +24,7 @@ std::vector<ModuleId> connections;
 bool sdCardReady(){return false;}uint32_t historyNow(){return 0;}
 String historyClockJson(){return "unknown";}String moduleName(ModuleId){return "module";}
 void monitorLoadDtcSnapshots(){snapshotsLoaded++;}
+void faultInboxLoad(){}
 void monitorLog(const String&,ModuleId,const String&){}
 void disconnectCurrentModule(){diagnosticSession=false;livePolling=false;}
 bool connectModule(ModuleId m){connections.push_back(m);activeModule=m;

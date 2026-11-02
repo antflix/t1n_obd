@@ -40,7 +40,6 @@
   const faultFamilies=Object.freeze(['cr2','abs','egs','hzr','ewm','ki']);
   const catalogFamilies=Object.freeze(['cr2','cr3','egs','ewm','abs','esp','airbag','alarm','ki','radio','park','wsp','zv','hzr','zhe','zuh']);
   const faultFamilyLabels=Object.freeze({cr2:'Engine / CR2',cr3:'Engine / CR3',egs:'Transmission / EGS',ewm:'Shifter / EWM',abs:'ABS brakes',esp:'Stability / ESP',airbag:'Airbag / SRS',alarm:'Alarm / SSM',ki:'Instrument cluster',radio:'Radio',park:'Park assist',wsp:'Immobilizer / SKREEM',zv:'Central locking / RKE',hzr:'Heating & A/C',zhe:'Cabin heater',zuh:'Heater booster'});
-  function faultEventLabel(kind){return {BASELINE:'Present at first scan',NEW:'Newly detected',STATUS_CHANGED:'Status changed',SUBFAULT_CHANGED:'Fault condition changed',NOT_REPORTED:'Not seen on later scan',STORED:'Saved fault'}[kind]||'Saved fault';}
   function validSubFault(module,sub){
     const kind=module===0?'cr2-mask':module===2?'egs-symptom':null;
     return !!sub&&sub.state==='known'&&sub.kind===kind&&Number.isInteger(sub.value)&&sub.value>=0&&sub.value<=255;
@@ -148,6 +147,17 @@
         if (!response.ok) throw failure(data.code || 'HTTP_'+response.status,data.error || 'Scanner request failed ('+response.status+')');
         return data;
     }
+    function faultAction(action,fields) {
+      return serialize(async()=>{
+        const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),12000);
+        try{
+          const response=await fetcher(base+'/api/monitor/faults/'+action,{method:'POST',cache:'no-store',signal:controller.signal,headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(fields).toString()});
+          const data=await response.json();
+          if(!response.ok)throw failure(data.code||'FAULT_ACTION_FAILED',data.error||'Fault action failed');
+          return data;
+        }finally{clearTimeout(timer);}
+      });
+    }
     async function snapshot() {
       const status = await request('/api/status');
       if (!Number.isInteger(status.moduleId)) throw failure('INVALID_STATUS','Invalid scanner status');
@@ -174,7 +184,7 @@
       const data=await request('/api/monitor/faults');
       if(data.schemaVersion!==2||!Array.isArray(data.modules)||!Array.isArray(data.events))throw failure('INVALID_FAULTS','Unsupported fault response');
       const loaded=new Map();
-      for(const module of new Set([...data.modules.filter(m=>m.codes?.length).map(m=>m.module),...data.events.map(e=>e.module)])){
+      for(const module of new Set([...data.modules.filter(m=>m.codes?.length).map(m=>m.module),...data.events.map(e=>e.module),...(data.notifications||[]).map(n=>n.module)])){
         try{loaded.set(module,await faultCatalog(faultFamilies[module]));}
         catch(error){loaded.set(module,{error:error.message});}
       }
@@ -182,7 +192,7 @@
         const catalog=loaded.get(module);
         return catalog&&!catalog.error?resolveFault(fault,module,catalog):{...fault,module,family:faultFamilies[module],description:'Description unavailable',subFaultDescriptions:[],referenceNotes:[],referenceConflict:false,catalogError:catalog?.error||'Module catalog unavailable'};
       };
-      return {...data,modules:data.modules.map(m=>({...m,codes:m.codes.map(f=>({...enrich(f,m.module),scanEpoch:m.lastScanEpoch}))})),events:data.events.map(e=>({...e,fault:enrich(e.fault,e.module)}))};
+      return {...data,notifications:(data.notifications||[]).map(n=>({...n,fault:enrich(n.fault,n.module)})),modules:data.modules.map(m=>({...m,codes:m.codes.map(f=>({...enrich(f,m.module),scanEpoch:m.lastScanEpoch}))})),events:data.events.map(e=>({...e,fault:enrich(e.fault,e.module)}))};
     }
     function history(query) {
       const q = {module:Number(query.module),id:String(query.id),range:String(query.range || '24h')};
@@ -217,7 +227,7 @@
       result.then(() => pending.delete(key),() => pending.delete(key));
       return result.then(clone);
     }
-    return {request,snapshot,history,faults,faultCatalog,historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
+    return {request,snapshot,history,faults,faultCatalog,acknowledgeFault:id=>faultAction('ack',{id:String(id)}),clearEngineFaults:()=>faultAction('clear',{confirm:'parked-engine-off'}),historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
   }
   const escape = value => String(value === undefined ? '' : value).replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const palette = ['#4abfff','#f7ba52','#66dca9','#ed829e','#ae94ff','#e0dc72','#8dd9db','#f29261'];
@@ -283,5 +293,5 @@
     ].map(quote).join(','))));
     return lines.join('\r\n')+'\r\n';
   }
-  return {createClient,faultFamilies,catalogFamilies,faultFamilyLabels,faultEventLabel,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,renderHistorySvg,exportCsv};
+  return {createClient,faultFamilies,catalogFamilies,faultFamilyLabels,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,renderHistorySvg,exportCsv};
 });

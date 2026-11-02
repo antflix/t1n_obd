@@ -104,6 +104,16 @@ web.on("/api/sd/test",HTTP_POST,[]{String msg;bool ok=sdTestCard(msg);web.send(o
 web.on("/api/sd/upload",HTTP_POST,sdUploadFinish,sdUploadChunk);
 web.on("/api/sd/file",HTTP_GET,sdServeAssetDownload);
 web.on("/api/monitor/faults",HTTP_GET,monitorFaultsSend);
+web.on("/api/monitor/faults/ack",HTTP_POST,[]{
+ String id=web.arg("id");
+ if(!id.length()||id.length()>10){web.send(400,"application/json","{\"error\":\"Invalid notification id\"}");return;}
+ for(size_t i=0;i<id.length();i++)if(!isdigit((unsigned char)id[i])){web.send(400,"application/json","{\"error\":\"Invalid notification id\"}");return;}
+ unsigned long long value=strtoull(id.c_str(),nullptr,10);
+ if(!value||value>UINT32_MAX){web.send(400,"application/json","{\"error\":\"Invalid notification id\"}");return;}
+ bool ok=faultAcknowledge((uint32_t)value);
+ web.send(ok?200:503,"application/json",ok?"{\"ok\":true}":"{\"error\":\"Cannot save fault acknowledgment; alert remains unread\"}");
+});
+web.on("/api/monitor/faults/clear",HTTP_POST,faultClearRequest);
 web.on("/api/monitor/status",HTTP_GET,[]{
   web.sendHeader("Cache-Control","no-store");
   web.send(200,"application/json",monitorStatusJson());

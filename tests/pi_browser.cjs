@@ -14,7 +14,7 @@ async function testPi(browser,name='Chromium'){
   else if(url.pathname==='/api/sensors')data={moduleId:0,module:'Engine / CR2',items:[sensor('coolant',84.4),sensor('oilTemp',116,'°C','warn'),sensor('battery',13.8,'V'),sensor('rail',954,'bar'),sensor('railTarget',962,'bar'),sensor('boost',1634,'hPa'),sensor('boostTarget',1638,'hPa')]};
   else if(url.pathname==='/api/history/status')data={available:mode!=='storageError',storage:'microSD',successfulWrites:100,writeErrors:0,error:mode==='storageError'?'Card read failed':'',clock:{valid:true}};
   else if(url.pathname==='/api/monitor/status')data={enabled:true,modules:[],error:''};
-  else if(url.pathname==='/api/monitor/faults')data={schemaVersion:2,eventHistoryAvailable:true,truncated:false,modules:[{module:0,baseline:true,codes:[{rawCode:8215,code:'P2017',rawStatus:'E0',description:'Verified fixture definition'}]},{module:2,baseline:false,codes:[]}],events:Array.from({length:12},(_,i)=>({id:i+1,module:0,type:'BASELINE',epoch:1793490000+i,fault:{rawCode:8215,code:'P2017',rawStatus:'E0',description:'Verified fixture definition'}}))};
+  else if(url.pathname==='/api/monitor/faults')data={schemaVersion:2,eventHistoryAvailable:true,truncated:false,modules:[{module:0,baseline:true,codes:Array.from({length:13},(_,i)=>({rawCode:8215+i,code:'P'+(0x2017+i).toString(16).toUpperCase(),rawStatus:'E0',description:'Verified fixture definition'}))},{module:2,baseline:false,codes:[]}],events:Array.from({length:12},(_,i)=>({id:i+1,module:0,type:'BASELINE',epoch:1793490000+i,fault:{rawCode:8215,code:'P2017',rawStatus:'E0',description:'Verified fixture definition'}}))};
   else if(url.pathname==='/api/sd/file')data={schemaVersion:1,family:'cr2',records:[{code:'P2017',subFault:null,label:'Verified fixture definition',meaning:''}]};
   else if(url.pathname==='/api/history/data'){
    historyQueries.push(url.searchParams.toString());
@@ -31,9 +31,9 @@ async function testPi(browser,name='Chromium'){
   assert(await page.locator('#health').evaluate(e=>e.scrollHeight<=e.clientHeight));
   assert(!/RPM|Vehicle speed|PREVIEW|P0XXX/.test(await page.locator('#app').innerText()));
   assert.equal(await page.locator('#healthGrid .health-card').count(),6);
-  await page.locator('[data-page=faults]').tap();await page.waitForSelector('#faultList [data-fault]');assert((await page.locator('#faultList').innerText()).includes('Saved fault'));await page.locator('.fault-history>summary').tap();assert((await page.locator('#faultList').innerText()).includes('Present at first scan'));assert(!(await page.locator('#faultList').innerText()).includes('BASELINE'));
+  await page.locator('[data-page=faults]').tap();await page.waitForSelector('#faultList [data-fault]');assert.equal(await page.locator('#faultList [data-fault]').count(),13);assert.equal(await page.locator('.fault-history').count(),0);assert(!(await page.locator('#faultList').innerText()).includes('BASELINE'));
   // Stable lists must retain their touch targets across the one-second render tick.
-  const original=await page.locator('#faultList [data-fault]').elementHandle();
+  const original=await page.locator('#faultList [data-fault]').first().elementHandle();
   await page.waitForTimeout(1200);assert(await original.evaluate(e=>e.isConnected));
   const touch=name==='Chromium'?await page.context().newCDPSession(page):null;
   async function swipe(selector){
@@ -49,7 +49,7 @@ async function testPi(browser,name='Chromium'){
   await swipe('#faultList');assert(!(await page.locator('#detail').isVisible()),'Swiping faults must not open a code');
   await page.waitForTimeout(1100);assert(await page.locator('#faultList').evaluate(e=>e.scrollTop)>0||!touch);
   await page.locator('#faultList').evaluate(e=>e.scrollTop=0);
-  await page.locator('#faultList [data-fault]').tap();assert((await page.locator('#detailBody').innerText()).includes('Verified fixture definition'));await page.locator('#closeDetail').tap();
+  await page.locator('#faultList [data-fault]').first().tap();assert((await page.locator('#detailBody').innerText()).includes('Verified fixture definition'));await page.locator('#closeDetail').tap();
   await page.locator('[data-page=health]').tap();await page.locator('[data-metric=rail]').tap();await page.waitForFunction(()=>!document.querySelector('#exportCsv').disabled);
   assert(historyQueries.some(q=>q.includes('id=rail&')));assert(historyQueries.some(q=>q.includes('id=railTarget&')));
   assert(await page.locator('#chart svg').count()>0);await page.locator('#chooseMetric').tap();await page.waitForSelector('#detail.modal-in');const selected=await page.locator('.metric-options input:checked').count();await swipe('.picker-layout .metric-options');assert.equal(await page.locator('.metric-options input:checked').count(),selected,'Swiping labels must not change selection');await page.locator('#pickerDone').tap();
