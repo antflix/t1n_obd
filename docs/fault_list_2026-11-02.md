@@ -51,3 +51,29 @@ UART isolation, SD history and browser regressions are also run.
 
 Installation evidence and final build sizes/checksums are stored privately in
 `dist/release-1.10.40-manifest.json` and `dist/postupload-1.10.40.json`.
+
+## Installation
+
+Installed over the existing CP2102 USB connection. The previous .38 uptime was
+25,871,875 ms (over seven hours); it was not connected, busy or polling at upload.
+Only the application at 0x10000 was written and its flash hash verified. All five
+matching SD UI files passed SHA-256 readback verification; existing reference
+files and history journals were reused. .38 firmware/UI artifacts remain available
+for rollback.
+
+Compiled application: 1,384,144 bytes of 1,966,080 available; global RAM 122,888
+bytes. The fixed unread inbox adds about 1 KiB of static RAM. Sensor streaming,
+RAM log limits and timing isolation remain unchanged.
+
+The installed API confirmed .40, mounted/available SD history, zero history read,
+write or corruption errors, an empty unread inbox without errors, and a disabled
+clear action because the engine ECU was disconnected. No real fault clear was
+sent, and no new ECU session was manually initiated.
+
+The actual Pi Chromium interface displayed one ten-code list from its available
+engine/EGS snapshots, no fault-history section, the disabled clear button and an
+800×480 full-screen troubleshooting dialog. The System screen confirmed .40.
+The scanner tab was returned to Health; Pi configuration and the separate HUD
+tab were preserved. New-fault/acknowledgment and clearing transitions were tested
+with fixtures, not by creating or clearing vehicle faults. Active ECU logging
+and live clearing were not qualified by this van-off installation.
