@@ -30,3 +30,13 @@ through 17 KB with the 2 KB write bound. Sensor streaming, UART isolation and
 the production DTC queue/persistence tests also passed. Arduino compilation
 passed against the existing OTA partition. Installation and live heap results
 must be recorded separately; these are prepared source changes only.
+
+Installed over the existing USB connection on 2026-11-02 under the parked
+installation approval. Esptool verified the application hash. The running
+API reports .37: free heap was 89,700 bytes after asset checks, versus about
+68,000 before, with minimum 68,368 and largest free block 47,092. All four
+unchanged SD page assets passed readback hashes; only the matching version
+manifest was replaced. Saved codes/sub-faults remain readable and SD reports
+no error. The full offline regression suite passed. ECU attempts still have
+no reply in this physical configuration; connected-vehicle stability and the
+original outage root cause remain unverified.
