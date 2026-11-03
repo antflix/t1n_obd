@@ -28,7 +28,7 @@ const server=http.createServer((req,res)=>{
  if(u.pathname==='/api/status')data={moduleId,module:modules[moduleId].name,connected,polling:connected,firmware:'TEST-FIXTURE',uptimeMs:2000,status:'Read-only fixture',error:''};
  else if(u.pathname==='/api/sensors'){
   if(mode==='sensorError'){code=503;data={error:'Sensor response unavailable'};}
-  else data={moduleId,module:modules[moduleId].name,items:moduleId===2?[sensor('temp',50)]:[sensor('rpm',812,'rpm'),sensor('coolant',85),sensor('battery',14,'V'),sensor('rail',300,'bar'),{...sensor('railTarget',302,'bar'),sampleMs:mode==='skewPending'?5000:1000},sensor('boost',1000,'hPa'),sensor('boostTarget',1002,'hPa'),sensor('speed',0,'km/h')]};
+  else data={moduleId,module:modules[moduleId].name,items:moduleId===2?[sensor('temp',50)]:[sensor('rpm',812,'rpm'),sensor('coolant',85),sensor('battery',14,'V'),sensor('rail',300,'bar'),{...sensor('railTarget',302,'bar'),sampleMs:mode==='skewPending'?5000:1000},sensor('boost',1000,'hPa'),sensor('boostTarget',1002,'hPa'),sensor('speed',0,'km/h'),{...sensor('neverRead',0),valid:0,stale:1,sampleMs:0},sensor('g2164_b0',12,'')]};
  }
  else if(u.pathname==='/api/history/data'){
   if((mode==='pending'||mode==='skewPending')&&pending++<(mode==='skewPending'?6:2)){code=202;data={ok:false,loading:true,code:'HISTORY_LOADING',error:'SD query loading'};}
@@ -53,7 +53,16 @@ async function mobileTests(browser,name){
  mode='normal';moduleId=0;connected=1;writes=[];
  try{
   await page.goto(base+'/');await page.waitForFunction(()=>document.querySelector('#allCards')?.textContent.includes('coolant'));
-  await page.click('[data-v="live"]');await page.locator('#allCards [data-metric-id="coolant"]').click();
+  assert.equal(await page.locator('#overview').count(),0);
+  assert.equal(await page.locator('[data-v=modules]').count(),0);
+  assert.equal(await page.locator('#live.on').count(),1);
+  assert.equal(await page.locator('[data-metric-id=neverRead]').count(),0);
+  assert.equal(await page.locator('#allCards [data-metric-id=speed]').count(),1,'Zero is a valid measurement');
+  assert.equal(await page.locator('#allCards [data-metric-id=g2164_b0]').count(),0);
+  assert.equal(await page.locator('#rawCards [data-metric-id=g2164_b0]').count(),1);
+  assert.match(await page.locator('.sensorGroup h2').first().textContent(),/Actual & target/);
+  assert.equal(await page.locator('#allCards [data-metric-id=railTarget]').count(),0,'Target is shown once in its paired card');
+  await page.locator('#allCards [data-metric-id="coolant"]').click();
   await page.waitForFunction(()=>document.querySelector('#trendPlot svg'));
   assert.equal(await page.locator('body').evaluate(e=>getComputedStyle(e).getPropertyValue('--accent').trim()),'#83d5e8');
   const zoomBefore=await page.evaluate(()=>document.querySelector('#trendCanvas').clientWidth);
@@ -125,13 +134,13 @@ async function mobileTests(browser,name){
   mode='storageError';moduleId=0;connected=1;await page.evaluate(async()=>{await refresh();await checkHistoryStorage();});assert.match(await page.locator('#allCards').textContent(),/812/);assert.match(await page.locator('#historyStorage').textContent(),/Card read failed/);
   mode='sensorError';await page.evaluate(()=>refresh());assert.match(await page.locator('#linkState').textContent(),/Scanner online/);assert.doesNotMatch(await page.locator('#allCards').textContent(),/812/);
   mode='normal';moduleId=0;connected=1;await page.evaluate(()=>refresh());
-  await page.evaluate(async()=>{selectModule(2);await historyLoadPromise;});assert.equal(await page.evaluate(()=>chartModule),2);assert.equal(await page.evaluate(()=>S.moduleId),0);
+  await page.evaluate(async()=>{selectModule(2);openModuleHistory();await historyLoadPromise;});assert.equal(await page.evaluate(()=>chartModule),2);assert.equal(await page.evaluate(()=>S.moduleId),0);
   mode='offline';await page.evaluate(()=>refresh());assert.match(await page.locator('#linkState').textContent(),/offline|unavailable/i);
   mode='normal';await page.evaluate(()=>refresh());
   mode='missingCharts';await page.reload();await page.waitForFunction(()=>document.querySelector('#allCards')?.textContent.includes('812'));
   await page.click('[data-v="live"]');await page.locator('#allCards [data-metric-id="coolant"]').click();
   await page.waitForFunction(()=>document.querySelector('#trendFoot').textContent.includes('Chart library unavailable'));
-  assert.match(await page.locator('#keyCards').textContent(),/812/);assert.equal(await page.locator('#trendPlot svg').count(),0);
+  assert.match(await page.locator('#allCards').textContent(),/812/);assert.equal(await page.locator('#trendPlot svg').count(),0);
   assert.equal(writes.length,0,'Mobile navigation and reconnect must never send diagnostic or clock POSTs');assert.deepEqual(errors,[],'Mobile page exceptions');
  }finally{await page.close();}
 }

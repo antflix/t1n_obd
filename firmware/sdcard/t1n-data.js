@@ -8,8 +8,8 @@
   'use strict';
   const MAX_POINTS = 200, MAX_SERIES = 8, FRESH_MS = 24000;
   const pairSpecs = Object.freeze({
-    rpm: {target:'idleTarget',title:'Engine speed'},
-    lowFuel: {target:'lowFuelMin',title:'Low-side fuel pressure',mode:'min'},
+    rpm: {target:'idleTarget',title:'Engine speed',targetLabel:'IDLE TARGET'},
+    lowFuel: {target:'lowFuelMin',title:'Low-side fuel pressure',mode:'min',targetLabel:'ECU MINIMUM'},
     boost: {target:'boostTarget',title:'Boost / MAP'},
     rail: {target:'railTarget',title:'Rail pressure'},
     gear: {target:'targetGear',title:'Gear',mode:'gear'},
@@ -40,6 +40,24 @@
   const faultFamilies=Object.freeze(['cr2','abs','egs','hzr','ewm','ki']);
   const catalogFamilies=Object.freeze(['cr2','cr3','egs','ewm','abs','esp','airbag','alarm','ki','radio','park','wsp','zv','hzr','zhe','zuh']);
   const faultFamilyLabels=Object.freeze({cr2:'Engine / CR2',cr3:'Engine / CR3',egs:'Transmission / EGS',ewm:'Shifter / EWM',abs:'ABS brakes',esp:'Stability / ESP',airbag:'Airbag / SRS',alarm:'Alarm / SSM',ki:'Instrument cluster',radio:'Radio',park:'Park assist',wsp:'Immobilizer / SKREEM',zv:'Central locking / RKE',hzr:'Heating & A/C',zhe:'Cabin heater',zuh:'Heater booster'});
+  function sensorCategory(module,item){
+    const id=item.id,label=item.label||'';
+    if(/^g[0-9a-f]+_b\d+$/i.test(id)||/\braw\b/i.test(label))return 'Raw readings';
+    if(/temp|coolant|intake|egt|hzOutside|hzCabin|hzEvap|hzOutlet|kiOutside/i.test(id)||item.unit==='°C')return 'Temperatures';
+    if(/battery|voltage|sensor5v|supply|lowFuelRaw/i.test(id)||item.unit==='V')return 'Electrical';
+    if(/wheel|brake|pump|outletFL/i.test(id)&&module===1)return 'Wheels & brakes';
+    if(module===3)return 'Climate';
+    if(/fuel|rail|drvCurrent|cylCorr/i.test(id))return 'Fuel & injection';
+    if(/boost|maf|atmos|egr|airMass/i.test(id))return 'Air & boost';
+    if(module===2&&/gear|rpm|slip|pressure|current|torque|converter|selector|program|^n[23]$|tcc/i.test(id))return 'Transmission';
+    if(/rpm|speed|load|pedal|torque|oilLevel|oilQuality/i.test(id))return 'Engine & driving';
+    if(!item.unit||/switch|command|status|limp|kickdown|upshift|downshift/i.test(label))return 'Controls & status';
+    return 'Other readings';
+  }
+  function faultSearchUrl(fault){
+    const family=fault.family||faultFamilies[fault.module];
+    return 'https://www.google.com/search?q='+encodeURIComponent([fault.code,'T1N OM612',faultFamilyLabels[family]||family].filter(Boolean).join(' '));
+  }
   function validSubFault(module,sub){
     const kind=module===0?'cr2-mask':module===2?'egs-symptom':null;
     return !!sub&&sub.state==='known'&&sub.kind===kind&&Number.isInteger(sub.value)&&sub.value>=0&&sub.value<=255;
@@ -162,7 +180,7 @@
   function createClient(options) {
     const opts = options || {}, fetcher = opts.fetchImpl || globalThis.fetch.bind(globalThis);
     const now = opts.now || Date.now, base = (opts.baseUrl || '').replace(/\/$/,'');
-    const cache = new Map(), pending = new Map(), catalogs = new Map();
+    const cache = new Map(), pending = new Map(), catalogs = new Map(), guideIndexes = new Map();
     let queue = Promise.resolve(), historyQueue = Promise.resolve(), cacheGeneration = 0;
     function serialize(task) {
       const result = queue.then(task);
@@ -220,6 +238,28 @@
       if(result.schemaVersion!==1||result.family!==family||!Array.isArray(result.records)||result.records.length>600||result.records.some(r=>typeof r.code!=='string'||typeof r.label!=='string'||typeof r.meaning!=='string'||r.subFault!==null&&(!Number.isInteger(r.subFault)||r.subFault<0||r.subFault>255)))throw failure('INVALID_CATALOG','Invalid module fault catalog');
       catalogs.set(family,result);return result;
     }
+    async function guideAvailability(fault){
+      const family=fault.family||faultFamilies[fault.module],code=fault.code;
+      if(!catalogFamilies.includes(family)||!/^(?:[PCBU][0-9A-F]{4}|N[0-9A-F]{4}|[0-9A-F]{1,5})$/.test(code))
+        return {available:false,reason:'No troubleshooting steps are available for this code.'};
+      const key=family+':'+code;
+      if(!guideIndexes.has(key)){
+        const loading=request('/api/sd/file?name=dtc-guide-'+family+'-'+code+'.json').then(index=>{
+          if(index.schemaVersion!==3||index.family!==family||index.code!==code||!Array.isArray(index.variants)||index.variants.length>64||index.variants.some(v=>!Number.isInteger(v.stepCount)||v.stepCount<0))
+            throw failure('INVALID_GUIDE','Invalid troubleshooting index');
+          return index;
+        }).catch(error=>{
+          if(['ASSET_NOT_FOUND','HTTP_404'].includes(error.code))return null;
+          guideIndexes.delete(key);throw error;
+        });
+        guideIndexes.set(key,loading);
+        while(guideIndexes.size>64)guideIndexes.delete(guideIndexes.keys().next().value);
+      }
+      const index=await guideIndexes.get(key);
+      if(!index||!index.variants.some(v=>v.stepCount>0))return {available:false,reason:'No troubleshooting steps are available for this code.'};
+      const matched=matchingGuideIndexes(fault,index.variants),variants=matched===null?index.variants:matched.map(i=>index.variants[i]);
+      return variants.some(v=>v.stepCount>0)?{available:true,reason:''}:{available:false,reason:'No verified troubleshooting steps are available for this fault condition.'};
+    }
     async function faults(){
       const data=await request('/api/monitor/faults');
       if(data.schemaVersion!==2||!Array.isArray(data.modules)||!Array.isArray(data.events))throw failure('INVALID_FAULTS','Unsupported fault response');
@@ -267,7 +307,7 @@
       result.then(() => pending.delete(key),() => pending.delete(key));
       return result.then(clone);
     }
-    return {request,snapshot,history,faults,faultCatalog,acknowledgeFault:id=>faultAction('ack',{id:String(id)}),clearEngineFaults:()=>faultAction('clear',{confirm:'parked-engine-off'}),historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
+    return {request,snapshot,history,faults,faultCatalog,guideAvailability,acknowledgeFault:id=>faultAction('ack',{id:String(id)}),clearEngineFaults:()=>faultAction('clear',{confirm:'parked-engine-off'}),historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
   }
   function prepareSeries(series) {
     if (!Array.isArray(series) || series.length > MAX_SERIES) throw failure('INVALID_SERIES','Select up to eight history series');
@@ -292,5 +332,5 @@
     ].map(quote).join(','))));
     return lines.join('\r\n')+'\r\n';
   }
-  return {createClient,faultFamilies,catalogFamilies,faultFamilyLabels,faultMetrics,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,prepareSeries,exportCsv};
+  return {createClient,sensorCategory,faultSearchUrl,faultFamilies,catalogFamilies,faultFamilyLabels,faultMetrics,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,prepareSeries,exportCsv};
 });

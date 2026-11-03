@@ -2,7 +2,7 @@ name: Build ESP32 firmware
 
 on:
   push:
-    branches: [main, 'feature/autonomous-sd-monitor-20261028', 'feature/shared-sd-data-20261030', 'fix/automatic-cr2-20261031', 'feat/shared-ui-theme-charts-20261103']
+    branches: [main, 'feature/autonomous-sd-monitor-20261028', 'feature/shared-sd-data-20261030', 'fix/automatic-cr2-20261031', 'feat/shared-ui-theme-charts-20261103', 'feat/mobile-sensor-fault-layout-20261103']
     paths:
       - 'firmware/**'
       - 'tests/**'

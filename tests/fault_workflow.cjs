@@ -17,6 +17,7 @@ async function test(engine,name){
   if(u.pathname==='/api/history/status')data={available:true,clock:{valid:true}};
   if(u.pathname==='/api/monitor/status')data={enabled:true};
   if(u.pathname==='/api/monitor/faults')data={schemaVersion:2,clear:{available:true,module:0,reason:''},notifications:unread,events:[],modules:[{module:0,baseline:true,lastScanEpoch:1793490010,codes:[fault(0x1481,unread.some(n=>n.id===1)?1:0)]}]};
+  if(u.pathname==='/api/sd/file'&&u.searchParams.get('name')?.startsWith('dtc-guide-')){res.end(JSON.stringify({schemaVersion:3,family:'cr2',code:'P1481',variants:[{stepCount:6,selector:{verified:true,kind:'cr2-mask',values:[1]}}]}));return;}
   if(u.pathname==='/api/sd/file')data={schemaVersion:1,family:'cr2',records:[{code:'P1481',subFault:1,label:'Glow plug',meaning:'Channel 1'},{code:'P1482',subFault:1,label:'Glow module',meaning:'Signal'}]};
   if(u.pathname==='/api/monitor/faults/ack'){
    if(failAck){res.statusCode=503;data={error:'Cannot save acknowledgment'};}
@@ -30,7 +31,7 @@ async function test(engine,name){
  try{
   await page.goto(base+'/pi');await page.locator('[data-page=faults]').tap();await page.waitForSelector('[data-fault]');
   assert.equal(await page.locator('[data-fault]').count(),1);assert.equal(await page.locator('#faultList .event-tag').textContent(),'NEW');assert.equal(await page.locator('.fault-history').count(),0);assert.deepEqual(posts,[]);
-  await page.locator('[data-fault]').tap();await page.waitForFunction(()=>!document.querySelector('#faultList .event-tag'));assert.equal(unread.length,1);await page.locator('#closeDetail').tap();
+  await page.locator('[data-fault]').tap();await page.locator('[data-guide-code]').waitFor();assert.match(await page.locator('.dtcSearch').getAttribute('href'),/google.com/);await page.waitForFunction(()=>!document.querySelector('#faultList .event-tag'));assert.equal(unread.length,1);await page.locator('#closeDetail').tap();
   await page.reload();await page.locator('[data-page=faults]').tap();await page.waitForSelector('[data-fault]');assert.equal(await page.locator('#faultList .event-tag').count(),0);
   await page.locator('[data-page=alerts]').tap();await page.waitForSelector('[data-issue]');assert((await page.locator('#alertList').innerText()).includes('P1482'),'A disappeared but unread code remains an alert');
   failAck=true;await page.getByRole('button',{name:/New fault: P1482/}).tap();await page.waitForFunction(()=>document.querySelector('#faultAckStatus')?.textContent.includes('Cannot save'));assert.equal(unread.length,1);await page.locator('#closeDetail').tap();
@@ -39,7 +40,7 @@ async function test(engine,name){
   await page.locator('#clearFaults').tap();await page.locator('#confirmClearFaults').tap();await page.waitForFunction(()=>document.querySelector('#clearFaultResult')?.textContent.includes('Clear accepted'));assert.equal(clears,1);assert.equal(await page.locator('[data-fault]').count(),1,'Accepted clearing alone cannot empty the fault list');
   unread=[{id:3,module:0,epoch:1793490020,fault:fault(0x1481,3)}];await page.goto(base+'/');await page.waitForSelector('#faultAlerts button');await page.locator('#faultAlerts button').tap();await page.waitForFunction(()=>document.querySelector('#faultAlerts').hidden);assert.equal(unread.length,0);assert.equal(await page.locator('[data-fault-key]').count(),1);
   await page.reload();await page.waitForFunction(()=>document.querySelector('#faultText details'));assert.equal(await page.locator('#faultAlerts button').count(),0);
-  await page.locator('[data-v=faults]').tap();page.once('dialog',d=>d.dismiss());await page.locator('#clearFaults').tap();assert.equal(clears,1);
+  await page.locator('[data-v=faults]').tap();await page.locator('.faultGuide a').waitFor();assert.match(await page.locator('.faultActions .dtcSearch').getAttribute('href'),/P1481/);page.once('dialog',d=>d.dismiss());await page.locator('#clearFaults').tap();assert.equal(clears,1);
   page.once('dialog',d=>d.accept());await page.locator('#clearFaults').tap();await page.waitForFunction(()=>document.querySelector('#faultActionMessage').textContent.includes('Clear accepted'));assert.equal(clears,2);
   assert(posts.every(p=>['/api/monitor/faults/ack','/api/monitor/faults/clear'].includes(p)));assert.deepEqual(errors,[]);
   console.log(name+': single current fault list, unread NEW tags, shared server acknowledgment, reload, disappeared unread alerts, failed acknowledgment, explicit/canceled clearing and retained ECU results PASS');

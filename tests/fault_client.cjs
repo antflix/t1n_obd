@@ -30,5 +30,21 @@ assert.deepEqual(T.matchingGuideIndexes({...resolved,module:2,subFault:{kind:'eg
  const bad=T.createClient({fetchImpl:async path=>({ok:path==='/api/monitor/faults',status:503,json:async()=>path==='/api/monitor/faults'?{schemaVersion:2,modules:[{module:0,codes:[fault]}],events:[]}:{error:'Card read failed'}})});
  data=await bad.faults();assert.equal(data.modules[0].codes[0].subFault.value,5);assert.match(data.modules[0].codes[0].catalogError,/Card read failed/);
  assert.equal(data.modules[0].codes[0].description,'Description unavailable');
+ let guideReads=0,guideDown=false;
+ const guides=T.createClient({fetchImpl:async path=>{
+   guideReads++;
+   const missing=path.includes('P9999'),unavailable=guideDown;
+   return {ok:!missing&&!unavailable,status:missing?404:unavailable?503:200,json:async()=>missing?{code:'ASSET_NOT_FOUND',error:'No asset'}:unavailable?{code:'STORAGE_UNAVAILABLE',error:'Storage offline'}:{schemaVersion:3,family:'cr2',code:'P1481',variants:[{stepCount:6,selector:{verified:true,kind:'cr2-mask',values:[1]}}]}};
+ }});
+ assert.equal((await guides.guideAvailability(resolved)).available,true);
+ assert.equal((await guides.guideAvailability({...resolved,subFault:{...resolved.subFault,value:2}})).available,false,'A different fault condition must not get a procedure link');
+ assert.equal(guideReads,1,'Reuse the SD procedure index, not repeated requests');
+ assert.match((await guides.guideAvailability({...resolved,code:'P9999'})).reason,/No troubleshooting steps/);
+ await guides.guideAvailability({...resolved,code:'P9999'});assert.equal(guideReads,2,'Confirmed missing steps are cached');
+ guideDown=true;await assert.rejects(guides.guideAvailability({...resolved,code:'P8888'}),/Storage offline/);
+ guideDown=false;await assert.rejects(guides.guideAvailability({...resolved,code:'P8888'}),/Invalid troubleshooting index/);
+ const lookup=new URL(T.faultSearchUrl(resolved));assert.equal(lookup.hostname,'www.google.com');assert.match(lookup.searchParams.get('q'),/P1481.*T1N OM612/);
+ assert.equal(T.sensorCategory(0,{id:'rail',label:'Rail',unit:'bar'}),'Fuel & injection');
+ assert.equal(T.sensorCategory(0,{id:'g2164_b0',label:'Byte',unit:''}),'Raw readings');
  console.log('Fault client: module identity, mask vs symptom, multiple flags, failed/unknown/no-match, historical subtype, cached SD metadata and storage errors PASS');
 })().catch(e=>{console.error(e);process.exitCode=1});
