@@ -5,15 +5,11 @@ import Popup from 'framework7/components/popup';
 import 'framework7/css';
 import 'framework7/components/popup/css';
 import './pi_live.css';
-import * as echarts from 'echarts/core';
-import {LineChart,CustomChart} from 'echarts/charts';
-import {GridComponent,TooltipComponent,LegendComponent,DataZoomComponent} from 'echarts/components';
-import {SVGRenderer} from 'echarts/renderers';
-Framework7.use([Tabs,Popup]);echarts.use([LineChart,CustomChart,GridComponent,TooltipComponent,LegendComponent,DataZoomComponent,SVGRenderer]);
+Framework7.use([Tabs,Popup]);
 const app=new Framework7({el:'#app',name:'Sprinter Health',theme:'md',darkMode:true,popup:{animate:false,closeOnEscape:true}});
 const T1NData=window.T1NData,client=T1NData.createClient(),$=id=>document.getElementById(id);
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const state={page:'health',online:false,error:'Connecting',snapshot:null,health:null,healthAt:0,healthError:'',faults:null,faultError:'',latest:new Map(),historyModule:0,selected:new Set(['rail','railTarget']),range:'1h',series:[],historyBusy:false,historyToken:0,historyAt:0,historyError:'',truncated:false,zoom:[0,100],draft:null};
+const state={page:'health',online:false,error:'Connecting',snapshot:null,health:null,healthAt:0,healthError:'',faults:null,faultError:'',latest:new Map(),historyModule:0,selected:new Set(['rail','railTarget']),range:'1h',series:[],historyBusy:false,historyToken:0,historyAt:0,historyError:'',truncated:false,draft:null};
 // Preserve scrollable content and touch targets between unchanged status refreshes.
 function renderHtml(id,html){const el=$(id);if(el.renderedHtml===html)return;const top=el.scrollTop;el.innerHTML=html;el.renderedHtml=html;el.scrollTop=top;}
 const guide=createTroubleshooter($('guide'),{request:client.request,onClose:()=>navigate('faults')});
@@ -83,7 +79,7 @@ let chart;
 function historyNotice(text){$('chartUnavailable').hidden=false;$('chartUnavailable').textContent=text;}
 async function loadHistory(){
  const token=++state.historyToken,module=state.historyModule,range=state.range,ids=[...state.selected];
- state.series=[];$('trendTitle').textContent=T1NData.metricCatalog[module]?.find(m=>m.id===ids[0])?.label||'Saved history';state.historyError='';state.historyBusy=true;state.historyAt=Date.now();state.zoom=[0,100];$('exportCsv').disabled=true;$('exportSvg').disabled=true;if(chart)chart.clear();historyNotice(ids.length?'Loading saved microSD measurements…':'Choose measurements.');
+ state.series=[];$('trendTitle').textContent=T1NData.metricCatalog[module]?.find(m=>m.id===ids[0])?.label||'Saved history';state.historyError='';state.historyBusy=true;state.historyAt=Date.now();$('exportCsv').disabled=true;$('exportSvg').disabled=true;if(chart)chart.clear();historyNotice(ids.length?'Loading saved microSD measurements…':'Choose measurements.');
  try{
   const series=[];let limited=false;
   for(const id of ids){const result=await client.history({module,id,range,force:true});if(token!==state.historyToken)return;const meta=T1NData.metricCatalog[module]?.find(m=>m.id===id);series.push({module,id,label:result.label||meta?.label||id,unit:result.unit||meta?.unit||'',points:result.points});limited=limited||result.truncated;}
@@ -95,18 +91,9 @@ async function loadHistory(){
 }
 function drawChart(){
  if(!state.series.some(s=>s.points.length))return;
- if(!chart)chart=echarts.init($('chart'),null,{renderer:'svg'});
- const units=[...new Set(state.series.map(s=>s.unit))],height=units.length>1?units.length*180:203;
- $('chart').style.height=height+'px';$('chartUnavailable').hidden=true;
- const grids=[],xAxes=[],yAxes=[],series=[],colors=['#83d5e8','#b7a7df','#e8ba83','#9bceb8','#df94ac','#a6b9e0','#caca89','#e5a3a0'];
- units.forEach((unit,index)=>{grids.push({left:55,right:18,top:30+index*180,height:units.length>1?119:143});xAxes.push({type:'time',gridIndex:index,axisLabel:{color:'#8fa2ba',fontSize:10,hideOverlap:true,formatter:v=>new Date(v).toISOString().slice(11,16)},axisLine:{lineStyle:{color:'#3b4a5e'}},axisTick:{show:false}});yAxes.push({type:'value',gridIndex:index,scale:true,name:unit,splitNumber:3,nameTextStyle:{color:'#98a9bd',fontSize:10},axisLabel:{color:'#8fa2ba',fontSize:10,formatter:value=>Number(value).toLocaleString(undefined,{maximumFractionDigits:1})},splitLine:{lineStyle:{color:'#2b3748',type:'dashed'}}});});
- state.series.forEach((source,index)=>{const axis=units.indexOf(source.unit),color=colors[index],segments=T1NData.splitGaps(source.points),data=[];
-  segments.forEach((segment,part)=>{if(part)data.push([segment[0].t*1000,null]);for(const p of segment)data.push([p.t*1000,p.avg,p.min,p.max,p.count]);});
-  if(source.points.some(p=>p.max!==p.min))series.push({type:'custom',name:source.label,itemStyle:{color},id:source.id+'-band',xAxisIndex:axis,yAxisIndex:axis,silent:true,tooltip:{show:false},data:segments.map(segment=>[segment[0].t*1000,segment[0].avg]),clip:true,renderItem:(params,api)=>{const segment=segments[params.dataIndex];if(segment.length===1){const low=api.coord([segment[0].t*1000,segment[0].min]),high=api.coord([segment[0].t*1000,segment[0].max]);return {type:'line',shape:{x1:low[0],y1:low[1],x2:high[0],y2:high[1]},style:{stroke:color,lineWidth:1,opacity:.5}};}return {type:'polygon',shape:{points:segment.map(p=>api.coord([p.t*1000,p.max])).concat([...segment].reverse().map(p=>api.coord([p.t*1000,p.min])))},style:{fill:color,opacity:.12}};}});
-  series.push({name:source.label,id:source.id,type:'line',xAxisIndex:axis,yAxisIndex:axis,showSymbol:true,symbolSize:4,connectNulls:false,lineStyle:{color,width:2,type:source.id.toLowerCase().includes('target')?'dashed':'solid'},itemStyle:{color},data});
- });
- units.forEach((unit,index)=>{const points=state.series.filter(s=>s.unit===unit).flatMap(s=>s.points);if(points.length){const lo=Math.min(...points.map(p=>p.min)),hi=Math.max(...points.map(p=>p.max)),pad=Math.max((hi-lo)*.1,Math.abs(lo)*.005,.01);yAxes[index].min=lo>=0?Math.max(0,lo-pad):lo-pad;yAxes[index].max=hi+pad;}});
- chart.setOption({animation:false,color:colors,backgroundColor:'transparent',textStyle:{fontFamily:'system-ui'},grid:grids,xAxis:xAxes,yAxis:yAxes,legend:{type:'scroll',top:0,textStyle:{color:'#a3b7cf',fontSize:9},data:state.series.map(s=>s.label)},tooltip:{trigger:'item',triggerOn:'click',confine:true,backgroundColor:'#202b38',borderColor:'#4c6179',textStyle:{color:'#edf3fa',fontSize:11},formatter:p=>`${escape(p.seriesName)}<br>${new Date(p.value[0]).toISOString().slice(0,19).replace('T',' ')} UTC<br>Avg ${p.value[1]} · min ${p.value[2]} · max ${p.value[3]}<br>${p.value[4]} contributing samples`},dataZoom:[{type:'inside',xAxisIndex:units.map((_,i)=>i),start:state.zoom[0],end:state.zoom[1],filterMode:'none',zoomOnMouseWheel:false,moveOnMouseMove:true}],series},true);chart.resize();
+ if(!window.T1NCharts)throw Error('Shared chart library unavailable; check the matching microSD assets.');
+ if(!chart)chart=window.T1NCharts.create($('chart'));
+ $('chartUnavailable').hidden=true;chart.setSeries(state.series);
  const first=state.series[0];$('trendTitle').textContent=state.series.length<=2?(first?.label||'Saved history'):'Saved comparison';
 }
 const popup=app.popup.create({el:'#detail',animate:false,closeOnEscape:true,closeByBackdropClick:true});
@@ -150,9 +137,9 @@ $('app').addEventListener('click',event=>{
  if(el.id==='rangeButton')detail('Time range','SAVED MICROSD HISTORY',`<div class="metric-options">${[['1h','Last hour'],['24h','Last 24 hours'],['7d','Last 7 days'],['30d','Last 30 days'],['all','All retained']].map(([id,label])=>`<button data-range="${id}" class="${state.range===id?'selected':''}">${label}</button>`).join('')}</div>`);
  if(el.dataset.range){state.range=el.dataset.range;$('rangeButton').textContent=el.textContent;popup.close(false);loadHistory();}
  if(el.id==='refreshHistory')loadHistory();
- if(el.id==='zoomIn'){state.zoom=[Math.min(40,state.zoom[0]+10),Math.max(60,state.zoom[1]-10)];drawChart();}
- if(el.id==='zoomOut'){state.zoom=[Math.max(0,state.zoom[0]-10),Math.min(100,state.zoom[1]+10)];drawChart();}
- if(el.id==='resetZoom'){state.zoom=[0,100];drawChart();}
+ if(el.id==='zoomIn'&&chart)chart.zoomBy(.8);
+ if(el.id==='zoomOut'&&chart)chart.zoomBy(1.25);
+ if(el.id==='resetZoom'&&chart)chart.resetZoom();
  if(el.id==='exportCsv'&&state.series.length)saveFile(T1NData.exportCsv(state.series),'sprinter-sd-history.csv','text/csv;charset=utf-8');
  if(el.id==='exportSvg'&&chart&&state.series.length)saveFile(chart.renderToSVGString(),'sprinter-sd-history.svg','image/svg+xml');
 });

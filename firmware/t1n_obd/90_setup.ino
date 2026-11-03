@@ -78,6 +78,7 @@ String wifiPage(){
 #endif
 
 #include "shared_client_generated.h"
+#include "shared_theme_generated.h"
 void sendTextResponse(const String &text){
   web.setContentLength(text.length());
   web.send(200,"text/plain; charset=utf-8","");
@@ -94,6 +95,14 @@ void setupRoutes(){
 web.on("/t1n-data.js",HTTP_GET,[]{
   web.sendHeader("Cache-Control","no-store");
   web.send_P(200,"application/javascript; charset=utf-8",T1N_SHARED_CLIENT);
+});
+web.on("/t1n-ui.css",HTTP_GET,[]{
+  web.sendHeader("Cache-Control","no-store");
+  web.send_P(200,"text/css; charset=utf-8",T1N_SHARED_THEME);
+});
+web.on("/t1n-ui.js",HTTP_GET,[]{
+  if(sdServePage("/www/t1n-ui.js.gz","application/javascript; charset=utf-8"))return;
+  web.send(503,"application/javascript; charset=utf-8","/* Shared chart library unavailable: install the matching microSD dashboard assets. */");
 });
 web.on("/pi",HTTP_GET,[]{
   if(sdServePage("/www/pi.html.gz"))return;

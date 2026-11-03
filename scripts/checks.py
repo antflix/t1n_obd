@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(prefix='t1n-shared-checks-') as folder:
             assert data['items'][0]['label']=='quoted" \\ line\n tab\t CR\r \001 °C'
             print('Large streaming JSON (>8 KB), control escaping and bounded chunks PASS')
         else:run(binary)
-for test in ['shared_client','fault_client','fault_metrics','mobile_view','pi_view']:
+for test in ['history_chart','shared_client','fault_client','fault_metrics','mobile_view','pi_view']:
     run('node','tests/'+test+'.cjs')
 run(sys.executable,'tests/shared_source.py')
 run(sys.executable,'tests/transport_isolation.py')

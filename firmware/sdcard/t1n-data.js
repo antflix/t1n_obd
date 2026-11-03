@@ -269,12 +269,9 @@
     }
     return {request,snapshot,history,faults,faultCatalog,acknowledgeFault:id=>faultAction('ack',{id:String(id)}),clearEngineFaults:()=>faultAction('clear',{confirm:'parked-engine-off'}),historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
   }
-  const escape = value => String(value === undefined ? '' : value).replace(/[&<>"']/g,c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-  const palette = ['#4abfff','#f7ba52','#66dca9','#ed829e','#ae94ff','#e0dc72','#8dd9db','#f29261'];
   function prepareSeries(series) {
     if (!Array.isArray(series) || series.length > MAX_SERIES) throw failure('INVALID_SERIES','Select up to eight history series');
-    return series.map((s,i) => Object.assign({},s,{unit:s.unit || '',points:validatePoints(s.points),
-      color:/^#[0-9a-f]{3}([0-9a-f]{3})?$/i.test(s.color || '') ? s.color : palette[i]}));
+    return series.map(s => Object.assign({},s,{unit:s.unit || '',points:validatePoints(s.points)}));
   }
   function splitGaps(points) {
     const segments = [];
@@ -286,44 +283,6 @@
     });
     return segments;
   }
-  function renderHistorySvg(series, options) {
-    const all = prepareSeries(series), opts = options || {};
-    const width = Math.max(240,Math.min(1600,Number(opts.width) || 800));
-    const panelHeight = Math.max(180,Math.min(500,Number(opts.height) || 260));
-    const units = Array.from(new Set(all.map(s => s.unit))), panelCount = Math.max(1,units.length);
-    const points = all.flatMap(s => s.points), height = panelHeight*panelCount;
-    let svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 '+width+' '+height+'" role="img" aria-label="Saved microSD measurements; gaps indicate missing records" style="width:100%;height:auto;background:#101b28;color:#b7c4d3;font:12px system-ui">';
-    if (!points.length) return svg+'<text x="20" y="40" fill="currentColor">No saved measurements in this range</text></svg>';
-    let tMin = Math.min(...points.map(p => p.t)), tMax = Math.max(...points.map(p => p.t));
-    if (tMax === tMin) { tMin-=1; tMax+=1; }
-    units.forEach((unit,panel) => {
-      const group = all.filter(s => s.unit===unit), rows = group.flatMap(s => s.points), top=panel*panelHeight;
-      const left=70,right=width-18,yTop=top+45,yBottom=top+panelHeight-38;
-      let lo=rows.length ? Math.min(...rows.map(p => p.min)) : 0, hi=rows.length ? Math.max(...rows.map(p => p.max)) : 1;
-      if (lo === hi) { const pad=Math.max(1,Math.abs(lo)*.05); lo-=pad; hi+=pad; }
-      const x=t => left+(t-tMin)/(tMax-tMin)*(right-left), y=v => yBottom-(v-lo)/(hi-lo)*(yBottom-yTop);
-      const xy=(p,field) => x(p.t).toFixed(2)+','+y(p[field]).toFixed(2);
-      svg+='<g data-unit="'+escape(unit)+'"><text x="12" y="'+(top+18)+'" fill="currentColor">'+escape(unit || 'Value')+'</text>';
-      [0,.5,1].forEach(f => {
-        const yy=yBottom-f*(yBottom-yTop), val=lo+f*(hi-lo);
-        svg+='<path d="M'+left+' '+yy+'H'+right+'" stroke="#344252" stroke-width="1"/><text x="'+(left-7)+'" y="'+(yy+4)+'" text-anchor="end" fill="currentColor">'+escape(Number(val.toPrecision(5)))+'</text>';
-      });
-      group.forEach((s,i) => {
-        svg+='<text x="'+(left+(i%3)*(right-left)/3)+'" y="'+(top+16+Math.floor(i/3)*13)+'" fill="'+s.color+'">'+escape(s.label || s.id)+'</text>';
-        splitGaps(s.points).forEach(segment => {
-          if (segment.length>1) svg+='<polygon class="history-envelope" points="'+segment.map(p => xy(p,'max')).concat(segment.slice().reverse().map(p => xy(p,'min'))).join(' ')+'" fill="'+s.color+'" opacity="0.16"/>';
-          svg+='<path class="history-average" d="'+segment.map((p,j) => (j?'L':'M')+xy(p,'avg')).join(' ')+'" stroke="'+s.color+'" stroke-width="2" fill="none"/>';
-          segment.forEach(p => {
-            if (p.min!==p.max) svg+='<path class="history-range" d="M'+xy(p,'min')+'L'+xy(p,'max')+'" stroke="'+s.color+'" opacity="0.5"/>';
-            svg+='<circle cx="'+x(p.t).toFixed(2)+'" cy="'+y(p.avg).toFixed(2)+'" r="2.5" fill="'+s.color+'"><title>'+escape(new Date(p.t*1000).toISOString()+' · '+(s.label || s.id)+' · avg '+p.avg+' '+unit+' · min '+p.min+' · max '+p.max+' · '+p.count+' contributing samples')+'</title></circle>';
-          });
-        });
-      });
-      [tMin,tMax].forEach((t,i) => { svg+='<text x="'+(i?right:left)+'" y="'+(yBottom+23)+'" text-anchor="'+(i?'end':'start')+'" fill="currentColor">'+escape(new Date(t*1000).toISOString().slice(0,19).replace('T',' ')+' UTC')+'</text>'; });
-      svg+='</g>';
-    });
-    return svg+'</svg>';
-  }
   function exportCsv(series) {
     const quote = value => '"'+String(value === undefined ? '' : value).replace(/"/g,'""')+'"';
     const lines = ['utc,module,sensor_id,sensor_label,units,average,minimum,maximum,sample_count,tier'];
@@ -333,5 +292,5 @@
     ].map(quote).join(','))));
     return lines.join('\r\n')+'\r\n';
   }
-  return {createClient,faultFamilies,catalogFamilies,faultFamilyLabels,faultMetrics,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,renderHistorySvg,exportCsv};
+  return {createClient,faultFamilies,catalogFamilies,faultFamilyLabels,faultMetrics,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,prepareSeries,exportCsv};
 });

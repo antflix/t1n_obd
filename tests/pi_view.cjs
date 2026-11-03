@@ -4,11 +4,11 @@ const shared=require('../firmware/sdcard/t1n-data.js');
 const html=fs.readFileSync('firmware/sdcard/pi.html','utf8'),source=fs.readFileSync('firmware/sdcard/pi_live.js','utf8');
 assert.match(html,/<script src="\/t1n-data\.js"><\/script>/);
 assert.doesNotMatch(source,/\bfetch\s*\(|localStorage|indexedDB|sessionStorage|historyFixture|example|P0XXX|method\s*:\s*['"]POST|api\/module\/connect/);
-const nodes=new Map();function node(id){if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:'',style:{},disabled:false,hidden:false,addEventListener(){},setAttribute(){}});return nodes.get(id);}
+const nodes=new Map();function node(id){if(!nodes.has(id))nodes.set(id,{innerHTML:'',textContent:'',classList:{add(){}},style:{},disabled:false,hidden:false,addEventListener(){},setAttribute(){}});return nodes.get(id);}
 let response={points:[{t:1760000000,min:100,max:120,avg:110,count:2,tier:0}],truncated:false},error=null,calls=[],options={},cleared=0;
 const api={history:async query=>{calls.push(query);if(error)throw error;return response;},request:async()=>({}),historyStatus:async()=>({})};
 function F7(){this.popup={create:()=>({open(){},close(){}})};this.tab={show(){}};}F7.use=()=>{};
-const context=vm.createContext({window:{T1NData:{...shared,createClient:()=>api}},document:{getElementById:node},createTroubleshooter:()=>({open(){}}),Framework7:F7,Tabs:{},Popup:{},echarts:{use(){},init:()=>({clear(){cleared++;options={};},setOption(v){options=v;},resize(){}})},LineChart:{},CustomChart:{},GridComponent:{},TooltipComponent:{},LegendComponent:{},DataZoomComponent:{},SVGRenderer:{},Date,Number,String,Math,Map,Set,Blob,URL,setTimeout(){},setInterval(){}});
+const context=vm.createContext({window:{T1NData:{...shared,createClient:()=>api},T1NCharts:require('./chart_fixture.cjs').create({setOption:v=>{options=v;},clear:()=>{cleared++;options={};}})},document:{getElementById:node},createTroubleshooter:()=>({open(){}}),Framework7:F7,Tabs:{},Popup:{},echarts:{use(){},init:()=>({clear(){cleared++;options={};},setOption(v){options=v;},resize(){}})},LineChart:{},CustomChart:{},GridComponent:{},TooltipComponent:{},LegendComponent:{},DataZoomComponent:{},SVGRenderer:{},Date,Number,String,Math,Map,Set,Blob,URL,setTimeout(){},setInterval(){}});
 vm.runInContext(source.replace(/^import .*;\n/gm,'').replace(/initialize\(\);\s*$/,''),context);const run=s=>vm.runInContext(s,context);
 (async()=>{
  run("state.online=true;state.snapshot={status:{connected:0},sensors:{moduleId:0,items:[]}};");await run('loadHistory()');assert.equal(calls.length,2);assert.equal(calls[0].id,'rail');assert.equal(run('state.series[0].points[0].t'),1760000000);assert.equal(node('exportCsv').disabled,false);

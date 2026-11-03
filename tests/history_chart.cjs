@@ -1,0 +1,18 @@
+'use strict';
+const assert=require('node:assert/strict'),D=require('../firmware/sdcard/t1n-data.js');
+const {buildHistoryOptions,createCharts}=require('../firmware/sdcard/history-chart.js'),{theme}=require('./chart_fixture.cjs');
+const point=(t,avg=10,tier=0)=>({t,min:avg-2,max:avg+2,avg,count:3,tier});
+const series=[{module:0,id:'rail',label:'Rail <actual>',unit:'bar',points:[point(1770000000),point(1770000010),point(1770005000)]},{module:0,id:'railTarget',label:'Rail target',unit:'bar',points:[point(1770000020)]},{module:0,id:'coolant',label:'Coolant',unit:'°C',points:[point(1770000100,80,1)]}];
+const original=JSON.stringify(series),{option,height}=buildHistoryOptions(series,D,theme,{panelHeight:260});
+assert.equal(height,520);assert.equal(option.yAxis.length,2);assert.equal(option.xAxis[0].min,option.xAxis[1].min);assert.equal(option.xAxis[0].max,option.xAxis[1].max);
+const rail=option.series.find(s=>s.id==='rail');assert.equal(rail.data.filter(p=>p[1]!==null).length,3);assert.equal(rail.data.filter(p=>p[1]===null).length,1);assert.equal(rail.connectNulls,false);
+assert(option.yAxis[0].min<8&&option.yAxis[0].max>12);assert.equal(option.series.find(s=>s.id==='railTarget').lineStyle.type,'dashed');
+const band=option.series.find(s=>s.id==='rail-band'),api={coord:x=>x};
+assert.equal(band.renderItem({dataIndex:0},api).shape.points.length,4);assert.equal(band.renderItem({dataIndex:1},api).type,'line');
+assert.match(option.tooltip.formatter({seriesName:'<img src=x>',value:rail.data[0]}),/&lt;img src=x&gt;/);assert.equal(JSON.stringify(series),original);
+assert.throws(()=>buildHistoryOptions(Array(9).fill(series[0]),D,theme),{code:'INVALID_SERIES'});
+assert.throws(()=>buildHistoryOptions([{...series[0],points:[{...series[0].points[0],avg:NaN}]}],D,theme),{code:'INVALID_HISTORY'});
+let action,handler,lastOption,disposed=false;
+const charts=createCharts({init:()=>({on:(_,cb)=>{handler=cb;},setOption:o=>{lastOption=o;},resize(){},dispatchAction:a=>{action=a;},clear(){},dispose(){disposed=true;},renderToSVGString:()=>'<svg>visible chart</svg>'})},D,()=>theme);
+const chart=charts.create({classList:{add(){}},style:{}});chart.setSeries(series);handler({batch:[{start:30,end:50}]});chart.zoomBy(.5);assert.equal(action.start,35);assert.equal(action.end,45);chart.setSeries(series);assert.equal(lastOption.dataZoom[0].start,35);chart.resetZoom();assert.equal(action.start,0);assert.equal(action.end,100);assert.equal(chart.renderToSVGString(),'<svg>visible chart</svg>');chart.dispose();assert(disposed);
+console.log('Shared ECharts: SD timestamps, honest gaps/envelopes, synchronized separate unit axes, bounded rows, escaped tooltip, zoom state and SVG export PASS');

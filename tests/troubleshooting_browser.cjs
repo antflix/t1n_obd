@@ -9,7 +9,7 @@ const libraryProcedure={schemaVersion:3,family:'airbag',sourceId:'AIRBAG_001',ve
 
 async function test(engine,name){
  let mode='ok';const requests=[],posts=[],errors=[];
- const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://fixture');requests.push(url.pathname+url.search);if(req.method!=='GET')posts.push(req.url);
+ const server=http.createServer((req,res)=>{const url=new URL(req.url,'http://fixture');if(require('./ui_assets.cjs')(url,res))return;requests.push(url.pathname+url.search);if(req.method!=='GET')posts.push(req.url);
   if(url.pathname==='/t1n-data.js'){res.setHeader('Content-Type','application/javascript');res.end(fs.readFileSync(path.join(root,'firmware/sdcard/t1n-data.js')));return;}
   if(url.pathname==='/pi'){res.setHeader('Content-Type','text/html');res.end(fs.readFileSync(path.join(root,'firmware/sdcard/pi_bundle.html')));return;}
   if(url.pathname==='/api/sd/file'){

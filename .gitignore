@@ -9,3 +9,4 @@ __pycache__/
 firmware/sdcard/pi_bundle.html
 
 firmware/sdcard/troubleshoot_bundle.html
+firmware/sdcard/t1n-ui.bundle.js

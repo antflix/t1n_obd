@@ -5,7 +5,7 @@ const fault=(rawCode,id=0)=>({rawCode,code:'P'+rawCode.toString(16).toUpperCase(
 async function test(engine,name){
  let unread=[{id:1,module:0,epoch:1793490000,fault:fault(0x1481,1)},{id:2,module:0,epoch:1793490010,fault:fault(0x1482,2)}],failAck=false,clears=0,posts=[];
  const server=http.createServer(async(req,res)=>{
-  const u=new URL(req.url,'http://fixture');let body='';for await(const chunk of req)body+=chunk;
+  const u=new URL(req.url,'http://fixture');if(require('./ui_assets.cjs')(u,res))return;let body='';for await(const chunk of req)body+=chunk;
   const fields=new URLSearchParams(body);if(req.method==='POST')posts.push(u.pathname);
   res.setHeader('Content-Type','application/json');let data={};
   if(u.pathname==='/pi'||u.pathname==='/'){

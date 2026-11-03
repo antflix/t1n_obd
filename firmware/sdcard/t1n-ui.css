@@ -1,0 +1,25 @@
+/* Shared visual language. Screen-specific files own layout and sizing. */
+:root{
+  color-scheme:dark;
+  --bg:#0d1117;--panel:#171d26;--border:#2a323e;--line:var(--border);
+  --text:#eef3fa;--muted:#8b98aa;--accent:#83d5e8;--blue:var(--accent);
+  --amber:#f5bc6b;--red:#ef8a86;--green:#9bceb8;
+  --surface:#11161e;--surface-raised:#202b38;--surface-selected:#1c2a35;
+  --text-secondary:#b8c6d5;--on-accent:#10252c;--chart-axis:#3b4a5e;
+  --font-body:Inter,"Segoe UI",system-ui,-apple-system,sans-serif;
+  --font-mono:ui-monospace,SFMono-Regular,Consolas,monospace;
+  --f7-theme-color:var(--accent);--f7-font-family:var(--font-body);
+  --series-1:#83d5e8;--series-2:#b7a7df;--series-3:#e8ba83;--series-4:#9bceb8;
+  --series-5:#df94ac;--series-6:#a6b9e0;--series-7:#caca89;--series-8:#e5a3a0;
+}
+*{box-sizing:border-box}
+body{color:var(--text);background:var(--bg);font-family:var(--font-body)}
+button,input,select,textarea{font-family:inherit}
+button,select{touch-action:manipulation}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+button:disabled{cursor:default;opacity:.55}
+.primary,.action{background:var(--accent)!important;color:var(--on-accent)!important}
+.t1n-chart{width:100%;min-width:0;touch-action:pan-y}
+.t1n-chart-scroll{overflow:auto;overscroll-behavior:contain;max-height:65vh}
+.t1n-chart-tools{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
+.t1n-chart-tools button{min-width:44px;min-height:44px}

@@ -35,7 +35,7 @@ bool sdGuideName(const String &name) {
   return true;
 }
 bool sdAllowedName(const String &name) {
-  return name=="index.html"||name=="advanced.html"||name=="pi.html.gz"||name=="troubleshoot.html.gz"||name=="manifest.json"||sdGuideName(name);
+  return name=="index.html"||name=="advanced.html"||name=="pi.html.gz"||name=="troubleshoot.html.gz"||name=="t1n-ui.js.gz"||name=="manifest.json"||sdGuideName(name);
 }
 void sdInitialize() {
   // K-line pins are deliberately excluded from the custom SPI routing.
@@ -58,9 +58,9 @@ String sdStatusJson() {
       +",\"capacityMiB\":"+String((unsigned long)(SD.totalBytes()/1048576ULL))
       +",\"usedMiB\":"+String((unsigned long)(SD.usedBytes()/1048576ULL));
   }
-  const char* names[]={"index.html","advanced.html","pi.html.gz","troubleshoot.html.gz","manifest.json"};
+  const char* names[]={"index.html","advanced.html","pi.html.gz","troubleshoot.html.gz","t1n-ui.js.gz","manifest.json"};
   out+=",\"files\":[";
-  for(int i=0;i<5;i++){
+  for(size_t i=0;i<sizeof(names)/sizeof(names[0]);i++){
     if(i)out+=",";
     String name=names[i],path="/www/"+name;
     File file=sdReady?SD.open(path,FILE_READ):File();
@@ -81,12 +81,12 @@ bool sdUiReady(){
   int end=quote<0?-1:body.indexOf('"',quote+1);
   return end>quote&&body.substring(quote+1,end)==FIRMWARE_VERSION;
 }
-bool sdServePage(const char*path) {
+bool sdServePage(const char*path,const char*contentType="text/html; charset=utf-8") {
   if(!sdUiReady())return false;
   File f=SD.open(path,FILE_READ);
   if(!f||f.isDirectory()){if(f)f.close();return false;}
   web.sendHeader("Cache-Control","no-store");
-  web.streamFile(f,"text/html; charset=utf-8");
+  web.streamFile(f,contentType);
   f.close();
   return true;
 }

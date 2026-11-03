@@ -15,7 +15,9 @@ function mobileHtml(){
  assert(match,'scannerPage raw HTML asset missing');return match[1];
 }
 const server=http.createServer((req,res)=>{
- const u=new URL(req.url,'http://fixture');requests.push(u.pathname+u.search);if(req.method!=='GET')writes.push(req.method+' '+req.url);
+ const u=new URL(req.url,'http://fixture');
+ if(mode==='missingCharts'&&u.pathname==='/t1n-ui.js'){res.writeHead(503);res.end('/* Chart asset unavailable */');return;}
+ if(require('./ui_assets.cjs')(u,res))return;requests.push(u.pathname+u.search);if(req.method!=='GET')writes.push(req.method+' '+req.url);
  if(!u.pathname.startsWith('/api/')){
   const asset=u.pathname==='/t1n-data.js'?'t1n-data.js':u.pathname==='/pi'?'pi.html':null;
   res.setHeader('Content-Type',asset==='t1n-data.js'?'application/javascript':'text/html; charset=utf-8');
@@ -53,6 +55,11 @@ async function mobileTests(browser,name){
   await page.goto(base+'/');await page.waitForFunction(()=>document.querySelector('#allCards')?.textContent.includes('coolant'));
   await page.click('[data-v="live"]');await page.locator('#allCards [data-metric-id="coolant"]').click();
   await page.waitForFunction(()=>document.querySelector('#trendPlot svg'));
+  assert.equal(await page.locator('body').evaluate(e=>getComputedStyle(e).getPropertyValue('--accent').trim()),'#83d5e8');
+  const zoomBefore=await page.evaluate(()=>document.querySelector('#trendCanvas').clientWidth);
+  await page.getByRole('button',{name:'Zoom in',exact:true}).click();
+  assert.equal(await page.evaluate(()=>document.querySelector('#trendCanvas').clientWidth),zoomBefore);
+  const svgDownload=page.waitForEvent('download');await page.getByRole('button',{name:'Export SVG',exact:true}).click();assert.match((await svgDownload).suggestedFilename(),/\.svg$/);
   // A live pair sampled 4 seconds apart must not prevent saved-chart loading.
   mode='skewPending';pending=0;await page.evaluate(()=>refresh());
   assert.match(await page.locator('#allCards [data-metric-id="rail"] .compare').textContent(),/Live Δ unavailable.*4.0 s apart/);
@@ -121,6 +128,10 @@ async function mobileTests(browser,name){
   await page.evaluate(async()=>{selectModule(2);await historyLoadPromise;});assert.equal(await page.evaluate(()=>chartModule),2);assert.equal(await page.evaluate(()=>S.moduleId),0);
   mode='offline';await page.evaluate(()=>refresh());assert.match(await page.locator('#linkState').textContent(),/offline|unavailable/i);
   mode='normal';await page.evaluate(()=>refresh());
+  mode='missingCharts';await page.reload();await page.waitForFunction(()=>document.querySelector('#allCards')?.textContent.includes('812'));
+  await page.click('[data-v="live"]');await page.locator('#allCards [data-metric-id="coolant"]').click();
+  await page.waitForFunction(()=>document.querySelector('#trendFoot').textContent.includes('Chart library unavailable'));
+  assert.match(await page.locator('#keyCards').textContent(),/812/);assert.equal(await page.locator('#trendPlot svg').count(),0);
   assert.equal(writes.length,0,'Mobile navigation and reconnect must never send diagnostic or clock POSTs');assert.deepEqual(errors,[],'Mobile page exceptions');
  }finally{await page.close();}
 }

@@ -29,7 +29,7 @@ assert '/api/module/select' not in routes
 spec=importlib.util.spec_from_file_location('package_web',ROOT/'scripts/package_web.py')
 package=importlib.util.module_from_spec(spec);spec.loader.exec_module(package)
 assets=package.assets();manifest=json.loads(assets['www/manifest.json'])
-assert set(assets)=={'www/index.html','www/advanced.html','www/pi.html.gz','www/troubleshoot.html.gz','www/manifest.json'}
+assert set(assets)=={'www/index.html','www/advanced.html','www/pi.html.gz','www/troubleshoot.html.gz','www/t1n-ui.js.gz','www/manifest.json'}
 assert manifest['historySchema']==1
 for name,digest in manifest['sha256'].items():assert hashlib.sha256(assets[name]).hexdigest()==digest
 assert gzip.decompress(assets['www/pi.html.gz'])==(ROOT/'firmware/sdcard/pi_bundle.html').read_bytes()
@@ -39,3 +39,13 @@ print('One SD history source, canonical sensor visitor, matching UI package and 
 sd=read('firmware/t1n_obd/37_sd_storage.ino')
 serve=sd[sd.index('bool sdServePage('):sd.index('bool sdTestCard(')]
 assert 'Content-Encoding' not in serve
+
+for page in [mobile,pi]:
+    assert '<script src="/t1n-ui.js"></script>' in page
+    assert '<link rel="stylesheet" href="/t1n-ui.css">' in page
+assert 'renderHistorySvg' not in client+mobile
+assert "from 'echarts/" not in read('firmware/sdcard/pi_live.js')
+assert 'T1NCharts.create' in mobile and 'T1NCharts.create' in read('firmware/sdcard/pi_live.js')
+assert gzip.decompress(assets['www/t1n-ui.js.gz'])==(ROOT/'firmware/sdcard/t1n-ui.bundle.js').read_bytes()
+assert 'application/javascript; charset=utf-8' in routes
+print('Shared theme, single ECharts runtime and no legacy SVG renderer PASS')

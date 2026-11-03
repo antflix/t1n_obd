@@ -14,7 +14,7 @@ import urllib.request
 import uuid
 import zipfile
 
-FILES = ("www/index.html", "www/advanced.html", "www/pi.html.gz", "www/troubleshoot.html.gz", "www/manifest.json")
+FILES = ("www/t1n-ui.js.gz", "www/index.html", "www/advanced.html", "www/pi.html.gz", "www/troubleshoot.html.gz", "www/manifest.json")
 
 
 def request(base, path, data=None, headers=None, timeout=25):

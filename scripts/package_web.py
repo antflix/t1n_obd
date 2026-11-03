@@ -13,6 +13,7 @@ def assets():
         contents['www/'+name]=match[1].encode()
     contents['www/pi.html.gz']=gzip.compress((ROOT/'firmware/sdcard/pi_bundle.html').read_bytes(),compresslevel=9,mtime=0)
     contents['www/troubleshoot.html.gz']=gzip.compress((ROOT/'firmware/sdcard/troubleshoot_bundle.html').read_bytes(),compresslevel=9,mtime=0)
+    contents['www/t1n-ui.js.gz']=gzip.compress((ROOT/'firmware/sdcard/t1n-ui.bundle.js').read_bytes(),compresslevel=9,mtime=0)
     version=re.search(r'FIRMWARE_VERSION\s*=\s*"([^"]+)"',(ROOT/'firmware/t1n_obd/t1n_obd.ino').read_text())[1]
     manifest={'version':version,'historySchema':1,'pinout':{'cs':22,'clk':18,'miso':19,'mosi':17},
               'sha256':{name:hashlib.sha256(data).hexdigest() for name,data in sorted(contents.items())}}
@@ -24,6 +25,10 @@ def generate():
     assert ')T1NCLIENT"' not in client
     header='#pragma once\n#include <Arduino.h>\nstatic const char T1N_SHARED_CLIENT[] PROGMEM = R"T1NCLIENT('+client+')T1NCLIENT";\n'
     (ROOT/'firmware/t1n_obd/shared_client_generated.h').write_text(header)
+    theme=(ROOT/'firmware/sdcard/t1n-ui.css').read_text()
+    assert ')T1NTHEME"' not in theme
+    (ROOT/'firmware/t1n_obd/shared_theme_generated.h').write_text(
+        '#pragma once\n#include <Arduino.h>\nstatic const char T1N_SHARED_THEME[] PROGMEM = R"T1NTHEME('+theme+')T1NTHEME";\n')
 
 if __name__=='__main__':
     ap=argparse.ArgumentParser(description=__doc__)

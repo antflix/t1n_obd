@@ -124,16 +124,11 @@ test('Actual/target comparison requires valid fresh aligned matching units',() =
   assert.equal(D.pairDelta(a,{...t,unit:'bar'},{receivedMs:1000,nowMs:2000}).valid,false);
   assert.equal(D.pairDelta(a,t,{receivedMs:1000,nowMs:26000}).valid,false);
 });
-test('Charts preserve min/max, split missing intervals, and separate units',() => {
-  const svg=D.renderHistorySvg([makeSeries([row(),row(1770000010),row(1770005000)]),makeSeries([row()], '°C')]);
-  assert.equal((svg.match(/class="history-average"/g)||[]).length,3);
-  assert.equal((svg.match(/class="history-envelope"/g)||[]).length,1);
-  assert.equal((svg.match(/class="history-range"/g)||[]).length,4);
-  assert.match(svg,/data-unit="rpm"/); assert.match(svg,/data-unit="°C"/); assert.match(svg,/UTC/);
-  const aggregate=D.renderHistorySvg([makeSeries([row(1770000000,10,1),row(1770000900,12,1),row(1770002700,15,1)])]);
-  assert.equal((aggregate.match(/class="history-average"/g)||[]).length,2);
-  assert.match(D.renderHistorySvg([makeSeries([])]),/No saved measurements/);
-  assert.throws(()=>D.renderHistorySvg(Array.from({length:9},()=>makeSeries([]))),{code:'INVALID_SERIES'});
+test('History validation and gaps are shared by both renderers',() => {
+  assert.equal(D.splitGaps([row(),row(1770000010),row(1770005000)]).length,2);
+  assert.equal(D.splitGaps([row(1770000000,10,1),row(1770000900,12,1),row(1770002700,15,1)]).length,2);
+  assert.throws(()=>D.prepareSeries(Array.from({length:9},()=>makeSeries([]))),{code:'INVALID_SERIES'});
+  assert.equal(D.renderHistorySvg,undefined,'The old SVG renderer is removed');
 });
 test('CSV contains exact server records, metadata and UTC; escapes labels',() => {
   const series={...makeSeries([row(1770000100,8,1),row(1770000000,10,0)]),label:'Rail "actual", pressure'};

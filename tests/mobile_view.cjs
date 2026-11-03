@@ -34,7 +34,7 @@ function fixture(){
   };
   const context=vm.createContext({console,Date,Math,Map,Set,Number,String,Object,Array,Promise,URLSearchParams,Blob,URL,
     document:{getElementById:get,querySelectorAll:selector=>selector==='.view'?views.map(get):[],addEventListener(){},createElement:()=>element('download'),body:element('body')},
-    window:{getSelection:()=>''},navigator:{},alert(){},confirm:()=>false,
+    window:{getSelection:()=>'',addEventListener(){},T1NCharts:require('./chart_fixture.cjs').create()},navigator:{},alert(){},confirm:()=>false,
     setTimeout(fn,ms){timers.push({fn,ms});return timers.length;},clearTimeout(){},fetch,
     T1NData:{...D,createClient:()=>D.createClient({fetchImpl:fetch})}});
   vm.runInContext(script,context);
@@ -48,7 +48,7 @@ function fixture(){
   await f.run("showView('modules');selectModule(2);historyLoadPromise");
   assert.equal(f.run('S.moduleId'),0);assert.equal(f.run('chartModule'),2);
   assert.equal(f.requests.some(r=>r.path.includes('module/select')),false);
-  assert.equal(f.requests.some(r=>r.method==='POST'),false);assert.match(f.get('trendPlot').innerHTML,/<svg/);
+  assert.equal(f.requests.some(r=>r.method==='POST'),false);assert.match(f.get('trendPlot').innerHTML,/trendCanvas/);
   const records=f.run('JSON.stringify(multiData()[0].points)');
   f.setActive(2);await f.run('refresh()');assert.equal(f.run('chartModule'),2);
   f.setActive(0);await f.run('refresh()');assert.equal(f.run('chartModule'),2);assert.equal(f.run('selectedTrend'), 'temp');
