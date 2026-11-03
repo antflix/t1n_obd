@@ -116,7 +116,9 @@ void sdUploadChunk() {
     sdUploadName=web.arg("name");
     if(!sdAllowedName(sdUploadName)){sdUploadError="Unsupported filename";return;}
     if(!sdReady){sdUploadError="microSD is not mounted";return;}
-    if(busy||diagnosticSession){sdUploadError="Disconnect scanner before SD upload";return;}
+    // HTTP uploads run between diagnostic transactions on the main loop.
+    // An idle established session must not prevent updating dashboard assets.
+    if(busy){sdUploadError="Scanner busy; retry SD upload";return;}
     String part="/www/"+sdUploadName+".part";
     SD.remove(part);
     sdUploadFile=SD.open(part,FILE_WRITE);

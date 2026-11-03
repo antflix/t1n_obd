@@ -41,15 +41,23 @@ flash and served from program memory, so live readings/recovery styling do not
 require a healthy SD card. Missing chart assets produce an explicit chart error.
 No CDN or new external service is used.
 
-The only storage/server changes are adding the exact runtime filename to the
-existing asset allowlist/status/package and using the existing SDK file stream
-with the JavaScript MIME type. K-line, polling, logger, UART ownership, JSON
-streaming, and SD history formats are unchanged.
+Storage/server changes add the exact runtime filename to the existing asset
+allowlist/status/package and use the existing SDK file stream with the JavaScript
+MIME type. Deployment also removed the obsolete requirement to disconnect an
+established ECU session before an explicit SD asset upload. The upload still
+rejects busy diagnostic transactions; HTTP handlers execute between those
+transactions on the main loop. There is no new manual monitoring override.
+K-line initialization, polling, logger, UART ownership, JSON streaming, and
+SD history formats are unchanged.
 
 Install the matching firmware and SD bundle together. Provisioning writes the
 runtime before the pages and the manifest last, verifying each file as before.
 The firmware version is `1.10.41-shared-ui-test`; it is a development build.
-No firmware or assets were installed on the scanner or Pi during this task.
+Firmware and all six matching SD assets were installed over the scanner HTTP
+update endpoints on 2026-11-03. Each asset passed SHA256 readback verification.
+The scanner returned with CR2 connected and live polling active; the SD card
+remained mounted with no storage error. Existing journals and NVS were preserved.
+The user explicitly authorized installation while the van was moving.
 
 ## Verification
 
@@ -66,12 +74,26 @@ No firmware or assets were installed on the scanner or Pi during this task.
   procedures, branching, module/subfault selection and storage-error states.
 - Screenshots and firmware/SD build outputs are under `dist/shared-ui/`.
 
-Final ESP32 build: 1,359,268 / 1,966,080 application bytes (69%); static
+Final ESP32 build: 1,359,244 / 1,966,080 application bytes (69%); static
 RAM 122,888 / 327,680 bytes (37%). The SDK file-stream path is retained.
 The matching SD ZIP is about 328 KiB. `dist/shared-ui/SHA256SUMS` records
 the firmware and SD archive checksums. Chromium/WebKit chart fixtures also
 verify real runtime loading, zoom/reset, SVG export, and finger scrolling
 through stacked unit panels. Fault acknowledgment/clearing and guided procedure
 browser regressions pass in both engines; all vehicle actions in these tests
-use local fixtures. Hardware deployment and physical display verification remain
-next steps. No hardware changes or live diagnostic requests were made.
+use local fixtures. Deployment is verified by installed version, SD asset checksum readbacks and
+post-install scanner status. Long-duration stability and subjective physical
+display review remain separate from these installation checks.
+
+## Post-install browser checks
+
+The deployed mobile page loaded the shared theme/runtime without JavaScript
+errors and rendered the saved rail-pressure chart with 200 actual and 200
+target records. The deployed Pi page loaded at 800×480 with the same shared
+chart runtime and theme color, also without JavaScript errors. Browser evidence
+is in `dist/shared-ui/hardware-browser-check.log`, `pi-page-check.log` and
+`screenshots/deployed-pi-health.png`. Direct SSH to the physical Pi timed out,
+so its kiosk could not be refreshed or visually checked remotely. Its dashboard
+assets are installed on the ESP32 and will be used on the next page reload.
+Post-install monitoring reported CR2 connected, polling active, 141 persisted
+records, one connection and zero connection failures since this restart.
