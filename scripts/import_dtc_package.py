@@ -138,12 +138,17 @@ def convert_package(raw,reviewed=None):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('package',type=Path);ap.add_argument('--output',required=True,type=Path);ap.add_argument('--reviewed',type=Path)
+    ap.add_argument('--metric-rules',type=Path);ap.add_argument('--catalogs',type=Path)
     args=ap.parse_args();files,report=convert_package(args.package.read_bytes(),json.loads(args.reviewed.read_text()) if args.reviewed else None)
     args.output.mkdir(parents=True,exist_ok=True)
     for name,data in files.items():(args.output/name).write_bytes(encoded(data))
     # Rebuilding private staging must not retain superseded procedure hashes.
     for previous in args.output.glob('dtc-*.json'):
         if previous.name not in files and (re.fullmatch(r'dtc-[a-f0-9]{16}\.json',previous.name) or previous.name.startswith(('dtc-guide-','dtc-library'))):previous.unlink()
+    (args.output/'package-review-report.json').write_bytes(encoded(report))
+    from build_dtc_metrics import build_folder,DEFAULT_RULES
+    metrics=build_folder(args.output,args.output/'metric-mappings',args.metric_rules or DEFAULT_RULES,args.catalogs)
+    report['metricMappings']={k:v for k,v in metrics.items() if k not in ('codes','review')}
     (args.output/'package-review-report.json').write_bytes(encoded(report))
     print(json.dumps({k:v for k,v in report.items() if k!='review'},indent=2))
 

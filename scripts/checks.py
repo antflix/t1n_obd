@@ -14,7 +14,7 @@ with tempfile.TemporaryDirectory(prefix='t1n-shared-checks-') as folder:
             assert data['items'][0]['label']=='quoted" \\ line\n tab\t CR\r \001 °C'
             print('Large streaming JSON (>8 KB), control escaping and bounded chunks PASS')
         else:run(binary)
-for test in ['shared_client','fault_client','mobile_view','pi_view']:
+for test in ['shared_client','fault_client','fault_metrics','mobile_view','pi_view']:
     run('node','tests/'+test+'.cjs')
 run(sys.executable,'tests/shared_source.py')
 run(sys.executable,'tests/transport_isolation.py')
@@ -25,6 +25,7 @@ run(sys.executable,'tests/fault_api.py')
 run(sys.executable,'tests/fault_actions.py')
 run(sys.executable,'tests/dtc_import.py')
 run(sys.executable,'tests/dtc_package.py')
+run(sys.executable,'tests/dtc_metrics.py')
 run(sys.executable,'tests/dtc_pipeline.py')
 run(sys.executable,'tests/fault_catalog.py')
 print('Offline shared SD data checks PASS')

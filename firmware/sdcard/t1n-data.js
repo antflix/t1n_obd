@@ -55,6 +55,46 @@
     const sub=fault.subFault;
     return entries.map((entry,index)=>({entry,index})).filter(({entry})=>entry.selector?.verified===true&&entry.selector.kind===sub.kind&&Array.isArray(entry.selector.values)&&entry.selector.values.some(value=>Number.isInteger(value)&&value>=0&&value<=255&&(sub.kind==='cr2-mask'?value>0&&(value&(value-1))===0&&(sub.value&value)===value:sub.value===value))).map(item=>item.index);
   }
+  // Pure metadata resolver. This never reads sensors, starts polling or manufactures evidence.
+  function faultMetrics(fault,index) {
+    if(index?.schemaVersion!==1||index.family!==faultFamilies[fault.module]||index.code!==fault.code||
+       !Array.isArray(index.variants)||index.variants.length>64||!Array.isArray(index.catalogConditions)||index.catalogConditions.length>64)
+      throw failure('INVALID_METRIC_MAPPING','Metric mapping does not match this module/code');
+    if(fault.referenceConflict||fault.catalogError)return {status:'review-required',match:'none',metrics:[]};
+    const all=[...index.variants,...index.catalogConditions];
+    if(all.some(p=>!Array.isArray(p.metrics)||p.metrics.length>MAX_SERIES||p.metrics.some(m=>m.module!==fault.module||
+        !/^[a-z0-9_]+$/i.test(m.id)||typeof m.label!=='string'||!['primary','supporting','context'].includes(m.role))))
+      throw failure('INVALID_METRIC_MAPPING','Invalid sensor identity or metric list');
+    const plans=all.filter(p=>p.status!=='review-required');
+    const matched=matchingGuideIndexes(fault,plans)||[];
+    let chosen,match;
+    if(matched.length){chosen=matched.map(i=>plans[i]);match='sub-fault';}
+    else{
+      // A general code view contains only readings common to every documented condition.
+      chosen=plans;match='general-code';
+      if(plans.length!==all.length)return {status:'review-required',match:'none',metrics:[]};
+    }
+    if(chosen.some(p=>p.referenceConflict))return {status:'review-required',match:'none',metrics:[]};
+    const byId=new Map(),roles={primary:0,supporting:1,context:2};
+    for(const plan of chosen)for(const metric of plan.metrics){
+      if(match==='general-code'&&!chosen.every(p=>p.metrics.some(m=>m.id===metric.id)))continue;
+      const previous=byId.get(metric.id);
+      if(!previous||roles[metric.role]<roles[previous.role])byId.set(metric.id,{...metric});
+    }
+    if(match==='general-code')for(const metric of byId.values()){
+      const rank=Math.max(...chosen.map(p=>roles[p.metrics.find(m=>m.id===metric.id).role]));
+      metric.role=Object.keys(roles).find(role=>roles[role]===rank);
+    }
+    const metrics=[...byId.values()].sort((a,b)=>roles[a.role]-roles[b.role]).slice(0,MAX_SERIES);
+    const unavailable=[...new Set(chosen.flatMap(p=>p.unavailable||[]))];
+    let unmappedMask=0;
+    if(match==='sub-fault'&&fault.subFault.kind==='cr2-mask'){
+      const covered=chosen.flatMap(p=>p.selector.values).reduce((mask,value)=>mask|value,0);
+      unmappedMask=fault.subFault.value&~covered;
+    }
+    return {status:chosen.length&&chosen.every(p=>p.status==='unsupported-module')?'unsupported-module':unmappedMask?'partial':metrics.some(m=>m.role!=='context')?'associated':metrics.length?'context-only':'unmapped',
+      match,metrics,unavailable,unmappedMask};
+  }
   function resolveFault(fault,module,catalog){
     const result={...fault,module,family:faultFamilies[module],description:'',subFaultDescriptions:[],catalogError:'',referenceNotes:[],referenceConflict:false};
     const records=catalog.records.filter(r=>r.code===fault.code);
@@ -293,5 +333,5 @@
     ].map(quote).join(','))));
     return lines.join('\r\n')+'\r\n';
   }
-  return {createClient,faultFamilies,catalogFamilies,faultFamilyLabels,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,renderHistorySvg,exportCsv};
+  return {createClient,faultFamilies,catalogFamilies,faultFamilyLabels,faultMetrics,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,renderHistorySvg,exportCsv};
 });

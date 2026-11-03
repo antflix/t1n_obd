@@ -1,0 +1,998 @@
+{
+  "schemaVersion": 1,
+  "description": "Reviewed sensor vocabulary and related-reading groups, not diagnostic thresholds or verified repair instructions. Aliases are literal normalized phrases; no numeric code inference.",
+  "maxMetrics": 8,
+  "rules": [
+    {
+      "id": "rail-pressure",
+      "aliases": [
+        "fuel rail pressure",
+        "rail pressure",
+        "fuel press sensor",
+        "fuel pressure sensor"
+      ],
+      "metrics": {
+        "cr2": [
+          "rail",
+          "railTarget"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "rpm",
+          "load"
+        ]
+      },
+      "unavailable": [],
+      "excludeAliases": [
+        "low side fuel pressure sensor",
+        "low fuel pressure sensor",
+        "low side fuel pressure",
+        "low fuel pressure"
+      ],
+      "supporting": {
+        "cr2": [
+          "lowFuel"
+        ]
+      }
+    },
+    {
+      "id": "rail-regulator",
+      "aliases": [
+        "fuel pressure solenoid",
+        "pressure control valve",
+        "pressure regulator"
+      ],
+      "metrics": {
+        "cr2": [
+          "drvCurrent",
+          "rail",
+          "railTarget"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "rpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {
+        "cr2": [
+          "lowFuel"
+        ]
+      }
+    },
+    {
+      "id": "low-fuel-pressure",
+      "aliases": [
+        "low side fuel pressure",
+        "low fuel pressure",
+        "fuel delivery",
+        "fuel supply pressure"
+      ],
+      "metrics": {
+        "cr2": [
+          "lowFuel",
+          "lowFuelMin",
+          "lowFuelRaw",
+          "lowFuelDiag"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "rpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {
+        "cr2": [
+          "rail"
+        ]
+      }
+    },
+    {
+      "id": "boost-pressure",
+      "aliases": [
+        "boost pressure",
+        "boost sensor",
+        "manifold pressure",
+        "intake manifold pressure"
+      ],
+      "metrics": {
+        "cr2": [
+          "boost",
+          "boostTarget"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "rpm",
+          "load"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {
+        "cr2": [
+          "atmos"
+        ]
+      }
+    },
+    {
+      "id": "boost-control",
+      "aliases": [
+        "boost pressure solenoid",
+        "turbocharger actuator",
+        "boost actuator"
+      ],
+      "metrics": {
+        "cr2": [
+          "boostDuty",
+          "boost",
+          "boostTarget"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "rpm",
+          "load"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "airflow",
+      "aliases": [
+        "mass air flow",
+        "mass airflow",
+        "maf sensor",
+        "air mass"
+      ],
+      "metrics": {
+        "cr2": [
+          "maf",
+          "airMassTarget"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "rpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {
+        "cr2": [
+          "egrAirMassTarget",
+          "boost"
+        ]
+      }
+    },
+    {
+      "id": "egr",
+      "aliases": [
+        "egr",
+        "exhaust gas recirculation"
+      ],
+      "metrics": {
+        "cr2": [
+          "egr",
+          "maf",
+          "egrAirMassTarget"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "rpm",
+          "coolant"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {
+        "cr2": [
+          "boost"
+        ]
+      }
+    },
+    {
+      "id": "intake-temperature",
+      "aliases": [
+        "intake air temp",
+        "intake air temperature",
+        "charge air temperature"
+      ],
+      "metrics": {
+        "cr2": [
+          "intake"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "coolant",
+          "rpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "coolant-temperature",
+      "aliases": [
+        "engine coolant temp",
+        "coolant temperature",
+        "engine temp message",
+        "engine is cold too long",
+        "engine temperature"
+      ],
+      "metrics": {
+        "cr2": [
+          "coolant"
+        ],
+        "egs": [
+          "coolant"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "intake",
+          "rpm"
+        ],
+        "egs": [
+          "temp",
+          "engineRpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "fuel-temperature",
+      "aliases": [
+        "fuel temperature",
+        "fuel temp"
+      ],
+      "metrics": {
+        "cr2": [
+          "fuelTemp"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "coolant",
+          "lowFuel",
+          "rpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "engine-oil",
+      "aliases": [
+        "engine oil sensor",
+        "oil temperature",
+        "oil level",
+        "oil quality"
+      ],
+      "metrics": {
+        "cr2": [
+          "oilTemp",
+          "oilLevel",
+          "oilQuality"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "coolant",
+          "rpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "accelerator",
+      "aliases": [
+        "acc pedal position",
+        "accelerator pedal",
+        "accel pedal sensor",
+        "accelerator position",
+        "pedal position sensor"
+      ],
+      "metrics": {
+        "cr2": [
+          "pedal1",
+          "pedal2"
+        ],
+        "egs": [
+          "pedal"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "rpm",
+          "load"
+        ],
+        "egs": [
+          "engineRpm",
+          "gear"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "engine-supply-a",
+      "aliases": [
+        "sensor reference voltage a",
+        "sensor supply 1",
+        "5 volt supply a"
+      ],
+      "metrics": {
+        "cr2": [
+          "sensor5v1"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "battery"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "engine-supply-b",
+      "aliases": [
+        "sensor reference voltage b",
+        "sensor supply 2",
+        "5 volt supply b"
+      ],
+      "metrics": {
+        "cr2": [
+          "sensor5v2"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "battery"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "system-voltage",
+      "aliases": [
+        "battery voltage",
+        "battery supply",
+        "ignition voltage",
+        "system overvoltage",
+        "system undervoltage",
+        "over voltage",
+        "under voltage",
+        "power and grounds",
+        "power supply faulty",
+        "ecm internal error supply voltage is too high"
+      ],
+      "metrics": {
+        "cr2": [
+          "battery"
+        ],
+        "egs": [
+          "battery"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "rpm"
+        ],
+        "egs": [
+          "engineRpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "atmospheric-pressure",
+      "aliases": [
+        "atmospheric pressure",
+        "barometric pressure"
+      ],
+      "metrics": {
+        "cr2": [
+          "atmos"
+        ]
+      },
+      "context": {
+        "cr2": []
+      },
+      "unavailable": [],
+      "supporting": {
+        "cr2": [
+          "boost"
+        ]
+      }
+    },
+    {
+      "id": "vehicle-speed",
+      "aliases": [
+        "vehicle speed sensor",
+        "vehicle speed signal"
+      ],
+      "metrics": {
+        "cr2": [
+          "speed"
+        ],
+        "egs": [
+          "speed",
+          "frontSpeed"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "rpm"
+        ],
+        "egs": [
+          "outputRpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "engine-speed",
+      "aliases": [
+        "ckp sensor",
+        "crankshaft position",
+        "engine rpm message",
+        "engine overspeed",
+        "engine cranks but will not start",
+        "engine will not crank",
+        "engine speed"
+      ],
+      "metrics": {
+        "cr2": [
+          "rpm"
+        ],
+        "egs": [
+          "engineRpm"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "battery"
+        ],
+        "egs": [
+          "turbineRpm",
+          "outputRpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {
+        "cr2": [
+          "rail"
+        ]
+      }
+    },
+    {
+      "id": "cam-crank-sync",
+      "aliases": [
+        "cmp ckp",
+        "camshaft position",
+        "cmp sensor"
+      ],
+      "metrics": {
+        "cr2": [
+          "rpm"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "battery"
+        ]
+      },
+      "unavailable": [
+        "Cam/crank synchronization and sensor waveforms are not exposed as decoded scanner measurements."
+      ],
+      "supporting": {}
+    },
+    {
+      "id": "injector",
+      "aliases": [
+        "injector circuit",
+        "injector control"
+      ],
+      "metrics": {
+        "cr2": [
+          "rail",
+          "railTarget"
+        ]
+      },
+      "context": {
+        "cr2": [
+          "rpm",
+          "fuelQty"
+        ]
+      },
+      "unavailable": [
+        "Individual injector electrical current/voltage is not exposed as a decoded scanner measurement."
+      ],
+      "supporting": {}
+    },
+    {
+      "id": "starter",
+      "aliases": [
+        "starter relay",
+        "starter motor"
+      ],
+      "metrics": {},
+      "context": {
+        "cr2": [
+          "battery",
+          "rpm"
+        ]
+      },
+      "unavailable": [
+        "Starter relay contact voltage/current is not exposed as a decoded scanner measurement."
+      ],
+      "supporting": {}
+    },
+    {
+      "id": "glow-plugs",
+      "aliases": [
+        "glow plug",
+        "glow module",
+        "glow controller"
+      ],
+      "metrics": {},
+      "context": {
+        "cr2": [
+          "battery",
+          "coolant",
+          "rpm"
+        ]
+      },
+      "unavailable": [
+        "Glow-plug channel current/resistance is not exposed as a decoded scanner measurement."
+      ],
+      "supporting": {}
+    },
+    {
+      "id": "water-in-fuel",
+      "aliases": [
+        "water level sensor",
+        "water in fuel"
+      ],
+      "metrics": {},
+      "context": {
+        "cr2": [
+          "lowFuel",
+          "fuelTemp"
+        ]
+      },
+      "unavailable": [
+        "No decoded water-in-fuel level measurement is available. Fuel pressure does not establish water contamination."
+      ],
+      "supporting": {}
+    },
+    {
+      "id": "immobilizer",
+      "aliases": [
+        "immobilizer",
+        "skreem",
+        "sentry key"
+      ],
+      "metrics": {},
+      "context": {
+        "cr2": [
+          "battery",
+          "rpm"
+        ]
+      },
+      "unavailable": [
+        "Key authorization and immobilizer state are not exposed as decoded engine measurements."
+      ],
+      "supporting": {}
+    },
+    {
+      "id": "transmission-temperature",
+      "aliases": [
+        "trans temp sensor",
+        "transmission temperature",
+        "transmission fluid temperature",
+        "tcc over temp",
+        "transmission oil temperature",
+        "transmission control unit thermal overload",
+        "transmission fluid has boiled"
+      ],
+      "metrics": {
+        "egs": [
+          "temp"
+        ]
+      },
+      "context": {
+        "egs": [
+          "gear",
+          "engineRpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {
+        "egs": [
+          "converterSlip"
+        ]
+      }
+    },
+    {
+      "id": "transmission-ratio",
+      "aliases": [
+        "improper gear",
+        "improper ratio",
+        "transmission slipping",
+        "gear ratio",
+        "gear comparison",
+        "gear not engaged"
+      ],
+      "metrics": {
+        "egs": [
+          "gear",
+          "targetGear",
+          "turbineRpm",
+          "outputRpm"
+        ]
+      },
+      "context": {
+        "egs": [
+          "temp",
+          "engineRpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {
+        "egs": [
+          "converterSlip"
+        ]
+      }
+    },
+    {
+      "id": "transmission-n2",
+      "aliases": [
+        "n2 input speed",
+        "n2 speed sensor",
+        "speed sensor 2"
+      ],
+      "metrics": {
+        "egs": [
+          "n2"
+        ]
+      },
+      "context": {
+        "egs": [
+          "temp"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {
+        "egs": [
+          "n3",
+          "turbineRpm",
+          "outputRpm"
+        ]
+      }
+    },
+    {
+      "id": "transmission-n3",
+      "aliases": [
+        "n3 input speed",
+        "n3 speed sensor",
+        "speed sensor 3"
+      ],
+      "metrics": {
+        "egs": [
+          "n3"
+        ]
+      },
+      "context": {
+        "egs": [
+          "temp"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {
+        "egs": [
+          "n2",
+          "turbineRpm",
+          "outputRpm"
+        ]
+      }
+    },
+    {
+      "id": "transmission-input-speed",
+      "aliases": [
+        "input sensor mismatch",
+        "input sensor overspeed",
+        "input speed sensor",
+        "turbine speed"
+      ],
+      "metrics": {
+        "egs": [
+          "n2",
+          "n3",
+          "turbineRpm"
+        ]
+      },
+      "context": {
+        "egs": [
+          "engineRpm",
+          "temp"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {
+        "egs": [
+          "outputRpm"
+        ]
+      }
+    },
+    {
+      "id": "torque-converter",
+      "aliases": [
+        "tcc solenoid",
+        "tcc stuck",
+        "torque converter",
+        "converter clutch"
+      ],
+      "metrics": {
+        "egs": [
+          "converterSlip",
+          "converterTargetSlip",
+          "tccDuty"
+        ]
+      },
+      "context": {
+        "egs": [
+          "temp",
+          "gear",
+          "engineRpm"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "modulating-pressure",
+      "aliases": [
+        "modulating pressure solenoid",
+        "modulating pressure regulator",
+        "modulating pressure control valve"
+      ],
+      "metrics": {
+        "egs": [
+          "modCurrentActual",
+          "modCurrentTarget",
+          "modPressure"
+        ]
+      },
+      "context": {
+        "egs": [
+          "battery",
+          "temp"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "shift-pressure",
+      "aliases": [
+        "shift pressure solenoid",
+        "shift pressure regulator",
+        "shift pressure control valve"
+      ],
+      "metrics": {
+        "egs": [
+          "shiftCurrentActual",
+          "shiftCurrentTarget",
+          "shiftPressure"
+        ]
+      },
+      "context": {
+        "egs": [
+          "battery",
+          "temp"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "sensor-supply",
+      "aliases": [
+        "sensor supply voltage"
+      ],
+      "metrics": {
+        "egs": [
+          "sensorSupply",
+          "askSupply"
+        ]
+      },
+      "context": {
+        "egs": [
+          "battery"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "solenoid-supply",
+      "aliases": [
+        "solenoid supply",
+        "valve supply"
+      ],
+      "metrics": {
+        "egs": [
+          "valveSupply"
+        ]
+      },
+      "context": {
+        "egs": [
+          "battery",
+          "temp"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "selector",
+      "aliases": [
+        "shift lever position",
+        "selector position",
+        "range selector"
+      ],
+      "metrics": {
+        "egs": [
+          "selector",
+          "recognizedGear",
+          "gear",
+          "targetGear"
+        ]
+      },
+      "context": {
+        "egs": [
+          "battery",
+          "speed"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "engine-torque",
+      "aliases": [
+        "engine torque",
+        "torque reduction"
+      ],
+      "metrics": {
+        "egs": [
+          "engineTorque",
+          "convertedTorque"
+        ]
+      },
+      "context": {
+        "egs": [
+          "engineRpm",
+          "gear"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "wheel-fl",
+      "aliases": [
+        "abs lf sensor",
+        "left front wheel",
+        "front left wheel"
+      ],
+      "metrics": {
+        "egs": [
+          "wheelFL"
+        ]
+      },
+      "context": {
+        "egs": [
+          "speed",
+          "frontSpeed"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "wheel-fr",
+      "aliases": [
+        "abs rf sensor",
+        "right front wheel",
+        "front right wheel"
+      ],
+      "metrics": {
+        "egs": [
+          "wheelFR"
+        ]
+      },
+      "context": {
+        "egs": [
+          "speed",
+          "frontSpeed"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "wheel-rl",
+      "aliases": [
+        "abs lr sensor",
+        "lr wheel spin",
+        "left rear wheel",
+        "rear left wheel"
+      ],
+      "metrics": {
+        "egs": [
+          "wheelRL"
+        ]
+      },
+      "context": {
+        "egs": [
+          "speed",
+          "frontSpeed"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "wheel-rr",
+      "aliases": [
+        "abs rr sensor",
+        "rr wheel spin",
+        "right rear wheel",
+        "rear right wheel"
+      ],
+      "metrics": {
+        "egs": [
+          "wheelRR"
+        ]
+      },
+      "context": {
+        "egs": [
+          "speed",
+          "frontSpeed"
+        ]
+      },
+      "unavailable": [],
+      "supporting": {}
+    },
+    {
+      "id": "fuel-pressure-unspecified",
+      "aliases": [
+        "fuel pressure"
+      ],
+      "metrics": {},
+      "context": {},
+      "unavailable": [],
+      "ambiguous": true,
+      "supporting": {},
+      "excludeAliases": [
+        "fuel rail pressure",
+        "low side fuel pressure",
+        "low fuel pressure",
+        "fuel supply pressure",
+        "fuel pressure sensor"
+      ]
+    }
+  ]
+}
