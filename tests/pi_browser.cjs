@@ -12,6 +12,11 @@ async function testPi(browser,name='Chromium'){
   let data={},code=200;
   if(url.pathname==='/api/status')data={firmware:'FIXTURE',uptimeMs:6000,connected:mode!=='ecuOffline',moduleId:0,status:'CONNECTED',error:''};
   else if(url.pathname==='/api/sensors')data={moduleId:0,module:'Engine / CR2',items:[sensor('coolant',84.4),sensor('oilTemp',116,'°C','warn'),sensor('battery',13.8,'V'),sensor('rail',954,'bar'),sensor('railTarget',962,'bar'),sensor('boost',1634,'hPa'),sensor('boostTarget',1638,'hPa')]};
+  else if(url.pathname==='/api/history/latest'){
+   const module=Number(url.searchParams.get('module')),saved=module===2?[{id:'temp',label:'Transmission temperature',value:61.5,unit:'°C',unitKnown:true,source:'microSD',recordedEpoch:1793490000}]:[];
+   if(mode==='storageError'){code=503;data={error:'Card read failed',code:'HISTORY_READ_FAILED'};}
+   else data={ok:true,schemaVersion:1,storage:'microSD',source:'persisted-record-cache',module,clockValid:true,now:1793490120,items:saved,count:saved.length,nextOffset:null};
+  }
   else if(url.pathname==='/api/history/status')data={available:mode!=='storageError',storage:'microSD',successfulWrites:100,writeErrors:0,error:mode==='storageError'?'Card read failed':'',clock:{valid:true}};
   else if(url.pathname==='/api/monitor/status')data={enabled:true,modules:[],error:''};
   else if(url.pathname==='/api/monitor/faults')data={schemaVersion:2,eventHistoryAvailable:true,truncated:false,modules:[{module:0,baseline:true,codes:Array.from({length:13},(_,i)=>({rawCode:8215+i,code:'P'+(0x2017+i).toString(16).toUpperCase(),rawStatus:'E0',description:'Verified fixture definition'}))},{module:2,baseline:false,codes:[]}],events:Array.from({length:12},(_,i)=>({id:i+1,module:0,type:'BASELINE',epoch:1793490000+i,fault:{rawCode:8215,code:'P2017',rawStatus:'E0',description:'Verified fixture definition'}}))};
@@ -31,6 +36,7 @@ async function testPi(browser,name='Chromium'){
   assert(await page.locator('#health').evaluate(e=>e.scrollHeight<=e.clientHeight));
   assert(!/RPM|Vehicle speed|PREVIEW|P0XXX/.test(await page.locator('#app').innerText()));
   assert.equal(await page.locator('#healthGrid .health-card').count(),6);
+  await page.waitForFunction(()=>document.querySelector('#healthGrid').textContent.includes('61.5'));assert.match(await page.locator('#healthGrid').textContent(),/Saved on SD/);
   await page.locator('[data-page=faults]').tap();await page.waitForSelector('#faultList [data-fault]');assert.equal(await page.locator('#faultList [data-fault]').count(),13);assert.equal(await page.locator('.fault-history').count(),0);assert(!(await page.locator('#faultList').innerText()).includes('BASELINE'));
   // Stable lists must retain their touch targets across the one-second render tick.
   const original=await page.locator('#faultList [data-fault]').first().elementHandle();

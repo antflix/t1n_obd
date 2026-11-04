@@ -339,8 +339,8 @@ void historyObserve(const char *id,const ValueState &v);
 #include "bounded_json.h"
 // One sensor catalogue supplies both the SD logger and the live API.
 // Neither browser requests nor JSON rendering create historical observations.
-template <typename Add> void forEachSensor(Add add){
-  if(activeModule==MOD_ENGINE){
+template <typename Add> void forEachSensor(Add add,ModuleId module=activeModule){
+  if(module==MOD_ENGINE){
     add("rpm","Engine RPM",engRpm);add("speed","Vehicle speed",engSpeed);add("coolant","Coolant temperature",engCoolant);add("oilTemp","Engine oil temperature",engOilTemp);add("battery","Battery voltage",engBattery);add("lowFuel","Low-side fuel pressure",engLowFuel);
     add("boost","Boost / MAP actual",engBoost);add("boostTarget","Boost target",engBoostTarget);add("rail","Rail pressure actual",engRail);add("railTarget","Rail pressure target",engRailTarget);
     add("load","Calculated engine load",engLoad);add("intake","Intake-air temperature",engIntake);add("fuelTemp","Fuel temperature",engFuelTemp);add("egtPre","EGT before catalyst",engEgtPre);add("egtPost","EGT after catalyst",engEgtPost);add("maf","Air mass / MAF",engMaf);
@@ -352,9 +352,9 @@ template <typename Add> void forEachSensor(Add add){
     for(int i=0;i<5;i++){String id="cylRpm"+String(i+1),label="Cylinder "+String(i+1)+" selective RPM";add(id.c_str(),label.c_str(),engCylRpm[i]);}
     add("idleTarget","Idle-speed target",engIdleTarget);add("diagIdleTarget","Diagnostic idle target",engDiagIdleTarget);add("speedTarget","Vehicle-speed target",engSpeedTarget);add("airMassTarget","Air-mass target after limiting",engAirMassTarget);add("egrAirMassTarget","EGR air-mass target",engEgrAirMassTarget);
     add("fuelReqPWG","Desired fuel quantity PWG",engFuelReqPWG);add("fuelReqFGR","Desired fuel quantity FGR",engFuelReqFGR);add("fuelReqSync","Desired fuel quantity sync",engFuelReqSync);add("fuelReqADR","Desired fuel quantity ADR",engFuelReqADR);
-  }else if(activeModule==MOD_ABS){
+  }else if(module==MOD_ABS){
     add("wheelFL","Front-left wheel",absWheelFL);add("wheelFR","Front-right wheel",absWheelFR);add("wheelRL","Rear-left wheel",absWheelRL);add("wheelRR","Rear-right wheel",absWheelRR);add("voltage","ABS supply voltage",absVoltage);add("wheelSensorV","Wheel-sensor monitor voltage",absWheelSensorV);add("brakeLamp","Brake-light switch",absBrakeLamp);add("brakeSwitch","Brake switch",absBrakeSwitch);add("pump","Pump motor feedback",absPump);add("outletFL","Front-left outlet valve",absOutletFL);add("outletFR","Front-right outlet valve",absOutletFR);if(absKm20){for(unsigned i=0;i<sizeof(absDefs)/sizeof(absDefs[0]);i++)add(absDefs[i].id,absDefs[i].label,absExtra[i]);}
-  }else if(activeModule==MOD_EGS){
+  }else if(module==MOD_EGS){
     add("temp","Transmission temperature",egsTemp);add("gear","Actual gear",egsGear);add("targetGear","Target gear",egsTargetGear);add("recognizedGear","Recognized gear",egsRecognizedGear);add("selector","Selector position",egsSelector);add("program","Drive program",egsProgram);add("converterStatus","Converter clutch status",egsConverterStatus);
     add("outputRpm","Output shaft RPM",egsOutputRpm);add("turbineRpm","Turbine RPM",egsTurbineRpm);add("n2","Transmission speed n2",egsN2Rpm);add("n3","Transmission speed n3",egsN3Rpm);add("engineRpm","Engine RPM received by EGS",egsEngineRpm);
     add("wheelFL","Front-left wheel RPM",egsWheelFLRpm);add("wheelFR","Front-right wheel RPM",egsWheelFRRpm);add("wheelRL","Rear-left wheel RPM",egsWheelRLRpm);add("wheelRR","Rear-right wheel RPM",egsWheelRRRpm);add("speed","Rear-wheel vehicle speed",egsVehicleSpeed);add("frontSpeed","Front-wheel vehicle speed",egsFrontSpeed);
@@ -366,8 +366,8 @@ template <typename Add> void forEachSensor(Add add){
     for(int i=0;i<34;i++)add(egsExtraDef[i].id,egsExtraDef[i].label,egsExtra[i]);
     for(int i=0;i<26;i++)add(egsCanDef[i].id,egsCanDef[i].label,egsCan[i]);
   }
-  if(activeModule==MOD_HZR||activeModule==MOD_KI||activeModule==MOD_EWM){
-    if(activeModule==MOD_HZR){
+  if(module==MOD_HZR||module==MOD_KI||module==MOD_EWM){
+    if(module==MOD_HZR){
       const char *idsT[]={"hzOutside","hzCabin","hzEvap","hzOutlet","hzCoolant","hzSetRaw"};
       const char *labelsT[]={"Outside temperature","Cabin temperature","Evaporator temperature","Outlet temperature","Coolant temperature","Set-temperature encoding (raw)"};
       const char *idsS[]={"hzParking","hzAC","hzAuxHeat","hzIgnition","hzRecirc","hzResidual"};
@@ -377,14 +377,14 @@ template <typename Add> void forEachSensor(Add add){
       for(int i=0;i<6;i++){add(idsT[i],labelsT[i],hzTemp[i]);add(idsS[i],labelsS[i],hzSwitch[i]);}
       for(int i=0;i<12;i++)add(idsO[i],labelsO[i],hzStatus[i]);
     }
-    if(activeModule==MOD_EWM){for(int i=0;i<EWM_FIELD_COUNT;i++)add(ewmFieldDefs[i].id,ewmFieldDefs[i].label,ewmFields[i]);}
-    if(activeModule==MOD_KI){
+    if(module==MOD_EWM){for(int i=0;i<EWM_FIELD_COUNT;i++)add(ewmFieldDefs[i].id,ewmFieldDefs[i].label,ewmFields[i]);}
+    if(module==MOD_KI){
       add("kiFuel","Fuel tank content",kiFuelLitres);add("kiOutside","Outside temperature",kiOutsideTemp);
       add("kiDimmer","Instrument dimmer",kiDimmer);add("kiSpeed","Cluster vehicle speed",kiSpeed);
       add("kiSender","Fuel sender resistance",kiSenderOhms);
     }
     for(int g=0;g<SHARED_GROUP_COUNT;g++){
-      if(sharedLiveGroups[g].module!=(uint8_t)activeModule)continue;
+      if(sharedLiveGroups[g].module!=(uint8_t)module)continue;
       SharedGroupData &d=sharedGroupData[g];
       for(int j=0;j<d.count;j++){
         String id="g"+hex2(sharedLiveGroups[g].service)+hex2(sharedLiveGroups[g].a)+

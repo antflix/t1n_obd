@@ -112,6 +112,7 @@ web.on("/api/sd/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");w
 web.on("/api/sd/test",HTTP_POST,[]{String msg;bool ok=sdTestCard(msg);web.send(ok?200:409,"text/plain",msg);});
 web.on("/api/sd/upload",HTTP_POST,sdUploadFinish,sdUploadChunk);
 web.on("/api/sd/file",HTTP_GET,sdServeAssetDownload);
+web.on("/api/history/latest",HTTP_GET,savedValuesSend);
 web.on("/api/monitor/faults",HTTP_GET,monitorFaultsSend);
 web.on("/api/monitor/faults/ack",HTTP_POST,[]{
  String id=web.arg("id");

@@ -64,9 +64,13 @@ struct HistorySensor {
   double qSum=0,dSum=0;
   uint32_t qCount=0,dCount=0;
   int16_t dailySlot=-1;
-  uint32_t lastSampleMs=0;
+  uint32_t lastSampleMs=0,recentSerial=0;
+  uint16_t recentSlot=UINT16_MAX;
+  uint8_t savedUnit=255;
   bool sampleSeen=false,recentSet=false,dirty=false;
 };
+static const char *const hUnitNames[]={"","%","°C","V","rpm","km/h","bar","hPa","mbar","mA","A","Nm","mm","raw","raw16","mg/stroke","mm³/stroke","kg/h","g/s","km","L","ohm"};
+uint8_t historyUnitCode(const char *unit){for(uint8_t i=0;i<sizeof(hUnitNames)/sizeof(hUnitNames[0]);i++)if(!strcmp(unit,hUnitNames[i]))return i;return 255;}
 static HistorySensor hSensors[160];
 static uint32_t hSensorOverflow=0,hCorruptRecords=0,hReadErrors=0,hMaxReadMs=0,hMaxWriteMs=0,hLatestEpoch=0;
 HistorySensor *historySensor(uint32_t key);
@@ -91,6 +95,13 @@ void historyRecover(HistoryRing &r){
     if(f.read((uint8_t*)&record,sizeof(record))!=sizeof(record)){hReadErrors++;hError="SD history recovery read failed";hReady=false;break;}
     if(!historyValid(record)){hCorruptRecords++;continue;}
     hLatestEpoch=max(hLatestEpoch,record.epoch);
+    if(&r==&hRings[0]){
+      HistorySensor *sensor=historySensor(record.key);
+      if(sensor&&(!sensor->recentSet||record.serial>sensor->recentSerial)){
+        sensor->recentSet=true;sensor->recentSlot=slot;sensor->recentSerial=record.serial;
+        sensor->lastSaved=record.average;sensor->lastWrite=record.epoch;
+      }
+    }
     // Recover the latest daily accumulator once, rather than scanning the whole
     // daily journal for every sensor when the first live sample arrives.
     if(&r==&hRings[2]){
@@ -133,6 +144,8 @@ bool historyWrite(HistoryRing &r,uint16_t slot,HistoryRecord &record,bool advanc
   }
   record.checksum=historyChecksum(record);
   bool positioned=f.seek((size_t)slot*sizeof(record),SeekSet);
+  if(positioned && &r==&hRings[0])for(auto &sensor:hSensors)
+    if(sensor.recentSlot==slot){sensor.recentSlot=UINT16_MAX;sensor.recentSet=false;}
   size_t written=positioned?f.write((const uint8_t*)&record,sizeof(record)):0;
   f.flush();f.close();
   hMaxWriteMs=max(hMaxWriteMs,(uint32_t)(millis()-started));
@@ -246,8 +259,10 @@ void historyObserve(const char *id,const ValueState &v){
   if(!s.recentSet||((changed&&now-s.lastWrite>=10)
                      ||now-s.lastWrite>=1800)){
     HistoryRecord event=historyMake(s.key,now,value,value,value,1);
-    if(historyAppend(0,event)>=0){
+    const int savedSlot=historyAppend(0,event);
+    if(savedSlot>=0){
       s.recentSet=true;s.lastSaved=value;s.lastWrite=now;
+      s.recentSlot=(uint16_t)savedSlot;s.recentSerial=hRings[0].serial-1;s.savedUnit=historyUnitCode(v.unit.c_str());
       monitorPersistedSample((uint8_t)activeModule);
     }
   }

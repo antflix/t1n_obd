@@ -39,10 +39,11 @@ let S={moduleId:0,connected:0,polling:0},modulesCatalog=[],lastGroupUpdate=0,las
 selectedTrend=null,chartModule=0,multiPicked=[],multiAutoTargets=true,multiStored={},multiFetchedAt=0,multiFetchToken=0,
 trendRange='1h',historyStorageChecked=0,snapshotReceivedMs=0,scannerOnline=false,sensorError='',refreshRunning=false,refreshTimer=null,
 historyLoading=false,historyLoadedCount=0,historyError='',historyLoadPromise=null;
-const metadataByModule={},liveSnapshots=new Map();let viewModule=0;
-const $=x=>document.getElementById(x);document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>showView(b.dataset.v));function showView(v){document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id===v));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('on',x.dataset.v===v));if(v==='faults')checkVisibleFaultGuides();}function esc(s){return String(s??'--').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}function fmt(v,d){return Number(v).toFixed(d)}function imperial(x){if(!x||!x.valid)return'';let v=Number(x.value),u=x.unit||'';if(!Number.isFinite(v))return'';if(u==='°C')return fmt(v*9/5+32,1)+' °F';if(u==='km/h')return fmt(v*0.621371,1)+' mph';if(u==='km')return fmt(v*0.621371,0)+' mi';if(u==='bar')return fmt(v*14.5037738,x.id&&x.id.includes('lowFuel')?1:0)+' psi';if(u==='hPa'){if(x.id==='atmos')return fmt(v*0.0295299831,2)+' inHg';return fmt(v*0.0145037738,1)+' psi'}if(u==='mbar')return fmt(v*0.0145037738,1)+' psi';if(u==='Nm')return fmt(v*0.737562149,0)+' lb-ft';if(u==='mm')return fmt(v*0.0393700787,2)+' in';if(u==='kg/h')return fmt(v*2.20462262,1)+' lb/hr';if(u==='g/s')return fmt(v*7.93664144,1)+' lb/hr';if(u==='mg/stroke')return fmt(v*0.0154323584,3)+' gr/stroke';if(u==='mm³/stroke')return fmt(v*0.0000610237441,6)+' in³/stroke';return''}function primaryValue(x,cls='value'){let imp=imperial(x);return `<div class="${cls}"><span class="metricNumber">${esc(x&&x.valid?x.value:'--')}</span><span class="unit">${esc(x&&x.valid?x.unit:'')}</span></div>${imp?`<div class="imperial">${esc(imp)}</div>`:''}`}function readingAge(x){if(!x||!x.valid)return 'Unavailable';const seconds=Math.floor((Number(x.ageMs)+Math.max(0,Date.now()-snapshotReceivedMs))/1000);return seconds<2?'Just updated':seconds<60?seconds+' s ago':Math.floor(seconds/60)+' min ago';}
-function card(x){let fresh=T1NData.sensorFresh(x,snapshotReceivedMs,Date.now()),st=fresh?(x.state||'neutral'):'neutral';return `<div class="metric ${fresh?'':'stale'} ${esc(st)}"><div class="label">${esc(x.label)}${fresh?'':' · '+(x.valid?'STALE':'UNAVAILABLE')}</div>${primaryValue(x)}<div class="readingAge">${esc(readingAge(x))}</div>${x.expected?'<div class="expected">'+esc(x.expected)+'</div>':''}</div>`}const pairSpecs=T1NData.pairSpecs;let byId={};
+const metadataByModule={};let viewModule=0,savedSnapshot=null,savedError='',savedAt=0,savedToken=0,savedPending=false;
+const $=x=>document.getElementById(x);document.querySelectorAll('.nav button').forEach(b=>b.onclick=()=>showView(b.dataset.v));function showView(v){document.querySelectorAll('.view').forEach(x=>x.classList.toggle('on',x.id===v));document.querySelectorAll('.nav button').forEach(x=>x.classList.toggle('on',x.dataset.v===v));if(v==='faults')checkVisibleFaultGuides();}function esc(s){return String(s??'--').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}function fmt(v,d){return Number(v).toFixed(d)}function imperial(x){if(!x||!x.valid)return'';let v=Number(x.value),u=x.unit||'';if(!Number.isFinite(v))return'';if(u==='°C')return fmt(v*9/5+32,1)+' °F';if(u==='km/h')return fmt(v*0.621371,1)+' mph';if(u==='km')return fmt(v*0.621371,0)+' mi';if(u==='bar')return fmt(v*14.5037738,x.id&&x.id.includes('lowFuel')?1:0)+' psi';if(u==='hPa'){if(x.id==='atmos')return fmt(v*0.0295299831,2)+' inHg';return fmt(v*0.0145037738,1)+' psi'}if(u==='mbar')return fmt(v*0.0145037738,1)+' psi';if(u==='Nm')return fmt(v*0.737562149,0)+' lb-ft';if(u==='mm')return fmt(v*0.0393700787,2)+' in';if(u==='kg/h')return fmt(v*2.20462262,1)+' lb/hr';if(u==='g/s')return fmt(v*7.93664144,1)+' lb/hr';if(u==='mg/stroke')return fmt(v*0.0154323584,3)+' gr/stroke';if(u==='mm³/stroke')return fmt(v*0.0000610237441,6)+' in³/stroke';return''}function primaryValue(x,cls='value'){let imp=imperial(x);return `<div class="${cls}"><span class="metricNumber">${esc(x&&x.valid?x.source==='microSD'?Number(x.value).toLocaleString(undefined,{maximumSignificantDigits:6,useGrouping:false}):x.value:'--')}</span><span class="unit">${esc(x&&x.valid?x.unit:'')}</span></div>${imp?`<div class="imperial">${esc(imp)}</div>`:''}`}function readingAge(x){if(x?.source==='microSD'){const age=Number(x.ageMs)+Math.max(0,Date.now()-(savedSnapshot?.receivedMs||Date.now()));return 'Saved '+(Number.isFinite(age)?Math.floor(age/60000)>=1?Math.floor(age/60000)+' min ago':Math.floor(age/1000)+' s ago':'· age unknown')+(x.unitKnown===false?' · units unknown':'');}if(!x||!x.valid)return 'Unavailable';const seconds=Math.floor((Number(x.ageMs)+Math.max(0,Date.now()-snapshotReceivedMs))/1000);return seconds<2?'Just updated':seconds<60?seconds+' s ago':Math.floor(seconds/60)+' min ago';}
+function card(x){let fresh=T1NData.sensorFresh(x,snapshotReceivedMs,Date.now()),st=fresh?(x.state||'neutral'):'neutral';return `<div class="metric ${fresh?'':'stale'} ${esc(st)}"><div class="label">${esc(x.label)}${fresh?'':' · '+(x.source==='microSD'?'SAVED':x.valid?'STALE':'UNAVAILABLE')}</div>${primaryValue(x)}<div class="readingAge">${esc(readingAge(x))}</div>${x.expected?'<div class="expected">'+esc(x.expected)+'</div>':''}</div>`}const pairSpecs=T1NData.pairSpecs;let byId={};
 function pairEval(a,t,s){
+  if(a?.source==='microSD'||t?.source==='microSD')return {state:'neutral',text:'Saved records · view the chart to compare source timestamps'};
   if(!T1NData.sensorFresh(a,snapshotReceivedMs,Date.now())||!T1NData.sensorFresh(t,snapshotReceivedMs,Date.now()))
     return {state:'neutral',text:'Comparison unavailable: measurements missing or stale'};
   if(Math.abs(a.sampleMs-t.sampleMs)>2000)return {state:'neutral',text:'Live Δ unavailable · samples '+fmt(Math.abs(a.sampleMs-t.sampleMs)/1000,1)+' s apart. Saved charts remain available.'};
@@ -50,7 +51,7 @@ function pairEval(a,t,s){
   const d=T1NData.pairDelta(a,t,{receivedMs:snapshotReceivedMs,nowMs:Date.now()});
   return {state:'neutral',text:d.valid?'Δ '+(d.value>=0?'+':'')+fmt(d.value,Math.abs(d.value)<10?2:0)+' '+d.unit:d.reason};
 }
-function pairCard(a,t,s){let ev=pairEval(a,t,s),stale=!T1NData.sensorFresh(a,snapshotReceivedMs,Date.now())||!T1NData.sensorFresh(t,snapshotReceivedMs,Date.now());return `<div class="metric pairMetric ${stale?'stale':''} ${ev.state}"><div class="label">${esc(s.title)}${stale?' · STALE / UNAVAILABLE':''}</div><div class="pairGrid"><div class="pairSide"><div class="pairTag">ACTUAL</div>${primaryValue(a,'pairValue')}<div class="readingAge">${esc(readingAge(a))}</div></div><div class="pairSide"><div class="pairTag">${esc(s.targetLabel||'TARGET')}</div>${primaryValue(t,'pairValue')}<div class="readingAge">${esc(readingAge(t))}</div></div></div><div class="compare">${esc(ev.text)}</div></div>`}
+function pairCard(a,t,s){let ev=pairEval(a,t,s),stale=!T1NData.sensorFresh(a,snapshotReceivedMs,Date.now())||!T1NData.sensorFresh(t,snapshotReceivedMs,Date.now());return `<div class="metric pairMetric ${stale?'stale':''} ${ev.state}"><div class="label">${esc(s.title)}${a.source==='microSD'||t.source==='microSD'?' · SAVED':stale?' · STALE / UNAVAILABLE':''}</div><div class="pairGrid"><div class="pairSide"><div class="pairTag">ACTUAL</div>${primaryValue(a,'pairValue')}<div class="readingAge">${esc(readingAge(a))}</div></div><div class="pairSide"><div class="pairTag">${esc(s.targetLabel||'TARGET')}</div>${primaryValue(t,'pairValue')}<div class="readingAge">${esc(readingAge(t))}</div></div></div><div class="compare">${esc(ev.text)}</div></div>`}
 function sampled(x){return !!x&&(x.valid||Number(x.sampleMs)>0);}
 function renderSensorCards(){
  const q=$('sensorSearch').value.trim().toLowerCase(),groups=new Map(),raw=[];
@@ -222,14 +223,17 @@ window.addEventListener('resize',()=>trendChart&&trendChart.resize());
 document.addEventListener('click',e=>{let box=e.target.closest('[data-metric-id]');if(box&&box.closest('#live'))showTrend(box.dataset.metricId,viewModule);});
 function moduleLabel(id){return modulesCatalog.find(m=>Number(m.id)===Number(id))?.name||T1NData.faultFamilyLabels[T1NData.faultFamilies[id]]||'Module '+id;}
 function render(){
- const snapshot=scannerOnline?liveSnapshots.get(viewModule):null;
- snapshotReceivedMs=snapshot?.receivedMs||Date.now();byId=Object.fromEntries((snapshot?.items||[]).map(x=>[x.id,x]));
+ const recorded=scannerOnline&&savedSnapshot?.module===viewModule?savedSnapshot.items:[];
+ const live=scannerOnline&&S.moduleId===viewModule?items:[];
+ const merged=new Map(recorded.map(x=>[x.id,x]));
+ for(const x of live)if(sampled(x))merged.set(x.id,x);
+ byId=Object.fromEntries(merged);
  renderSensorCards();
  $('fw').textContent='Firmware '+(S.firmware||'unknown');
  $('linkState').textContent=scannerOnline?'Scanner online':'Scanner offline';$('dot').className='statusDot '+(scannerOnline?'ok':'bad');
  $('pollBadge').textContent=scannerOnline?'ECU '+(S.connected?'connected':String(S.status||'').includes('CONNECT')?'connecting':'disconnected')+' · '+(S.polling?'polling enabled':'polling off'):'ECU status unavailable';
  $('activeSession').textContent=scannerOnline?'Active diagnostic module: '+(S.module||moduleLabel(S.moduleId))+(S.address?' · '+S.address:''):'';
- $('viewState').textContent=viewModule!==S.moduleId?'Viewing '+moduleLabel(viewModule)+'. Values update when automatic monitoring visits this module.':'Viewing '+moduleLabel(viewModule)+'.';
+ $('viewState').textContent='Viewing '+moduleLabel(viewModule)+'. '+(savedError?'Saved values unavailable: '+savedError:savedPending?'Loading last saved SD measurements…':'Last saved SD values remain visible between module visits.');
  $('faultModule').textContent='All monitored modules';
  $('err').textContent=scannerOnline?S.error||'':'';$('sensorError').textContent=sensorError;
  $('moduleHistory').disabled=!metadataFor(viewModule).some(x=>x.unit);
@@ -295,15 +299,15 @@ async function refresh(){
   refreshRunning=true;clearTimeout(refreshTimer);
   try{
     const snapshot=await client.snapshot();
-    if(S.uptimeMs>snapshot.status.uptimeMs)liveSnapshots.clear();
+    if(S.uptimeMs>snapshot.status.uptimeMs){savedSnapshot=null;savedAt=0;}
     S=snapshot.status;scannerOnline=true;sensorError=snapshot.sensorsError||'';snapshotReceivedMs=snapshot.receivedMs;
     items=snapshot.sensors.items;
-    liveSnapshots.set(S.moduleId,{items,receivedMs:snapshot.receivedMs});
     const metadata=new Map((metadataByModule[S.moduleId]||[]).map(x=>[x.id,x]));
     for(const x of items)metadata.set(x.id,{module:S.moduleId,id:x.id,label:x.label,unit:x.unit});
     metadataByModule[S.moduleId]=[...metadata.values()];
     render();
     if(!modulesCatalog.length)await fetchModulesCatalog();
+    if(!savedPending&&(savedSnapshot?.module!==viewModule||Date.now()-savedAt>15000))await loadSavedValues();
     if($('live').classList.contains('on')&&$('rawReadings').open)await renderGroupCatalog();
     if(selectedTrend&&!historyLoading&&Date.now()-multiFetchedAt>60000)loadMultiHistory(true);
     if(Date.now()-historyStorageChecked>15000)await checkHistoryStorage();
@@ -315,7 +319,7 @@ async function refresh(){
     }
 
   }catch(e){
-    scannerOnline=false;items=[];byId={};render();
+    scannerOnline=false;items=[];byId={};savedSnapshot=null;savedToken++;savedPending=false;render();
     $('linkState').textContent='Scanner offline';$('dot').className='statusDot bad';
     $('sensorError').textContent='Scanner connection error: '+e.message;
     $('pollBadge').textContent='ECU status unavailable';
@@ -348,7 +352,18 @@ async function renderGroupCatalog(force=false){
     '<div class="note">This module has no additional validated raw live-data groups yet.</div>';
  }catch(e){b.innerHTML='<div class="note">Unable to read group catalog</div>';}
 }
-function selectModule(id){id=Number(id);if(!Number.isInteger(id)||id<0||id>5)return;viewModule=id;closeTrend();$('liveModuleSelect').value=String(id);showView('live');render();if($('rawReadings').open)renderGroupCatalog(true);}
+async function loadSavedValues(){
+ const module=viewModule,token=++savedToken;savedPending=true;savedAt=Date.now();
+ try{
+  const result=await client.latest(module);if(token!==savedToken)return;
+  savedSnapshot=result;savedError='';
+  const meta=new Map((metadataByModule[module]||[]).map(x=>[x.id,x]));
+  for(const x of result.items)meta.set(x.id,{module,id:x.id,label:x.label,unit:x.unit});metadataByModule[module]=[...meta.values()];
+ }catch(error){if(token===savedToken){savedSnapshot=null;savedError=error.message;}}
+ finally{if(token===savedToken){savedPending=false;render();}}
+}
+function selectModule(id){id=Number(id);if(!Number.isInteger(id)||id<0||id>5)return;viewModule=id;savedToken++;savedPending=false;savedSnapshot=null;savedError='';savedAt=0;closeTrend();$('liveModuleSelect').value=String(id);showView('live');render();loadSavedValues();if($('rawReadings').open)renderGroupCatalog(true);}
+
 function openModuleHistory(){const metric=metadataFor(viewModule).find(x=>x.unit);if(metric)showTrend(metric.id,viewModule);}
 async function refreshLog(){if(logPaused)return;let sel=window.getSelection&&window.getSelection().toString();if(sel)return;try{$('activityLog').textContent=await(await fetch('/api/activity-log',{cache:'no-store'})).text()}catch(e){}}function toggleLog(){logPaused=!logPaused;$('pauseLogBtn').textContent=logPaused?'Resume':'Pause';if(!logPaused)refreshLog()}async function copyLog(){try{await navigator.clipboard.writeText($('activityLog').textContent)}catch(e){alert('Copy failed. Pause the log and select the text manually.')}}function exportLog(){window.location='/api/activity-log.txt'}async function clearActivityLog(){await post('/api/activity-log/clear');$('activityLog').textContent='';}refresh();</script></body></html>)HTML";}
 #endif // T1N_USE_GZIP_PAGE

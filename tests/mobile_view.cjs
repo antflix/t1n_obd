@@ -4,7 +4,7 @@ const D=require('../firmware/sdcard/t1n-data.js');
 const source=fs.readFileSync(require('node:path').join(__dirname,'../firmware/t1n_obd/50_scanner_ui.ino'),'utf8');
 const script=source.match(/<script>([\s\S]*?)<\/script>/)[1];
 function element(id){
-  const classes=new Set(['overview'].includes(id)?['on']:[]);
+  const classes=new Set(['live'].includes(id)?['on']:[]);
   return {id,textContent:'',innerHTML:'',value:'',checked:true,style:{},dataset:{},clientWidth:375,
     classList:{add:x=>classes.add(x),remove:x=>classes.delete(x),contains:x=>classes.has(x),toggle(x,state){if(state===undefined)state=!classes.has(x);state?classes.add(x):classes.delete(x);}},
     setAttribute(){},blur(){},focus(){},querySelectorAll:()=>[],scrollIntoView(){},appendChild(){},click(){},remove(){}};
@@ -25,6 +25,11 @@ function fixture(){
       data={module:status.module,items:[{id:active===0?'rpm':'temp',label:'Live fixture',value:active===0?'720':'30',unit:active===0?'rpm':'°C',valid:1,stale:0,sampleMs:100,ageMs:20}]};
     }else if(path==='/api/modules')data={modules:[{id:0,name:'Engine / CR2',pollable:true},{id:2,name:'Transmission / EGS',pollable:true}]};
     else if(path==='/api/module/groups')data={groups:[]};
+    else if(path.startsWith('/api/history/latest')){
+      if(!historyAvailable)return {ok:false,status:503,json:async()=>({code:'HISTORY_UNAVAILABLE',error:'SD removed'})};
+      const module=Number(q.get('module')),saved=module===2?[{id:'temp',label:'Saved temperature',value:30,unit:'°C',unitKnown:true,recordedEpoch:1770000000,source:'microSD'}]:[];
+      data={ok:true,schemaVersion:1,storage:'microSD',source:'persisted-record-cache',module,now:1770000120,clockValid:true,items:saved,count:saved.length,nextOffset:null};
+    }
     else if(path==='/api/history/status')data={available:true,timeReady:true,storage:'microSD'};
     else if(path.startsWith('/api/history/data')){
       if(!historyAvailable)return {ok:false,status:503,json:async()=>({ok:false,code:'SD_UNAVAILABLE',error:'SD removed',points:[]})};
@@ -45,7 +50,7 @@ function fixture(){
   const f=fixture();await f.settle();
   assert.equal(f.get('linkState').textContent,'Scanner online');assert.match(f.get('pollBadge').textContent,/ECU disconnected/);
   assert.equal(f.requests.some(r=>r.method==='POST'),false);
-  await f.run("showView('modules');selectModule(2);historyLoadPromise");
+  await f.run("selectModule(2);openModuleHistory();historyLoadPromise");
   assert.equal(f.run('S.moduleId'),0);assert.equal(f.run('chartModule'),2);
   assert.equal(f.requests.some(r=>r.path.includes('module/select')),false);
   assert.equal(f.requests.some(r=>r.method==='POST'),false);assert.match(f.get('trendPlot').innerHTML,/trendCanvas/);
@@ -55,9 +60,9 @@ function fixture(){
   const reload=fixture();await reload.settle();await reload.run("showTrend('temp',2);historyLoadPromise");
   assert.equal(reload.run('JSON.stringify(multiData()[0].points)'),records);
   f.setHistory(false);await f.run('loadMultiHistory(true)');assert.equal(f.get('trendPlot').innerHTML,'');assert.match(f.get('trendFoot').textContent,/History unavailable: SD removed/);
-  assert.match(f.get('keyCards').innerHTML,/720/); // History failure leaves live data intact.
-  f.setSensors(false);await f.run('refresh()');assert.equal(f.get('linkState').textContent,'Scanner online');assert.equal(f.get('keyCards').innerHTML,'');assert.match(f.get('sensorError').textContent,/malformed JSON/);
-  f.setSensors(true);f.setNetwork(false);await f.run('refresh()');assert.equal(f.get('linkState').textContent,'Scanner offline');assert.equal(f.get('allCards').innerHTML,'');
+  f.run('selectModule(0)');await f.settle();assert.match(f.get('allCards').innerHTML,/720/); // History failure leaves live data intact.
+  f.setSensors(false);await f.run('refresh()');assert.equal(f.get('linkState').textContent,'Scanner online');assert.doesNotMatch(f.get('allCards').innerHTML,/720/);assert.match(f.get('sensorError').textContent,/malformed JSON/);
+  f.setSensors(true);await f.run("showTrend('rpm',0);historyLoadPromise");f.setNetwork(false);await f.run('refresh()');assert.equal(f.get('linkState').textContent,'Scanner offline');assert.match(f.get('allCards').innerHTML,/Scanner unavailable/);
   assert.match(f.get('trendFoot').textContent,/Scanner unreachable/);
   assert.equal(f.requests.some(r=>r.method==='POST'),false);
   assert.ok(f.timers.some(t=>t.ms===3000));assert.equal(f.run('typeof rememberItems'),'undefined');

@@ -38,9 +38,9 @@ def sensor_inventory(source=None):
     The current vocabulary targets literal CR2/EGS fields only.
     """
     source=source or (ROOT/'firmware/t1n_obd/30_modules.ino').read_text()
-    visitor=source.split('template <typename Add> void forEachSensor(Add add){',1)[1]
-    engine=visitor.split('if(activeModule==MOD_ENGINE){',1)[1].split('}else if(activeModule==MOD_ABS)',1)[0]
-    egs=visitor.split('}else if(activeModule==MOD_EGS){',1)[1].split('\n  }',1)[0]
+    visitor=source.split('template <typename Add> void forEachSensor(',1)[1].split('{',1)[1]
+    engine=visitor.split('if(module==MOD_ENGINE){',1)[1].split('}else if(module==MOD_ABS)',1)[0]
+    egs=visitor.split('}else if(module==MOD_EGS){',1)[1].split('\n  }',1)[0]
     inventory={}
     for family,body in [('cr2',engine),('egs',egs)]:
         for metric,label in re.findall(r'add\("([A-Za-z0-9_]+)","([^"]+)"',body):

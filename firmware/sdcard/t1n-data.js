@@ -137,6 +137,7 @@
       ageMs:timingValid ? age : Infinity,sampleMs:timingValid ? sample : null});
   }
   function sensorFresh(item, receivedMs, nowMs) {
+    if(item?.source==='microSD')return false; // Recorded values are not live vehicle-health evidence.
     if (!item || !yes(item.valid) || yes(item.stale)) return false;
     const age = Number(item.ageMs), sample = Number(item.sampleMs);
     const received = Number(receivedMs), now = Number(nowMs === undefined ? Date.now() : nowMs);
@@ -230,6 +231,27 @@
         return {online:true,receivedMs:now(),status,sensors:{module:status.module,moduleId:status.moduleId,items:[]},
           sensorsError:err.message || 'Sensor readings unavailable',sensorsErrorCode:err.code || 'SENSORS_UNAVAILABLE'};
       }
+    }
+    async function latest(module){
+      module=Number(module);if(!Number.isInteger(module)||module<0||module>5)throw failure('INVALID_MODULE','Invalid saved-value module');
+      const items=[],ids=new Set();let offset=0;
+      for(let page=0;page<5;page++){
+        const data=await request('/api/history/latest?module='+module+'&offset='+offset);
+        if(data.ok!==true||data.schemaVersion!==1||data.storage!=='microSD'||data.source!=='persisted-record-cache'||data.module!==module||!Array.isArray(data.items)||data.items.length>32||data.count!==data.items.length)
+          throw failure('INVALID_SAVED_VALUES','Invalid saved-value response');
+        for(const item of data.items){
+          if(typeof item.id!=='string'||ids.has(item.id)||typeof item.label!=='string'||typeof item.unit!=='string'||!Number.isFinite(item.value)||!Number.isInteger(item.recordedEpoch)||item.recordedEpoch<1609459200||item.source!=='microSD')
+            throw failure('INVALID_SAVED_VALUES','Invalid saved measurement');
+          ids.add(item.id);
+          const ageMs=data.clockValid&&data.now>=item.recordedEpoch?(data.now-item.recordedEpoch)*1000:Infinity;
+          items.push({...item,valid:true,stale:!Number.isFinite(ageMs)||ageMs>FRESH_MS,ageMs,sampleMs:null,state:'neutral'});
+        }
+        if(data.nextOffset===null)return {module,items,receivedMs:now(),source:'microSD'};
+        if(!Number.isInteger(data.nextOffset)||data.nextOffset!==offset+data.items.length||data.nextOffset<=offset||data.nextOffset>=160)
+          throw failure('INVALID_SAVED_VALUES','Invalid saved-value pagination');
+        offset=data.nextOffset;
+      }
+      throw failure('INVALID_SAVED_VALUES','Saved-value response exceeds 160 measurements');
     }
     async function faultCatalog(family){
       if(!catalogFamilies.includes(family))throw failure('INVALID_MODULE','Unsupported fault catalog module');
@@ -327,7 +349,7 @@
       result.then(() => pending.delete(key),() => pending.delete(key));
       return result.then(clone);
     }
-    return {request,snapshot,history,faults,faultCatalog,guideAvailability,acknowledgeFault:id=>faultAction('ack',{id:String(id)}),clearEngineFaults,historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
+    return {request,snapshot,latest,history,faults,faultCatalog,guideAvailability,acknowledgeFault:id=>faultAction('ack',{id:String(id)}),clearEngineFaults,historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
   }
   function prepareSeries(series) {
     if (!Array.isArray(series) || series.length > MAX_SERIES) throw failure('INVALID_SERIES','Select up to eight history series');

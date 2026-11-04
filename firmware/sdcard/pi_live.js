@@ -9,6 +9,7 @@ Framework7.use([Tabs,Popup]);
 const app=new Framework7({el:'#app',name:'Sprinter Health',theme:'md',darkMode:true,popup:{animate:false,closeOnEscape:true}});
 const T1NData=window.T1NData,client=T1NData.createClient(),$=id=>document.getElementById(id);
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let savedRefreshAt=0;
 const state={page:'health',online:false,error:'Connecting',snapshot:null,health:null,healthAt:0,healthError:'',faults:null,faultError:'',latest:new Map(),historyModule:0,selected:new Set(['rail','railTarget']),range:'1h',series:[],historyBusy:false,historyToken:0,historyAt:0,historyError:'',truncated:false,draft:null,clearPending:false,clearFeedback:null,clearConfirmOpen:false};
 // Preserve scrollable content and touch targets between unchanged status refreshes.
 function renderHtml(id,html){const el=$(id);if(el.renderedHtml===html)return;const top=el.scrollTop;el.innerHTML=html;el.renderedHtml=html;el.scrollTop=top;}
@@ -19,8 +20,8 @@ const cards=[{id:'coolant',label:'Coolant temperature',unit:'°C',icon:'coolant'
 function moduleName(id){return ['Engine / CR2','ABS','Transmission / EGS','HVAC','EWM','Instrument cluster'][id]||'Unknown module';}
 function sample(id,module=0){return state.latest.get(module+':'+id);}
 function fresh(entry){return state.online&&!!entry&&T1NData.sensorFresh(entry.sensor,entry.received,Date.now())&&String(entry.sensor.value).trim()!==''&&Number.isFinite(Number(entry.sensor.value));}
-function age(entry){return entry?Math.max(0,Number(entry.sensor.ageMs)+Date.now()-entry.received):Infinity;}
-function ageText(entry){const seconds=Math.floor(age(entry)/1000);return !Number.isFinite(seconds)?'No sample':seconds<60?seconds+'s old':Math.floor(seconds/60)+' min old';}
+function age(entry){return entry&&entry.sensor.ageMs!==null?Math.max(0,Number(entry.sensor.ageMs)+Date.now()-entry.received):Infinity;}
+function ageText(entry){const seconds=Math.floor(age(entry)/1000);return !Number.isFinite(seconds)?entry?.sensor.source==='microSD'?'age unknown':'No sample':seconds<60?seconds+'s old':Math.floor(seconds/60)+' min old';}
 function number(value){return Number(value).toLocaleString(undefined,{maximumFractionDigits:2});}
 function utc(epoch){return Number(epoch)>0?new Date(epoch*1000).toISOString().slice(0,19).replace('T',' ')+' UTC':'Time unknown';}
 function currentFaults(){return state.faults?.modules?.flatMap(m=>(m.codes||[]).map(code=>({module:m.module,...code})))||[];}
@@ -52,7 +53,7 @@ function renderLive(){
  renderHtml('healthBanner',`<button class="attention-banner ${first?.severity==='critical'?'critical':''}" data-review="${first?'issues':'faults'}">${icon(first?'alerts':'health')}<div><strong>${escape(first?.title||(engineFresh?'Fresh engine measurements':'Waiting for engine data'))}</strong><small>${escape(first?.detail||(state.faults?'No current sensor warnings reported':'Fault status not yet available'))}</small></div><div class="banner-side">${first?'Review':'Faults'} ›</div></button>`);
  renderHtml('healthGrid',cards.map(c=>{
   const entry=sample(c.id,c.module),good=fresh(entry),item=entry?.sensor,reported=good&&['warn','bad'].includes(item.state),last=state.online&&item?.valid&&!good;
-  let detail=!state.online?'Scanner unavailable':!entry?'Waiting for '+moduleName(c.module):!good?(last?'Last received sample':'Invalid reading'):ageText(entry),aside='View trend';
+  let detail=!state.online?'Scanner unavailable':!entry?'Waiting for '+moduleName(c.module):!good?(last?(item.source==='microSD'?'Saved on SD · '+ageText(entry):'Last received sample'):'Invalid reading'):ageText(entry),aside='View trend';
   const spec=T1NData.pairSpecs[c.id],target=spec&&sample(spec.target,c.module);
   if(good&&spec){const delta=T1NData.pairDelta(item,target?.sensor,{receivedMs:entry.received,nowMs:Date.now()});detail=fresh(target)?'Requested '+number(target.sensor.value)+' '+target.sensor.unit:'Target unavailable';aside=delta.valid&&fresh(target)?'Δ '+number(delta.value)+' '+delta.unit:'Not time-aligned';}
   if(reported){detail=item.expected||'Scanner-reported warning';aside='Review alert';}
@@ -168,6 +169,13 @@ async function poll(){
  try{const snapshot=await client.snapshot();state.snapshot=snapshot;state.online=true;state.error='';const sensors=snapshot.sensors;
   for(const sensor of sensors?.items||[]){const key=sensors.moduleId+':'+sensor.id;if(state.latest.has(key)||state.latest.size<960)state.latest.set(key,{sensor,received:snapshot.receivedMs??Date.now()});}
  }catch(error){state.online=false;state.error=error.message;state.snapshot=null;state.health=null;state.faults=null;state.healthAt=0;state.historyToken++;state.historyBusy=false;state.historyAt=0;if(chart)chart.clear();state.series=[];$('exportCsv').disabled=true;$('exportSvg').disabled=true;if(state.page==='trends')historyNotice('Scanner offline. Saved history cannot be retrieved.');}
+ if(state.online&&Date.now()-savedRefreshAt>15000){
+  savedRefreshAt=Date.now();
+  for(const module of [0,2]){
+   try{const saved=await client.latest(module);for(const sensor of saved.items){const key=module+':'+sensor.id;if(!fresh(state.latest.get(key)))state.latest.set(key,{sensor,received:saved.receivedMs});}}
+   catch(error){for(const [key,entry]of state.latest)if(key.startsWith(module+':')&&entry.sensor.source==='microSD')state.latest.delete(key);state.healthError='Saved SD values unavailable: '+error.message;}
+  }
+ }
  renderLive();if(state.online&&Date.now()-state.healthAt>20000){await refreshHealth();renderLive();}
  if(state.online&&state.page==='trends'&&!state.historyBusy&&Date.now()-state.historyAt>60000)loadHistory();
  setTimeout(poll,state.online?3000:5000);

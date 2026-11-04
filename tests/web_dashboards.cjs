@@ -30,6 +30,11 @@ const server=http.createServer((req,res)=>{
   if(mode==='sensorError'){code=503;data={error:'Sensor response unavailable'};}
   else data={moduleId,module:modules[moduleId].name,items:moduleId===2?[sensor('temp',50)]:[sensor('rpm',812,'rpm'),sensor('coolant',85),sensor('battery',14,'V'),sensor('rail',300,'bar'),{...sensor('railTarget',302,'bar'),sampleMs:mode==='skewPending'?5000:1000},sensor('boost',1000,'hPa'),sensor('boostTarget',1002,'hPa'),sensor('speed',0,'km/h'),{...sensor('neverRead',0),valid:0,stale:1,sampleMs:0},sensor('g2164_b0',12,'')]};
  }
+ else if(u.pathname==='/api/history/latest'){
+  const module=Number(u.searchParams.get('module'));
+  if(mode==='storageError'){code=503;data={error:'Card read failed',code:'HISTORY_READ_FAILED'};}
+  else {const saved=module===2?[{id:'temp',label:'Transmission temperature',value:50,unit:'°C',unitKnown:true,source:'microSD',recordedEpoch:t-120}]:[];data={ok:true,schemaVersion:1,storage:'microSD',source:'persisted-record-cache',module,clockValid:true,now:t,items:saved,count:saved.length,nextOffset:null};}
+ }
  else if(u.pathname==='/api/history/data'){
   if((mode==='pending'||mode==='skewPending')&&pending++<(mode==='skewPending'?6:2)){code=202;data={ok:false,loading:true,code:'HISTORY_LOADING',error:'SD query loading'};}
   else if(mode==='historyError'||mode==='storageError'){code=503;data={ok:false,code:'HISTORY_READ_FAILED',error:'Card read failed',points:[]};}
@@ -53,6 +58,15 @@ async function mobileTests(browser,name){
  mode='normal';moduleId=0;connected=1;writes=[];
  try{
   await page.goto(base+'/');await page.waitForFunction(()=>document.querySelector('#allCards')?.textContent.includes('coolant'));
+  await page.selectOption('#liveModuleSelect','2');
+  await page.waitForFunction(()=>document.querySelector('#allCards').textContent.includes('50'));
+  assert.equal(await page.evaluate(()=>S.moduleId),0,'Viewing saved EGS data must not switch the diagnostic session');
+  assert.equal(await page.evaluate(()=>byId.temp.source),'microSD');
+  assert.match(await page.locator('#allCards').textContent(),/Saved 2 min ago/);
+  await page.reload();await page.waitForFunction(()=>document.querySelector('#liveModuleSelect option[value="2"]'));
+  await page.selectOption('#liveModuleSelect','2');await page.waitForFunction(()=>document.querySelector('#allCards').textContent.includes('50'));
+  assert.equal(await page.evaluate(()=>typeof liveSnapshots),'undefined','Remove browser-captured module cache');
+  await page.selectOption('#liveModuleSelect','0');await page.waitForFunction(()=>document.querySelector('#allCards').textContent.includes('coolant'));
   assert.equal(await page.locator('#overview').count(),0);
   assert.equal(await page.locator('[data-v=modules]').count(),0);
   assert.equal(await page.locator('#live.on').count(),1);

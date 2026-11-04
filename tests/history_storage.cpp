@@ -17,7 +17,7 @@ void historyObserveSensors(){}
 String jsonEscape(const String&s){return s;}
 void monitorPersistedSample(uint8_t){persisted++;}
 constexpr size_t CONTENT_LENGTH_UNKNOWN=~size_t(0);
-struct Web {int code=0;String body;size_t contentLength=0,chunks=0;bool terminated=false;uint32_t chunkDelayMs=0;
+struct Web {std::map<String,String> args;String arg(const char *name){return args[name];}int code=0;String body;size_t contentLength=0,chunks=0;bool terminated=false;uint32_t chunkDelayMs=0;
  void sendHeader(const char*,const char*){}void setContentLength(size_t length){contentLength=length;}
  void send(int c,const char*,const String&b){code=c;body=b;chunks=0;terminated=false;}
  void sendContent(const char*s,size_t n){
@@ -176,4 +176,5 @@ int main(){
  query(0,"rpm","invalid");assert(web.code==400);query(9,"rpm","all");assert(web.code==400);
  assert(!historySetClock(0));assert(!historySetClock(0xffffffff));
  std::cout<<"SD-only history: absent storage, failed reads/writes, backoff, checksum corruption, interrupted tails, rollover, dedup, bounded queries, ranges/gaps and invalid clock PASS\n";
+ return 0;
 }
