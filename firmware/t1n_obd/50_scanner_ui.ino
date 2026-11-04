@@ -29,7 +29,7 @@ button{border:0;border-radius:10px;padding:10px 13px;background:var(--surface-ra
 <button onclick="setTrendRange('30d')">30 days</button>
 <button onclick="setTrendRange('all')">All</button>
 </div><div class="t1n-chart-tools"><button onclick="trendChart&&trendChart.zoomBy(.8)" aria-label="Zoom in">+</button><button onclick="trendChart&&trendChart.zoomBy(1.25)" aria-label="Zoom out">−</button><button onclick="trendChart&&trendChart.resetZoom()">Reset zoom</button></div><div id="trendPlot" class="t1n-chart-scroll" aria-live="polite" aria-label="Saved microSD history"></div><div id="trendLegend" class="note"></div><div class="note" id="trendFoot"></div><div class="note" id="historyStorage">Checking microSD storage…</div><button onclick="syncHistoryClock()">Set clock from this device</button></div><div id="allCards" class="sensorGroups"></div><details id="rawReadings" class="rawReadings" ontoggle="if(this.open)renderGroupCatalog(true)"><summary>Raw sensors &amp; diagnostic responses</summary><p class="note">Captured by automatic monitoring. Raw bytes have no assumed units or physical meaning.</p><div id="rawCards" class="cards"></div><div id="liveGroupCatalog" class="moduleGrid"></div></details></section>
-<section id="faults" class="view"><div class="sectionTitle">Fault Codes · <span id="faultModule">...</span></div><div class="note">Verified fault scans are refreshed automatically. A failed scan is not an empty fault list.</div><div class="actions"><button id="clearFaults" onclick="clearEngineFaults()" disabled>Clear engine codes</button></div><p id="faultClearReason" class="note"></p><p id="faultActionMessage" class="note"></p><div id="faultText">Loading saved fault information…</div><div class="module" style="margin-top:12px"><b>Module code reference</b><div class="note">Reference catalog from microSD. Listed codes do not mean this module has been scanned.</div><div class="actions"><select id="faultFamily" aria-label="Reference module" onchange="loadFaultReference()"></select><input id="faultSearch" aria-label="Search reference" placeholder="Code or description" oninput="renderFaultReference()"></div><div id="faultReference" style="max-height:260px;overflow:auto"></div></div></section>
+<section id="faults" class="view"><div class="sectionTitle">Fault Codes · <span id="faultModule">...</span></div><div class="note">Verified fault scans are refreshed automatically. A failed scan is not an empty fault list.</div><div class="actions"><button id="clearFaults" onclick="clearEngineFaults()" disabled>Clear engine codes</button></div><div class="faultClearHint"><strong>Engine codes only · parked, engine OFF, ignition ON</strong><span id="faultClearReason">Checking availability…</span></div><div id="faultActionMessage" class="faultFeedback" role="status" aria-live="polite" aria-atomic="true" hidden></div><div id="faultText">Loading saved fault information…</div><div class="module" style="margin-top:12px"><b>Module code reference</b><div class="note">Reference catalog from microSD. Listed codes do not mean this module has been scanned.</div><div class="actions"><select id="faultFamily" aria-label="Reference module" onchange="loadFaultReference()"></select><input id="faultSearch" aria-label="Search reference" placeholder="Code or description" oninput="renderFaultReference()"></div><div id="faultReference" style="max-height:260px;overflow:auto"></div></div></section>
 <section id="logs" class="view"><div class="sectionTitle">Diagnostic Activity Log</div><div class="note">Human-readable scanner events. Raw KWP traffic is still available in Advanced.</div><div class="logBtns"><button id="pauseLogBtn" onclick="toggleLog()">Pause</button><button onclick="copyLog()">Copy</button><button onclick="exportLog()">Export .txt</button><button onclick="clearActivityLog()">Clear</button></div><pre id="activityLog" class="faultBox" style="min-height:360px;max-height:65vh;overflow:auto">Loading...</pre></section><a class="footerLink" href="/advanced">Advanced tools, raw terminal, settings & firmware update →</a><div class="tiny" style="text-align:center;margin-top:8px">Diagnostics and recording run automatically.</div></div>
 <script src="/t1n-data.js"></script>
 <script src="/t1n-ui.js"></script>
@@ -233,13 +233,18 @@ function render(){
  $('faultModule').textContent='All monitored modules';
  $('err').textContent=scannerOnline?S.error||'':'';$('sensorError').textContent=sensorError;
  $('moduleHistory').disabled=!metadataFor(viewModule).some(x=>x.unit);
+ renderClearControls();
 }
 let referenceCatalog=null;
-let faultData=null,faultsAt=0;const openFaults=new Set();
+let faultData=null,faultsAt=0,clearInFlight=false;const openFaults=new Set();
+function renderClearControls(){
+ $('clearFaults').disabled=clearInFlight||!scannerOnline||!faultData?.clear?.available;
+ $('clearFaults').textContent=clearInFlight?'Clearing…':'Clear engine codes';
+ $('faultClearReason').textContent=clearInFlight?'Clear in progress. Please wait for the ECU result.':!scannerOnline?'Disabled: scanner connection unavailable.':faultData?.clear?.available?'Ready. You will be asked to confirm before anything is erased.':'Disabled: '+(faultData?.clear?.reason||'Waiting for current ECU fault status.');
+}
 function renderFaults(data){
  faultData=data;
- $('clearFaults').disabled=!data.clear?.available;
- $('faultClearReason').textContent=data.clear?.reason||'Engine only. Clearing requires confirmation.';
+ renderClearControls();
  const notices=data.notifications||[];$('faultAlerts').hidden=!notices.length;
  $('faultAlerts').innerHTML=notices.map(n=>'<button onclick="openFault('+n.module+','+n.fault.rawCode+','+n.id+')">New fault: '+esc(n.fault.code)+' · '+esc(n.fault.description)+'</button>').join('');
  const codes=data.modules.flatMap(m=>m.codes.map(f=>({...f,module:m.module,scanEpoch:m.lastScanEpoch})));
@@ -256,15 +261,21 @@ function checkVisibleFaultGuides(){
 async function ackFault(id){
  if(!id)return;
  try{await client.acknowledgeFault(id);renderFaults(await client.faults());}
- catch(error){$('faultActionMessage').textContent='Could not mark fault as read: '+error.message;}
+ catch(error){showFaultFeedback('error','Could not mark fault as read: '+error.message);}
 }
 function faultOpened(el,id){const key=el.dataset.faultKey;if(el.open){openFaults.add(key);ackFault(id);}else if(el.isConnected)openFaults.delete(key);}
 function openFault(module,raw,id){showView('faults');openFaults.add(module+':'+raw);if(faultData)renderFaults(faultData);ackFault(id);}
+function showFaultFeedback(state,message){const box=$('faultActionMessage');box.hidden=false;box.dataset.state=state;box.textContent=message;}
 async function clearEngineFaults(){
- if(!confirm('Clear engine fault memory? Park the van, stop the engine and leave ignition ON. Diagnostic evidence will be erased. Codes may return. Other modules will not be cleared.'))return;
- $('clearFaults').disabled=true;
- try{const result=await client.clearEngineFaults();$('faultActionMessage').textContent=result.message;renderFaults(await client.faults());}
- catch(error){$('faultActionMessage').textContent=error.message;}
+ if(clearInFlight)return;
+ if(!confirm('Clear engine fault memory? Park the van, stop the engine and leave ignition ON. Diagnostic evidence will be erased. Codes may return. Other modules will not be cleared.')){showFaultFeedback('notice','Canceled. No clear command was sent.');return;}
+ clearInFlight=true;renderClearControls();showFaultFeedback('pending','Clearing engine codes… Waiting for the ECU to confirm.');
+ try{
+  const result=await client.clearEngineFaults({onProgress:message=>showFaultFeedback('pending',message)});
+  if(result.faults)renderFaults(result.faults);
+  showFaultFeedback(result.verified?'success':'notice',result.message);
+ }catch(error){showFaultFeedback('error','Clearing not confirmed: '+error.message);}
+ finally{clearInFlight=false;renderClearControls();faultsAt=0;refresh();}
 }
 
 function renderFaultReference(){

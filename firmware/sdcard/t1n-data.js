@@ -274,6 +274,26 @@
       };
       return {...data,notifications:(data.notifications||[]).map(n=>({...n,fault:enrich(n.fault,n.module)})),modules:data.modules.map(m=>({...m,codes:m.codes.map(f=>({...enrich(f,m.module),scanEpoch:m.lastScanEpoch}))})),events:data.events.map(e=>({...e,fault:enrich(e.fault,e.module)}))};
     }
+    async function clearEngineFaults({onProgress=()=>{}}={}) {
+      const before=await request('/api/monitor/faults');
+      const previous=before.modules?.find(m=>m.module===0);
+      if(!previous)throw failure('INVALID_FAULTS','Engine fault status is unavailable; no clear command sent');
+      // Exactly one explicitly confirmed clear command. Readback retries are GETs only.
+      const accepted=await faultAction('clear',{confirm:'parked-engine-off'});
+      onProgress('ECU accepted the clear command. Checking which engine codes remain…');
+      const deadline=Date.now()+30000;
+      for(let attempt=0;attempt<15&&Date.now()<deadline;attempt++){
+        let data;
+        try{data=await faults();}catch(error){return {...accepted,verified:false,message:'Clear command accepted by ECU, but the follow-up fault check failed: '+error.message+'. Current codes have not been verified.'};}
+        const engine=data.modules.find(m=>m.module===0);
+        if(engine?.baseline&&Number.isFinite(engine.lastScanUptimeMs)&&engine.lastScanUptimeMs!==previous.lastScanUptimeMs){
+          const count=engine.codes.length;
+          return {...accepted,verified:true,faults:data,remaining:count,message:'Clear accepted and verified. '+(count?count+' engine code'+(count===1?' is':'s are')+' still reported by the ECU.':'The new engine scan reports no codes.')+' Other modules were not cleared. Codes may return if the cause remains.'};
+        }
+        await new Promise(resolve=>setTimeout(resolve,2000));
+      }
+      return {...accepted,verified:false,message:'Clear command accepted by ECU. The follow-up scan has not finished, so the displayed codes are not yet verified. The list will refresh automatically.'};
+    }
     function history(query) {
       const q = {module:Number(query.module),id:String(query.id),range:String(query.range || '24h')};
       if (!Number.isInteger(q.module) || q.module < 0 || q.module > 5 || !/^[a-z0-9_]+$/i.test(q.id) || !['1h','24h','7d','30d','all'].includes(q.range))
@@ -307,7 +327,7 @@
       result.then(() => pending.delete(key),() => pending.delete(key));
       return result.then(clone);
     }
-    return {request,snapshot,history,faults,faultCatalog,guideAvailability,acknowledgeFault:id=>faultAction('ack',{id:String(id)}),clearEngineFaults:()=>faultAction('clear',{confirm:'parked-engine-off'}),historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
+    return {request,snapshot,history,faults,faultCatalog,guideAvailability,acknowledgeFault:id=>faultAction('ack',{id:String(id)}),clearEngineFaults,historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
   }
   function prepareSeries(series) {
     if (!Array.isArray(series) || series.length > MAX_SERIES) throw failure('INVALID_SERIES','Select up to eight history series');

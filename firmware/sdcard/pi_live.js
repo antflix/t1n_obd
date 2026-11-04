@@ -9,7 +9,7 @@ Framework7.use([Tabs,Popup]);
 const app=new Framework7({el:'#app',name:'Sprinter Health',theme:'md',darkMode:true,popup:{animate:false,closeOnEscape:true}});
 const T1NData=window.T1NData,client=T1NData.createClient(),$=id=>document.getElementById(id);
 const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const state={page:'health',online:false,error:'Connecting',snapshot:null,health:null,healthAt:0,healthError:'',faults:null,faultError:'',latest:new Map(),historyModule:0,selected:new Set(['rail','railTarget']),range:'1h',series:[],historyBusy:false,historyToken:0,historyAt:0,historyError:'',truncated:false,draft:null};
+const state={page:'health',online:false,error:'Connecting',snapshot:null,health:null,healthAt:0,healthError:'',faults:null,faultError:'',latest:new Map(),historyModule:0,selected:new Set(['rail','railTarget']),range:'1h',series:[],historyBusy:false,historyToken:0,historyAt:0,historyError:'',truncated:false,draft:null,clearPending:false,clearFeedback:null,clearConfirmOpen:false};
 // Preserve scrollable content and touch targets between unchanged status refreshes.
 function renderHtml(id,html){const el=$(id);if(el.renderedHtml===html)return;const top=el.scrollTop;el.innerHTML=html;el.renderedHtml=html;el.scrollTop=top;}
 const guide=createTroubleshooter($('guide'),{request:client.request,onClose:()=>navigate('faults')});
@@ -63,7 +63,7 @@ function renderLive(){
 function renderIssues(){const list=issues();renderHtml('alertList',list.length?list.map((i,index)=>`<button class="event-card ${i.severity==='critical'?'critical':''}" data-issue="${index}"><span class="event-symbol">${icon(i.fault?'faults':'alerts')}</span><span class="event-copy"><strong>${escape(i.title)}</strong><p>${escape(i.detail)}</p></span><span class="event-tag">${i.fault?'NEW DTC':i.severity.toUpperCase()}</span><span class="event-arrow">›</span></button>`).join(''):'<div class="empty-state">No current warnings reported.<br>Continuous sensor alerts are shown here; persistent sensor alert history is not yet available.</div>');}
 function renderFaults(){
  if(!state.online||state.faultError||!state.faults){renderHtml('faultList',`<div class="empty-state">Fault information unavailable.<br>${escape(state.faultError||state.error||'Waiting for scanner')}</div>`);return;}
- const list=currentFaults();let html='<button class="guide-secondary" data-guide-library>Browse troubleshooting library</button> <button class="guide-secondary" id="clearFaults" '+(state.faults.clear?.available?'':'disabled')+'>Clear engine codes</button><p class="list-note">'+escape(state.faults.clear?.reason||'Clearing applies to the engine only and requires confirmation.')+'</p>';
+ const list=currentFaults();let html='<button class="guide-secondary" data-guide-library>Browse troubleshooting library</button> <button class="guide-secondary" id="clearFaults" '+(state.faults.clear?.available&&!state.clearPending?'':'disabled')+'>'+(state.clearPending?'Clearing…':'Clear engine codes')+'</button><div class="faultClearHint"><strong>Engine codes only · parked, engine OFF, ignition ON</strong>'+escape(state.clearPending?'Clear in progress. Please wait for the ECU result.':state.faults.clear?.available?'Ready. Clearing requires confirmation.':'Disabled: '+(state.faults.clear?.reason||'Waiting for current ECU fault status.'))+'</div>'+(state.clearFeedback?'<div class="faultFeedback" role="status" aria-live="polite" data-state="'+state.clearFeedback.state+'">'+escape(state.clearFeedback.message)+'</div>':'');
  html+=list.map(f=>`<button class="event-card" data-fault="${f.module}:${f.rawCode}"><span class="event-symbol">${icon('faults')}</span><span class="event-copy"><strong>${escape(f.code)} <span class="muted">/ ${moduleName(f.module)}</span></strong><p>${escape([f.description,...(f.subFaultDescriptions||[])].join(' · '))}</p></span>${f.notificationId?'<span class="event-tag">NEW</span>':''}<span class="event-arrow">›</span></button>`).join('');
  if(!list.length)html+='<div class="empty-state">No codes reported in the available scans.</div>';
  for(const module of state.faults.modules||[])html+=`<p class="list-note">${moduleName(module.module)} · ${module.baseline?'Last successful scan: '+utc(module.lastScanEpoch):'Not scanned successfully; fault status unknown'}</p>`;
@@ -110,14 +110,27 @@ async function faultDetail(fault){
  }catch(error){if(ackStatus?.isConnected)ackStatus.textContent='Could not mark this fault as read: '+error.message;}
 }
 async function clearEngineFaults(){
- detail('Clear engine codes','CONFIRM VEHICLE CONDITIONS','<p class="detail-summary">Park the van, stop the engine and leave the ignition on.</p><p>This erases engine fault memory and associated diagnostic evidence. It does not repair the cause; codes may return. Transmission and other modules are not cleared.</p><button class="action" id="confirmClearFaults">Confirm and clear engine codes</button><p id="clearFaultResult" class="detail-note"></p>');
+ if(state.clearPending)return;state.clearConfirmOpen=true;
+ detail('Clear engine codes','CONFIRM VEHICLE CONDITIONS','<p class="detail-summary">Park the van, stop the engine and leave the ignition on.</p><p>This erases engine fault memory and associated diagnostic evidence. It does not repair the cause; codes may return. Transmission and other modules are not cleared.</p><button class="action" id="confirmClearFaults">Confirm and clear engine codes</button><div id="clearFaultResult" class="faultFeedback" role="status" aria-live="polite" hidden></div>');
+}
+function showClearFeedback(kind,message){
+ state.clearFeedback={state:kind,message};
+ const box=$('clearFaultResult');if(box){box.hidden=false;box.dataset.state=kind;box.textContent=message;}
+ renderFaults();
 }
 async function confirmClearEngineFaults(){
- $('confirmClearFaults').disabled=true;
- try{const result=await client.clearEngineFaults();$('clearFaultResult').textContent=result.message;await refreshHealth();renderLive();}
- catch(error){$('clearFaultResult').textContent=error.message;}
- finally{if($('confirmClearFaults'))$('confirmClearFaults').disabled=false;}
+ if(state.clearPending)return;
+ state.clearConfirmOpen=false;state.clearPending=true;
+ const button=$('confirmClearFaults');button.disabled=true;button.textContent='Clearing…';
+ showClearFeedback('pending','Clearing engine codes… Waiting for the ECU to confirm.');
+ try{
+  const result=await client.clearEngineFaults({onProgress:message=>showClearFeedback('pending',message)});
+  if(result.faults){state.faults=result.faults;state.faultError='';}
+  showClearFeedback(result.verified?'success':'notice',result.message);
+ }catch(error){showClearFeedback('error','Clearing not confirmed: '+error.message);}
+ finally{state.clearPending=false;button.textContent='Clear request finished';renderFaults();}
 }
+
 function metricPicker(){const module=state.draft.module;detail('Choose measurements','SAVED MICROSD HISTORY',`<div class="picker-layout"><select id="pickerModule" aria-label="History module">${Object.keys(T1NData.metricCatalog).map(id=>`<option value="${id}" ${Number(id)===module?'selected':''}>${moduleName(Number(id))}</option>`).join('')}</select><div class="metric-options">${(T1NData.metricCatalog[module]||[]).map(m=>`<label><input type="checkbox" data-select="${m.id}" ${state.draft.selected.has(m.id)?'checked':''}>${escape(m.label)} ${escape(m.unit)}</label>`).join('')}</div><div class="picker-bottom"><span id="pickerStatus" class="muted">Up to 8 series · separate axes for different units</span><button id="pickerDone" class="action">Done</button></div></div>`);}
 function navigate(page){state.page=page;app.tab.show('#'+page,false);navigation();if(page==='trends')loadHistory();}
 function saveFile(data,name,type){const url=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
@@ -135,7 +148,7 @@ $('app').addEventListener('click',event=>{
  if(el.id==='confirmClearFaults')confirmClearEngineFaults();
  if(el.id==='chooseMetric'){state.draft={module:state.historyModule,selected:new Set(state.selected)};metricPicker();}
  if(el.id==='pickerDone'){state.historyModule=state.draft.module;state.selected=state.draft.selected;popup.close(false);state.draft=null;loadHistory();}
- if(el.id==='closeDetail')popup.close(false);
+ if(el.id==='closeDetail'){if(state.clearConfirmOpen){state.clearConfirmOpen=false;showClearFeedback('notice','Canceled. No clear command was sent.');}popup.close(false);}
  if(el.id==='rangeButton')detail('Time range','SAVED MICROSD HISTORY',`<div class="metric-options">${[['1h','Last hour'],['24h','Last 24 hours'],['7d','Last 7 days'],['30d','Last 30 days'],['all','All retained']].map(([id,label])=>`<button data-range="${id}" class="${state.range===id?'selected':''}">${label}</button>`).join('')}</div>`);
  if(el.dataset.range){state.range=el.dataset.range;$('rangeButton').textContent=el.textContent;popup.close(false);loadHistory();}
  if(el.id==='refreshHistory')loadHistory();
