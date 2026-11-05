@@ -115,6 +115,7 @@ web.on("/api/sd/test",HTTP_POST,[]{String msg;bool ok=sdTestCard(msg);web.send(o
 web.on("/api/sd/upload",HTTP_POST,sdUploadFinish,sdUploadChunk);
 web.on("/api/sd/file",HTTP_GET,sdServeAssetDownload);
 web.on("/api/history/latest",HTTP_GET,savedValuesSend);
+web.on("/api/history/export",HTTP_GET,historyExportSend);
 web.on("/api/monitor/faults",HTTP_GET,monitorFaultsSend);
 web.on("/api/monitor/faults/ack",HTTP_POST,[]{
  String id=web.arg("id");

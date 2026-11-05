@@ -56,7 +56,7 @@ int RX_PIN = 14;
 static const bool TX_DRIVE_LOW_HIGH = false; // TLIN1027 TXD LOW drives dominant
 static const bool RX_HIGH_MEANS_K_HIGH = true;
 
-static const char* FIRMWARE_VERSION = "1.10.46-us-units-test";
+static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";
 WebServer web(80);
 uint32_t lastMainLoopMs=0;
 HardwareSerial KL(2);
