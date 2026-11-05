@@ -59,12 +59,12 @@ async function mobileTests(browser,name){
  try{
   await page.goto(base+'/');await page.waitForFunction(()=>document.querySelector('#allCards')?.textContent.includes('coolant'));
   await page.selectOption('#liveModuleSelect','2');
-  await page.waitForFunction(()=>document.querySelector('#allCards').textContent.includes('50'));
+  await page.waitForFunction(()=>document.querySelector('#allCards').textContent.includes('122'));
   assert.equal(await page.evaluate(()=>S.moduleId),0,'Viewing saved EGS data must not switch the diagnostic session');
   assert.equal(await page.evaluate(()=>byId.temp.source),'microSD');
   assert.match(await page.locator('#allCards').textContent(),/Saved 2 min ago/);
   await page.reload();await page.waitForFunction(()=>document.querySelector('#liveModuleSelect option[value="2"]'));
-  await page.selectOption('#liveModuleSelect','2');await page.waitForFunction(()=>document.querySelector('#allCards').textContent.includes('50'));
+  await page.selectOption('#liveModuleSelect','2');await page.waitForFunction(()=>document.querySelector('#allCards').textContent.includes('122'));
   assert.equal(await page.evaluate(()=>typeof liveSnapshots),'undefined','Remove browser-captured module cache');
   await page.selectOption('#liveModuleSelect','0');await page.waitForFunction(()=>document.querySelector('#allCards').textContent.includes('coolant'));
   assert.equal(await page.locator('#overview').count(),0);

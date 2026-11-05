@@ -32,11 +32,12 @@ async function testPi(browser,name='Chromium'){
  const page=await browser.newPage({viewport:{width:800,height:480},hasTouch:true}),errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('Pi browser error:',e.message);});
  try{
   await page.goto('http://127.0.0.1:'+server.address().port+'/pi');
-  await page.waitForFunction(()=>document.querySelector('#healthGrid')?.textContent.includes('84.4'),{},{timeout:7000});
+  await page.waitForFunction(()=>document.querySelector('#healthGrid')?.textContent.includes('183.9'),{},{timeout:7000});
   assert(await page.locator('#health').evaluate(e=>e.scrollHeight<=e.clientHeight));
   assert(!/RPM|Vehicle speed|PREVIEW|P0XXX/.test(await page.locator('#app').innerText()));
   assert.equal(await page.locator('#healthGrid .health-card').count(),6);
-  await page.waitForFunction(()=>document.querySelector('#healthGrid').textContent.includes('61.5'));assert.match(await page.locator('#healthGrid').textContent(),/Saved on SD/);
+  assert.doesNotMatch(await page.locator('#healthGrid').innerText(),/°C|\bbar\b|\bhPa\b/);assert.match(await page.locator('#healthGrid').innerText(),/psi/);
+  await page.waitForFunction(()=>document.querySelector('#healthGrid').textContent.includes('142.7'));assert.match(await page.locator('#healthGrid').textContent(),/Saved on SD/);
   await page.locator('[data-page=faults]').tap();await page.waitForSelector('#faultList [data-fault]');assert.equal(await page.locator('#faultList [data-fault]').count(),13);assert.equal(await page.locator('.fault-history').count(),0);assert(!(await page.locator('#faultList').innerText()).includes('BASELINE'));
   // Stable lists must retain their touch targets across the one-second render tick.
   const original=await page.locator('#faultList [data-fault]').first().elementHandle();
@@ -65,7 +66,7 @@ async function testPi(browser,name='Chromium'){
   mode='historyError';await page.locator('#refreshHistory').tap();await page.waitForFunction(()=>document.querySelector('#chartUnavailable').textContent.includes('Card read failed'));assert(await page.locator('#exportCsv').isDisabled());assert.equal(await page.locator('#chart svg path[data-zr-dom-id]').count(),0);
   mode='empty';await page.locator('#refreshHistory').tap();await page.waitForFunction(()=>document.querySelector('#chartUnavailable').textContent.includes('No saved records'));
   mode='stale';await page.locator('[data-page=health]').tap();await page.waitForFunction(()=>document.querySelector('#connection').textContent.includes('unavailable'));assert((await page.locator('#healthGrid').innerText()).includes('old'));
-  mode='offline';await page.waitForFunction(()=>document.querySelector('#connection').textContent.includes('offline'));assert(!(await page.locator('#healthGrid').innerText()).includes('84.4'));
+  mode='offline';await page.waitForFunction(()=>document.querySelector('#connection').textContent.includes('offline'));assert(!(await page.locator('#healthGrid').innerText()).includes('183.9'));
   mode='ecuOffline';await page.waitForFunction(()=>document.querySelector('#connection').textContent.includes('fresh'));await page.locator('[data-metric=rail]').tap();await page.waitForFunction(()=>!document.querySelector('#exportCsv').disabled);
   assert.deepEqual(posts,[]);assert.deepEqual(errors,[]);
   if(process.env.T1N_SCREENSHOT_DIR){fs.mkdirSync(process.env.T1N_SCREENSHOT_DIR,{recursive:true});await page.screenshot({path:path.join(process.env.T1N_SCREENSHOT_DIR,name+'-pi-live-trends.png')});await page.locator('[data-page=health]').tap();await page.screenshot({path:path.join(process.env.T1N_SCREENSHOT_DIR,name+'-pi-live-health.png')});}

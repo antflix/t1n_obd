@@ -7,6 +7,39 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const MAX_POINTS = 200, MAX_SERIES = 8, FRESH_MS = 24000;
+  // Presentation only: ECU values, validation, alert thresholds and SD records
+  // retain their native units. All displays and exports use these conversions.
+  const US_UNITS=Object.freeze({
+    '°C':['°F',1.8,32,1], 'km/h':['mph',1/1.609344,0,1],
+    'km':['mi',1/1.609344,0,1], 'bar':['psi',14.503773773,0,1],
+    'hPa':['psi',0.014503773773,0,1], 'mbar':['psi',0.014503773773,0,1],
+    'Nm':['lb-ft',0.737562149277,0,1], 'mm':['in',1/25.4,0,2],
+    'L':['US gal',1/3.785411784,0,2], 'kg/h':['lb/hr',2.20462262185,0,1],
+    'g/s':['lb/hr',7.93664143866,0,1], 'mg/stroke':['gr/stroke',0.015432358353,0,3],
+    'mm³/stroke':['in³/stroke',1/16387.064,0,6]
+  });
+  function displayUnit(unit){return US_UNITS[unit]?.[0]||unit||'';}
+  function displayMeasurement(value,unit,{delta=false}={}){
+    const rule=US_UNITS[unit];
+    if(value===null||value===undefined||String(value).trim()===''||!Number.isFinite(Number(value)))return {value,unit:displayUnit(unit)};
+    return {value:rule?Number(value)*rule[1]+(delta?0:rule[2]):Number(value),unit:displayUnit(unit)};
+  }
+  function formatMeasurement(value,unit,options){
+    const converted=displayMeasurement(value,unit,options),digits=US_UNITS[unit]?.[3]??2;
+    return {...converted,value:typeof converted.value==='number'?converted.value.toLocaleString('en-US',{maximumFractionDigits:digits,useGrouping:true}):String(converted.value??'—')};
+  }
+  function displayExpected(text){
+    // Convert complete numeric ranges together, rather than relabeling a metric
+    // bound. This applies to scanner-generated hints, never source procedures.
+    return String(text||'').replace(/([-+−]?(?:\d+(?:\.\d+)?|\.\d+))(?:\s*([–—-])\s*([-+−]?(?:\d+(?:\.\d+)?|\.\d+)))?\s*(mm³\/stroke|mg\/stroke|km\/h|kg\/h|g\/s|°C|hPa|mbar|bar|Nm|mm|km|L)(?=$|[\s·,;])/g,
+      (_,first,dash,last,unit)=>formatMeasurement(Number(first.replace('−','-')),unit).value+(dash?dash+formatMeasurement(Number(last.replace('−','-')),unit).value:'')+' '+displayUnit(unit))
+      .replace(/mm³ per stroke/g,'in³ per stroke');
+  }
+  function displaySeries(series){
+    return prepareSeries(series).map(s=>({...s,unit:displayUnit(s.unit),points:s.points.map(p=>({...p,
+      min:displayMeasurement(p.min,s.unit).value,avg:displayMeasurement(p.avg,s.unit).value,max:displayMeasurement(p.max,s.unit).value}))}));
+  }
+
   const pairSpecs = Object.freeze({
     rpm: {target:'idleTarget',title:'Engine speed',targetLabel:'IDLE TARGET'},
     lowFuel: {target:'lowFuelMin',title:'Low-side fuel pressure',mode:'min',targetLabel:'ECU MINIMUM'},
@@ -368,11 +401,11 @@
   function exportCsv(series) {
     const quote = value => '"'+String(value === undefined ? '' : value).replace(/"/g,'""')+'"';
     const lines = ['utc,module,sensor_id,sensor_label,units,average,minimum,maximum,sample_count,tier'];
-    prepareSeries(series).forEach(s => s.points.forEach(p => lines.push([
+    displaySeries(series).forEach(s => s.points.forEach(p => lines.push([
       new Date(p.t*1000).toISOString(),s.module,s.id,s.label,s.unit,p.avg,p.min,p.max,p.count,
       ['recent','15m','daily'][p.tier]
     ].map(quote).join(','))));
     return lines.join('\r\n')+'\r\n';
   }
-  return {createClient,sensorCategory,faultSearchUrl,faultFamilies,catalogFamilies,faultFamilyLabels,faultMetrics,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,prepareSeries,exportCsv};
+  return {displayUnit,displayMeasurement,formatMeasurement,displayExpected,displaySeries,createClient,sensorCategory,faultSearchUrl,faultFamilies,catalogFamilies,faultFamilyLabels,faultMetrics,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,prepareSeries,exportCsv};
 });

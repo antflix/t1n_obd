@@ -7,7 +7,7 @@ const rule=()=>({id:'coolant',label:'Coolant temperature',unit:'°C',action:'Sto
 const server=http.createServer((req,res)=>{
  const url=new URL(req.url,'http://fixture');if(require('./ui_assets.cjs')(url,res))return;
  if(!url.pathname.startsWith('/api/')){
-  res.setHeader('Content-Type','text/html');
+  res.setHeader('Content-Type','text/html; charset=utf-8');
   const mobile=()=>fs.readFileSync(path.join(root,'firmware/t1n_obd/50_scanner_ui.ino'),'utf8').match(/String scannerPage\(\)\{return R"HTML\(([\s\S]*?)\)HTML";\}/)[1];
   res.end(url.pathname==='/pi'?fs.readFileSync(path.join(root,'firmware/sdcard/pi_bundle.html')):mobile());return;
  }
@@ -41,7 +41,7 @@ const server=http.createServer((req,res)=>{
    await page.waitForSelector('.critical-dialog[open]');
    assert(await page.locator('.critical-dialog').evaluate(e=>{const b=e.getBoundingClientRect();return b.width>=innerWidth-1&&b.height>=innerHeight-1;}));
    assert(await page.locator('.critical-ack').evaluate(e=>{const b=e.getBoundingClientRect();return e.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2));}),'Alarm must be above troubleshooting modal');
-   assert.match(await page.locator('.critical-dialog').innerText(),/120.0 °C/);
+   assert.match(await page.locator('.critical-dialog').innerText(),/248 °F/);
    await page.evaluate(()=>{const d=document.createElement('dialog');d.id='late-guide';document.body.append(d);d.showModal();});
    await page.waitForFunction(()=>document.querySelector('.critical-dialog').contains(document.elementFromPoint(16,16)));
    await page.evaluate(()=>document.querySelector('#late-guide').close());

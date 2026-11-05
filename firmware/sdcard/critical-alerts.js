@@ -25,7 +25,7 @@ export function startCriticalAlerts(){
   if(!unacknowledged&&!openRequested&&dialog.open)dialog.close();
   el('.critical-readings').replaceChildren(...active.map(r=>{
    const box=document.createElement('section'),title=document.createElement('h2'),value=document.createElement('div'),action=document.createElement('p'),age=document.createElement('p');
-   title.textContent=r.label;value.className='critical-value';value.textContent=Number.isFinite(r.value)?r.value.toFixed(1)+' '+r.unit:'Reading unavailable';
+   title.textContent=r.label;value.className='critical-value';const shown=window.T1NData.formatMeasurement(r.value,r.unit);value.textContent=Number.isFinite(r.value)?shown.value+' '+shown.unit:'Reading unavailable';
    action.textContent=r.action;age.className='critical-age';
    age.textContent=known(r)?'Fresh engine measurement':'Last critical reading · current condition unknown';
    box.append(title,value,action,age);return box;
