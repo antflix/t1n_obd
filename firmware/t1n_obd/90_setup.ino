@@ -86,6 +86,8 @@ void sendTextResponse(const String &text){
     web.sendContent(text.c_str()+at,min((size_t)2048,text.length()-at));
 }
 void setupRoutes(){
+ web.on("/api/alerts",HTTP_GET,criticalAlertsSend);
+ web.on("/api/alerts/ack",HTTP_POST,criticalAlertsAcknowledge);
  // Automatic monitoring owns the UART, including between connection attempts.
  const char* manualRoutes[]={"/api/monitor/enable","/api/module/read","/api/relay/test","/api/shared-probe/run","/api/shared-probe/timing","/api/module/connect","/api/hzr/fan/status","/api/hzr/fan/on","/api/disconnect","/api/poll/start","/api/poll/stop","/api/dtc/read","/api/test","/api/test/actuator","/api/test/release","/config/save","/config/importlab","/config/defaults","/connect","/disconnect","/poll/start","/poll/stop","/dtc/read","/dtc/clear","/payload"};
  for(const char* path:manualRoutes)web.on(path,HTTP_POST,[]{
@@ -236,7 +238,7 @@ if(wifiSSID.length()){
 // Always bring up the recovery AP, regardless of station success.
 WiFi.mode(WIFI_AP_STA);WiFi.softAP(apSSID.c_str(),apPASS.c_str());
 sdInitialize();historyBegin();monitorBegin();setupRoutes();web.begin();activity("T1N Scanner "+String(FIRMWARE_VERSION)+" booted");logx(String("T1N Scanner ")+FIRMWARE_VERSION+" ready");logx(String("AP http://")+WiFi.softAPIP().toString()+" | station "+(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():String("not connected")));setStatus("DISCONNECTED - SELECT MODULE");}
-void loop(){lastMainLoopMs=millis();web.handleClient();hzrFanTick();dtcDetailTick();livePollTick();historyTick();historyQueryTick();monitorTick();if(diagnosticSession&&!busy&&!dtcScan.pending&&(activeModule==MOD_ENGINE||activeModule==MOD_EGS)&&millis()-lastDtcScanMs>=60000){readDTCs();lastDtcScanMs=millis();}if(diagnosticSession&&activeModule!=MOD_ABS&&!busy&&!livePolling&&millis()-lastGoodTrafficMs>=cfg.keepaliveIntervalMs){busy=true;testerPresent();busy=false;}if(wifiSSID.length()&&WiFi.status()!=WL_CONNECTED&&millis()-lastWifiRetryMs>90000){
+void loop(){lastMainLoopMs=millis();web.handleClient();hzrFanTick();dtcDetailTick();livePollTick();criticalAlertsTick();historyTick();historyQueryTick();monitorTick();if(diagnosticSession&&!busy&&!dtcScan.pending&&(activeModule==MOD_ENGINE||activeModule==MOD_EGS)&&millis()-lastDtcScanMs>=60000){readDTCs();lastDtcScanMs=millis();}if(diagnosticSession&&activeModule!=MOD_ABS&&!busy&&!livePolling&&millis()-lastGoodTrafficMs>=cfg.keepaliveIntervalMs){busy=true;testerPresent();busy=false;}if(wifiSSID.length()&&WiFi.status()!=WL_CONNECTED&&millis()-lastWifiRetryMs>90000){
  lastWifiRetryMs=millis();wifiConnectAttempts++;
  // Do not forcibly disconnect an already-connecting station every 30 seconds.
  WiFi.begin(wifiSSID.c_str(),wifiPASS.c_str());

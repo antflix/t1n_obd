@@ -31,3 +31,23 @@ button:disabled{cursor:default;opacity:.55}
 .faultFeedback{padding:12px 14px;border:1px solid var(--line);border-left:3px solid var(--amber);border-radius:10px;background:var(--surface);font-size:13px;line-height:1.55;margin:12px 0;white-space:normal}
 .faultFeedback[hidden]{display:none}.faultFeedback[data-state="success"]{border-left-color:var(--green)}.faultFeedback[data-state="error"]{border-left-color:var(--red)}
 .faultClearHint{font-size:12px;line-height:1.5;color:var(--text-secondary);margin:8px 0 12px}.faultClearHint strong{display:block;color:var(--text);margin-bottom:4px}
+
+/* Slow red pulse, never a rapid strobe. Native dialog sits above all app views. */
+.critical-dialog{position:fixed;inset:0;box-sizing:border-box;width:100vw;max-width:none;height:100vh;height:100dvh;max-height:100%;margin:0;padding:clamp(16px,4vw,36px);border:8px solid #ff625d;border-radius:0;background:#6b090d;color:#fff;overflow:auto;font:600 clamp(17px,2.8vw,23px)/1.35 var(--font-body,system-ui);text-align:center;touch-action:pan-y;overscroll-behavior:contain}
+.critical-dialog::backdrop{background:#460609}
+.critical-content{max-width:900px;margin:auto}
+.critical-eyebrow{font-size:.75em;letter-spacing:.16em}
+.critical-dialog h1{color:#fff;font-size:clamp(30px,6vw,54px);line-height:1.05;margin:10px 0 18px}
+.critical-dialog h2{color:#fff;font-size:1em;margin:10px 0 0}
+.critical-readings{display:flex;flex-wrap:wrap;justify-content:center;gap:18px}
+.critical-readings section{flex:1 1 240px;max-width:620px}
+.critical-dialog .critical-value{font-size:clamp(32px,6vw,52px);font-weight:800;line-height:1.1;margin:4px 0 10px}
+.critical-dialog p{margin:8px 0}
+.critical-dialog .critical-age,.critical-dialog .critical-footnote{font-size:.7em;color:#ffe0dd}
+.critical-dialog .critical-connection{font-size:.8em;color:#fff0ae}
+.critical-dialog .critical-ack{min-height:52px;padding:12px 24px;margin:16px 0 4px;background:#fff;color:#64080b;border:0;border-radius:12px;font:700 18px var(--font-body,system-ui);cursor:pointer}
+.critical-strip{position:fixed;z-index:2147483647;bottom:8px;left:8px;right:8px;width:calc(100% - 16px);padding:12px 18px;min-height:48px;background:#a71018;color:#fff;border:2px solid #ff9790;border-radius:12px;font:700 17px var(--font-body,system-ui);box-shadow:0 4px 20px #0008;cursor:pointer}
+.critical-strip[hidden]{display:none}
+.critical-pulsing{animation:critical-pulse 1.6s ease-in-out infinite}
+@keyframes critical-pulse{0%,100%{background-color:#58090c;border-color:#ff6b63}50%{background-color:#a91119;border-color:#ffe2dc}}
+@media(prefers-reduced-motion:reduce){.critical-pulsing{animation:none;background:#8f1118}}

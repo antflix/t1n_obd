@@ -9,3 +9,5 @@ function readTheme(element){
   return {palette:Array.from({length:8},(_,i)=>value('--series-'+(i+1))),font:value('--font-body'),text:value('--text'),muted:value('--muted'),surface:value('--surface-raised'),border:value('--border'),axis:value('--chart-axis')};
 }
 window.T1NCharts=createCharts(echarts,window.T1NData,readTheme);
+import {startCriticalAlerts} from './critical-alerts.js';
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startCriticalAlerts,{once:true});else startCriticalAlerts();
