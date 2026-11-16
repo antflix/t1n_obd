@@ -70,3 +70,13 @@ new runtime buffers, JSON endpoints, polling loop work, or firmware restart when
 installed as `/www/index.html` on a mounted SD card. Preserve the prior asset
 and verify the served page after installation. The firmware version remains
 1.10.47 because an SD page update does not replace the application binary.
+
+Installed the index page and updated its checksum in the existing SD manifest on
+192.168.8.111. Both uploads and the served root page were verified byte-for-byte.
+Before installation, the served page exactly matched the clean .47 source.
+Original index/manifest backups and private research are in the ignored local
+`dist/abs-pump-guide/` directory. Index SHA256 after installation:
+`0a7c8e4053fa286279d3bd25ac0a6b7e08f8f12e12d4182640aaacc87b543609`.
+Both targeted Node checks passed; the guide check is registered in the existing
+offline test runner. No firmware reboot or active diagnostic test was performed.
+Physical touchscreen behavior has not been user-verified.
