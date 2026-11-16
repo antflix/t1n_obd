@@ -1,0 +1,63 @@
+"""Synthetic offline bytecode fixtures; no private CBF or vehicle operations."""
+import base64
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+
+ROOT=Path(__file__).resolve().parents[1]
+def module(name):
+    spec=importlib.util.spec_from_file_location(name,ROOT/'scripts'/f'{name}.py')
+    m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
+pal=module('cbf_pal_decode');native=module('cbf_actuator_decode')
+
+class ExecutableDecodeTests(unittest.TestCase):
+    def setUp(self):
+        self.models={'opcodes':{0x41:'Push.PushImmediate',0xbb:'ControlFlow.SetEndOfFunctionAndReturn',
+                              0xaa:'ControlFlow.ConditionalJump',0xa6:'ControlFlow.UnconditionalJump',
+                              0x10e:'Push.PushScriptOffset',0x295:'Store.TwoStageStore'},'methods':{}}
+    def script(self,hex_bytes):
+        return {'address':1000,'script_base64':base64.b64encode(bytes.fromhex('00 00 '+hex_bytes)).decode(),
+                'functions':[{'ordinal':1,'name':'Synthetic','entry_offset':0}]}
+    def test_immediate_and_return(self):
+        x=pal.decode_script(self.script('41 04 bb'),self.models)
+        self.assertEqual(x['instruction_count'],2);self.assertEqual(x['unsupported_sites'],[])
+        self.assertEqual(x['instructions'][0]['operands']['encoded_value'],4)
+    def test_both_conditional_paths_are_decoded(self):
+        x=pal.decode_script(self.script('41 01 aa 04 41 02 bb bb'),self.models)
+        self.assertEqual([i['offset'] for i in x['instructions']],[2,4,6,8,9])
+    def test_back_edge_is_bounded(self):
+        x=pal.decode_script(self.script('a6 01'),self.models)
+        self.assertEqual(x['instruction_count'],1)
+        self.assertEqual(x['instructions'][0]['branch_targets'],[2])
+    def test_unknown_opcode_stops_without_inventing_a_length(self):
+        x=pal.decode_script(self.script('41 ff fe d4 41 01 bb'),self.models)
+        self.assertEqual(x['instruction_count'],1)
+        self.assertEqual(x['unsupported_sites'][0]['offset'],4)
+        self.assertIn('0x2d4',x['unsupported_sites'][0]['reason'])
+    def test_literal_offset_uses_operand_position(self):
+        x=pal.decode_script(self.script('ff 0e 03 00 bb 48 69 00'),self.models)
+        self.assertEqual(x['instructions'][0]['operands']['text'],'Hi')
+    def test_store_padding_is_part_of_instruction(self):
+        x=pal.decode_script(self.script('fe 95 00 02 04 bb'),self.models)
+        self.assertEqual(x['instructions'][0]['bytes_hex'],'fe 95 00 02 04')
+        self.assertEqual(x['unsupported_sites'],[])
+    def test_source_model_maps_case_groups(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp,'Interpreter.cs').write_text('case 0x41: case 0x42: Instructions.Push.PushImmediate(ih);')
+            m=pal.load_source_models(tmp)
+        self.assertEqual(m['opcodes'],{0x41:'Push.PushImmediate',0x42:'Push.PushImmediate'})
+    def test_native_bit_number_and_branch_alignment(self):
+        ops={0x38:('jbs','brrel8'),0xf0:('ret','none')}
+        x=native.decode(bytes.fromhex('38 1e 00 f0'),ops)
+        self.assertIn('bit 0',x[0]['operands']);self.assertEqual(x[0]['branch_target'],3)
+    def test_native_branch_into_operand_is_rejected(self):
+        ops={0xdf:('je','rel8'),0xb1:('ldb','immed_2b'),0xf0:('ret','none')}
+        with self.assertRaises(AssertionError):native.decode(bytes.fromhex('df 01 b1 02 24 f0'),ops)
+    def test_native_absolute_dependency_and_roundtrip(self):
+        ops={0xa3:('ld','indexed_2w'),0xf0:('ret','none')}
+        b=bytes.fromhex('a3 01 a2 20 20 f0');x=native.decode(b,ops)
+        self.assertEqual(x[0]['operands'],['R20:16','0x20a2'])
+        self.assertEqual(bytes.fromhex(' '.join(i['bytes_hex'] for i in x)),b)
+
+if __name__=='__main__':unittest.main()

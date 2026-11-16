@@ -10,6 +10,12 @@ No actuator request, download, fault clear, or diagnostic-mode override was adde
 
 This is **not a completed active pump test**. Do not describe it as one.
 
+Further executable decoding is recorded in
+`docs/abs_cbf_executable_decode_2026-11-16.md`: 589 PAL instructions decoded,
+nine paths stopped at four unsupported opcode values, and a complete 103-byte
+candidate actuator instruction listing. This remains a partial file decode;
+the ECU CPU/ABI and physical pump start/stop behavior are unverified.
+
 ## Factory evidence
 
 The exact 2003 VA chassis diagnostic manual, publication
@@ -64,7 +70,10 @@ routine is consistent with two output actions, a wait, and another two actions.
 This interpretation is not independently verified against the ECU processor
 or runtime caller. It must not be used as a confirmed command specification.
 
-The candidate code references ROM tables at `0x20A2`, `0x20AC`, and `0x20A6`.
+The candidate code reads words at `0x20A2`, `0x20AC`, and `0x20A6`.
+The first two supply pointers/base addresses, and the third participates in a
+time comparison. Their memory classification has not been established; the
+earlier description of all three as "ROM tables" was too specific.
 Without their contents and the caller, output polarity, command interpretation,
 timing and completion/release behavior remain unresolved. A wait parameter is
 not proof of a maximum pump run time. No ECU memory reads or routine downloads
