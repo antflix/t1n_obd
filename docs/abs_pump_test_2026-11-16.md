@@ -39,12 +39,41 @@ This exactly matches the definition used for the earlier KM20 live-data mapping.
 The private binary and full extraction are not committed.
 
 The definition contains `FN_RT_Stellglied_Diagnose` (global service 81), a
-13-byte parameterized request, with four command/output pairs and a wait field
-measured in 20 ms increments. It also contains
+13-byte parameterized request, with four command/output pairs and a wait field.
+Its function description requires waits in 20 ms steps; the native input
+presentation is labelled milliseconds. The encoded unit and allowed multiples
+must be checked before constructing a request. It also contains
 `DL_RT_Stellglied_Diagnose` (global service 8), a 112-byte downloadable routine.
 The raw default function request is not a verified pump-only command. Native
 input tables, routine dependencies, response behavior, stop/release and loss of
 communication behavior must be resolved before any implementation can run it.
+
+### Further offline investigation (no capture tool required)
+
+The internal native presentation table (index 3) explicitly maps output selector
+`0x22` to `Pumpenmotorrelais (MRA)`. Brake inlet/outlet valves have different
+selectors. This identifies the intended output, not its activation command.
+The command-byte presentation (index 2) supplies a numeric byte without named
+on/off values. Both the function and downloadable routine are listed for
+`ABSR_5_7_KM20`; their presence alone does not establish safe operation.
+
+The function input layout is: three fixed bytes, command/selector pairs at
+bytes 3/4 and 5/6, a two-byte wait at 7/8, then command/selector pairs at
+9/10 and 11/12. An offline candidate MCS-96 disassembly of the downloadable
+routine is consistent with two output actions, a wait, and another two actions.
+This interpretation is not independently verified against the ECU processor
+or runtime caller. It must not be used as a confirmed command specification.
+
+The candidate code references ROM tables at `0x20A2`, `0x20AC`, and `0x20A6`.
+Without their contents and the caller, output polarity, command interpretation,
+timing and completion/release behavior remain unresolved. A wait parameter is
+not proof of a maximum pump run time. No ECU memory reads or routine downloads
+were attempted. The offline scratch decoder and native-table extraction are
+preserved with the private research artifacts, outside version control.
+
+Instruction reference used for the candidate offline decode:
+https://github.com/mamedev/mame/blob/master/src/devices/cpu/mcs96/mcs96ops.lst
+The original BSD-3-Clause source header is retained in the private copy.
 
 The current short-request transport limit is another reason not to drop a
 112-byte download into the working K-line path. No transport changes were made.
@@ -55,8 +84,10 @@ neither that saved status nor an ECU acknowledgment proves physical rotation.
 
 ## Required before enabling active control
 
-Obtain and verify the actual pump-only start/stop sequence and dependencies,
-preferably a DRB III or DAS pump-test capture with its screen prompts. Establish
+Obtain and verify the actual pump-only start/stop sequence and dependencies.
+A DRB III/DAS capture with its screen prompts is one possible evidence source;
+a sufficiently complete diagnostic-job definition is another. The user does
+not have a capture-capable scanner. Establish
 the variant's prerequisites, bounded operation, and behavior on timeout, browser
 disconnect and scanner reset. Then add exclusive diagnostic ownership, immediate
 stop/release and explicit local initiation, with offline fault tests before a
