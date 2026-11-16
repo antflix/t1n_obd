@@ -113,6 +113,47 @@ public Sprinter KM20 pump-only implementation. This is a search result, not a
 claim that no such implementation exists. No vehicle requests were made during
 this comparison, and no firmware or served UI changes resulted.
 
+### Complete-file reference export
+
+Generated a consolidated private reference using the two existing readers and
+the additional structures documented by CaesarSuite v2. Artifacts:
+
+- `dist/abs-pump-guide/research/ABSBR901.reference.json`
+- `dist/abs-pump-guide/research/ABSBR901.reference.html`
+- `dist/abs-pump-guide/research/export_reference.py`
+- `dist/abs-pump-guide/research/reference_view.html` (viewer template)
+
+The standalone HTML embeds the complete JSON and needs no web server or network.
+It provides section search, a variant filter for services, request/response
+parameter tables, and JSON export. Original bytes are retained in the JSON as
+base64 so the reference remains tied to the exact source, including fields not
+yet interpreted. This preserves unknown data; it does not count as decoding it.
+No diagnostic execution controls are included.
+
+Inventory: 137 services, five variants with service/fault membership, 36 global
+DTC definitions, 34 measurement presentations, ten native parameter
+presentations, five coding domains with fragments/defaults, one PAL script
+with 11 named functions, one communication interface/subtype, and 2,373 strings.
+Native enumeration entries, scaling, bit positions, source record addresses,
+communication parameters and script references are included. Coding values in
+the definition are not a readback of the vehicle's coding.
+
+Variant patterns use CaesarSuite v2's issue #57 correction for four inline ECU
+ID bytes rather than OpenVehicleDiag's older pointer-based interpretation.
+Script bodies and the download routines' ECU execution semantics remain
+unresolved and are labeled inside the reference. The artifact is a complete
+inventory and expanded structural extraction, not a claim of complete semantic
+reverse engineering.
+
+Validation passed: source base64 round-trip and SHA256, contiguous source-region
+inventory, every declared pool's record count, all variant service/domain
+references, all request-parameter bounds, the native pump selector, agreement
+of both readers on every service qualifier/request, and exact HTML/JSON data
+agreement. JavaScript syntax and a Node DOM fixture passed across all sections,
+detail rendering, the KM20 service filter (111), and actuator search (three).
+No network requests were made by the viewer fixture. Physical browser layout
+was not inspected. No scanner upload or firmware changes were needed.
+
 The current short-request transport limit is another reason not to drop a
 112-byte download into the working K-line path. No transport changes were made.
 
