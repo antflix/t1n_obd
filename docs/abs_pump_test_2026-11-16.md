@@ -75,6 +75,44 @@ Instruction reference used for the candidate offline decode:
 https://github.com/mamedev/mame/blob/master/src/devices/cpu/mcs96/mcs96ops.lst
 The original BSD-3-Clause source header is retained in the private copy.
 
+### Existing public tools checked
+
+Reuse existing structural readers rather than treating CBF extraction as a new
+format-reversing project. The earlier focused reader already follows
+`rnd-ash/OpenVehicleDiag/CBFParser`, whose README documents CBF-to-JSON export.
+`jglim/CaesarSuite` provides Trafo for simplified JSON export and the underlying
+Caesar library. Its main README explicitly lists diagnostic-script decoding as
+a limitation, but the `v2` branch additionally contains interpreter and
+disassembler implementations. The main README alone is not a complete account
+of that branch's capabilities.
+
+Sources:
+https://github.com/rnd-ash/OpenVehicleDiag/tree/main/CBFParser
+https://github.com/jglim/CaesarSuite
+https://github.com/jglim/CaesarSuite/tree/v2/Caesar/Interpreter
+https://github.com/SerdarMSC/CBF-Decoder/blob/main/caesar_struct.py
+
+Ran the last project's structural Python reader unchanged against this exact
+ABSBR901 file, offline. It returned 137 service definitions with no reported
+service parse errors and confirmed the 13-byte actuator template and parameter
+positions. This establishes agreement of structural readers, not complete
+semantic validation. Its exported command presentation likewise contains no
+named on/off enumeration. The service JSON is preserved privately as
+`dist/abs-pump-guide/research/ABSBR901.upstream-services.json`.
+
+Using the v2 interpreter's documented PAL function-table layout, inspected the
+single PAL script header at file offset 165766. Its 11 named functions cover
+wheel-speed processing and variant-coding operations. Service-code references
+are present for those operations, but not for `FN_RT_Stellglied_Diagnose`.
+This particular script therefore supplies no identified pump-test wrapper.
+The ECU-side downloadable actuator routine is distinct from this host-side PAL
+script; do not use one instruction decoder for both.
+
+Searches for ABSBR901 and the actuator qualifier did not locate a verified
+public Sprinter KM20 pump-only implementation. This is a search result, not a
+claim that no such implementation exists. No vehicle requests were made during
+this comparison, and no firmware or served UI changes resulted.
+
 The current short-request transport limit is another reason not to drop a
 112-byte download into the working K-line path. No transport changes were made.
 
