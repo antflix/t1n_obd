@@ -1,0 +1,72 @@
+# ABS pump diagnostic procedure — 2026-11-16
+
+## Delivered scope
+
+The normal WebUI's ABS Live Data view opens a full-screen, touch-scrollable
+factory-procedure summary. This is an explicitly read-only guide. Pump activation
+is unavailable; the disabled control explains why. Opening/closing it sends no
+requests and does not change automatic monitoring, UART ownership, or module.
+No actuator request, download, fault clear, or diagnostic-mode override was added.
+
+This is **not a completed active pump test**. Do not describe it as one.
+
+## Factory evidence
+
+The exact 2003 VA chassis diagnostic manual, publication
+`18865-va-chassis_sgmldiag.pdf`, printed pp. 37–39 (PDF pp. 39–41), documents
+the pump-motor diagnostic sequence for Bosch 5.7 ABS/TCS. In this edition the
+actuation step follows a pump fault returning after fault erasure and an ignition
+cycle. This differs from the 2004 flow; the UI follows the 2003 branch.
+
+Source:
+https://www.mercedes.gen.in/Downloads/Sprinter%202003%20Svs%20Manual/18865-va-chassis_sgmldiag.pdf#page=39
+
+The procedure calls for motor actuation, but supplies no wire request, pump run
+duration, or release sequence. It also calls for ABS fault erasure: the WebUI
+does not automate or substitute engine fault clearing for that step. The guide
+links the full circuit checks rather than inventing connector pin assignments.
+
+The Sprinter DRB III Technician Guide describes F4/STOP and generic cyclic
+actuator operation. Its example cycle interval is not an ABS pump duration and
+does not establish the corresponding release command.
+https://diysprinter.co.uk/reference/Sprinter_DRB_III_Tech_Guide.pdf
+
+## Definition recovered and inspected offline
+
+Recovered ABSBR901.cbf, GPD 3.77, 2012-05-10, 176340 bytes. SHA256:
+`3c9518b96ec61d6b43373147c7d13902b511214d6340cc94049ab4c303aa35fa`.
+This exactly matches the definition used for the earlier KM20 live-data mapping.
+The private binary and full extraction are not committed.
+
+The definition contains `FN_RT_Stellglied_Diagnose` (global service 81), a
+13-byte parameterized request, with four command/output pairs and a wait field
+measured in 20 ms increments. It also contains
+`DL_RT_Stellglied_Diagnose` (global service 8), a 112-byte downloadable routine.
+The raw default function request is not a verified pump-only command. Native
+input tables, routine dependencies, response behavior, stop/release and loss of
+communication behavior must be resolved before any implementation can run it.
+
+The current short-request transport limit is another reason not to drop a
+112-byte download into the working K-line path. No transport changes were made.
+
+Prior captures identify the vehicle's variant as ABSR_5_7_KM20, ID prefix
+`7C 00 00 04 46 64 89`. Existing group `2A 01 03` provides pump feedback;
+neither that saved status nor an ECU acknowledgment proves physical rotation.
+
+## Required before enabling active control
+
+Obtain and verify the actual pump-only start/stop sequence and dependencies,
+preferably a DRB III or DAS pump-test capture with its screen prompts. Establish
+the variant's prerequisites, bounded operation, and behavior on timeout, browser
+disconnect and scanner reset. Then add exclusive diagnostic ownership, immediate
+stop/release and explicit local initiation, with offline fault tests before a
+supervised stationary-vehicle test. No unknown-timeout actuator is enabled here.
+
+## Validation and installation
+
+Run `node tests/abs_pump_guide.cjs` and `node tests/mobile_view.cjs`.
+The change is HTML/CSS/browser code inside the existing page asset. It needs no
+new runtime buffers, JSON endpoints, polling loop work, or firmware restart when
+installed as `/www/index.html` on a mounted SD card. Preserve the prior asset
+and verify the served page after installation. The firmware version remains
+1.10.47 because an SD page update does not replace the application binary.
