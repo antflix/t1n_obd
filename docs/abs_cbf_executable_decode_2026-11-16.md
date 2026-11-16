@@ -119,11 +119,75 @@ not hardware behavior or actuator safety.
 The reference JSON/HTML now includes the decoded PAL instructions, explicit
 stopped paths, and candidate actuator listing. Source bytes remain private.
 It is still a partial decode.
-The other nine downloaded ECU routines are still raw request payloads; they
-have not been disassembled. Unknown structural fields also remain unresolved.
+The other nine downloaded ECU routines now have candidate control-flow audits
+as described below. Their entry points are not verified. Unknown structural
+fields also remain unresolved.
 
 Next evidence needed: an implementation/specification for the four missing PAL
 opcodes, plus the actual ECU output descriptors and the actuator caller/timebase.
 The missing PAL opcodes belong to wheel-speed/coding paths; resolving them alone
 will not establish physical pump polarity or release behavior. No verified
 public pump-only start/stop implementation has been identified so far.
+
+## Further pass: native dependencies and entry ambiguity
+
+Added `scripts/cbf_download_audit.py` and extended the native decoder to trace
+reachable instructions, follow internal calls/conditional paths, distinguish
+external dependencies, and leave bytes after returns unclassified. External
+calls retain a possible return path; an external jump ends its path. A return
+does not establish what its caller does. Targets outside a download are
+relative offsets modulo 65536, **not known ECU addresses**: the load address
+and relocation rules remain unknown. Unsupported or overlapping instructions
+reject a candidate.
+
+```sh
+python3 scripts/cbf_download_audit.py \
+  --reference dist/abs-pump-guide/research/ABSBR901.reference.json \
+  --opcodes dist/abs-pump-guide/research/mcs96ops.lst \
+  --output dist/abs-pump-guide/research/ABSBR901.download-audit.json
+```
+
+The audit scans request offsets 2 through 16 for each of the ten downloads.
+This is an exploratory window, not an established download-header format.
+Every download admits multiple candidate entry points. Some merely enter a
+short suffix or interpret header bytes as instructions. The tool preserves
+these alternatives rather than selecting one by instruction coverage. Valid
+instruction boundaries and byte round-trip do not resolve this ambiguity.
+
+Specific candidate observations, subject to the CPU/entry/ABI assumptions:
+
+* `DL_RT_Statischer_Test`, entry at request offset 8: calls outside its
+  download at offsets 8 and 24, with relative targets `0x1C93` and `0x1C8A`.
+  Its early return leaves a separate trailing fragment unclassified. This is
+  not a complete stand-alone pump control implementation.
+* Three coding downloads and the process-control-byte download have tail
+  jumps to the same request-relative target `0x1C8D`. Their destination bodies
+  are not in the corresponding download payloads. No runtime destination is
+  inferred from that match.
+* `DL_RT_Dynamischer_Test`, candidate entry 12, again reads memory at
+  `0x20A2`, `0x20AC` and `0x20A6`. It does not supply the contents of those
+  locations. At this entry it processes four actions and uses command bit 2
+  for the register-bit operation. It is not a verified alternative pump test.
+* `DL_RT_InputOutput_Diagnose`, candidate entry 6, includes both reads and
+  writes. The second helper call can lead to a store through R1E, and the
+  routine also writes a returned-byte count through R28. Despite its name and
+  returned measurements, it must not be used as a read-only discovery probe.
+
+Checked the five recently updated CaesarSuite forks listed in the local
+research log. Their default branches do not contain an interpreter; the
+available Mattwmaster58 v2 interpreter still lacks all four missing opcode
+values. Four other v2 raw-source paths returned HTTP 404. This check did not
+find a replacement opcode implementation and is not a review of all forks.
+Upstream also explicitly describes its interpreter as partially functional:
+https://github.com/jglim/CaesarSuite/issues/68 .
+
+No local `c32s.dll`, DAS/Vediamo runtime, or ABS firmware image was found in
+the searched `/home/ant` files. Such a runtime can help resolve host PAL
+instructions; ECU firmware/output descriptors or a verified factory trace
+are still needed for physical output mapping and release behavior.
+
+Validation: 17 focused synthetic tests passed, including external call return
+paths, external jump termination, unclassified bytes after return, overlap
+rejection, truncated/fallthrough rejection, and download-service filtering.
+The existing actuator listing remains 35 instructions / 103 candidate bytes.
+All ten real download payloads were audited offline. No vehicle I/O occurred.

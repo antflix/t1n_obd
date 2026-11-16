@@ -4,12 +4,15 @@ import importlib.util
 from pathlib import Path
 import tempfile
 import unittest
+import sys
 
 ROOT=Path(__file__).resolve().parents[1]
 def module(name):
     spec=importlib.util.spec_from_file_location(name,ROOT/'scripts'/f'{name}.py')
     m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
 pal=module('cbf_pal_decode');native=module('cbf_actuator_decode')
+sys.modules['cbf_actuator_decode']=native
+downloads=module('cbf_download_audit')
 
 class ExecutableDecodeTests(unittest.TestCase):
     def setUp(self):
@@ -59,5 +62,40 @@ class ExecutableDecodeTests(unittest.TestCase):
         b=bytes.fromhex('a3 01 a2 20 20 f0');x=native.decode(b,ops)
         self.assertEqual(x[0]['operands'],['R20:16','0x20a2'])
         self.assertEqual(bytes.fromhex(' '.join(i['bytes_hex'] for i in x)),b)
+    def test_native_external_call_keeps_return_path(self):
+        ops={0xef:('lcall','rel16'),0xf0:('ret','none')}
+        x=native.decode(bytes.fromhex('ef 00 10 f0'),ops,reachable=True,allow_external=True)
+        self.assertEqual([i['offset'] for i in x],[0,3])
+        self.assertEqual(x[0]['target_scope'],'external')
+        self.assertEqual(x[0]['branch_target'],0x1003)
+    def test_native_external_jump_is_terminal(self):
+        ops={0xe7:('ljmp','rel16')}
+        x=native.decode(bytes.fromhex('e7 00 10 00'),ops,reachable=True,allow_external=True)
+        self.assertEqual(len(x),1)
+    def test_native_return_does_not_decode_data(self):
+        x=native.decode(bytes.fromhex('f0 00'),{0xf0:('ret','none')},reachable=True)
+        self.assertEqual(len(x),1)
+    def test_native_reachable_overlap_is_rejected(self):
+        ops={0xdf:('je','rel8'),0xb1:('ldb','immed_2b'),0xf0:('ret','none')}
+        with self.assertRaises(ValueError):
+            native.decode(bytes.fromhex('df 01 b1 02 24 f0'),ops,reachable=True)
+    def test_native_conditional_external_target_keeps_fallthrough(self):
+        ops={0xdf:('je','rel8'),0xf0:('ret','none')}
+        x=native.decode(bytes.fromhex('df 20 f0'),ops,reachable=True,allow_external=True)
+        self.assertEqual([i['offset'] for i in x],[0,2])
+    def test_native_truncated_or_falling_off_is_rejected(self):
+        with self.assertRaises(ValueError):
+            native.decode(bytes.fromhex('b1'),{0xb1:('ldb','immed_2b')},reachable=True)
+        with self.assertRaises(ValueError):
+            native.decode(bytes.fromhex('fd'),{0xfd:('nop','none')},reachable=True)
+    def test_download_audit_preserves_unclassified_bytes_and_filters_services(self):
+        ref={'services':[{'index':8,'qualifier':'Synthetic','type_label':'DOWNLOAD',
+                          'request_hex':'3b 00 f0 99'},
+                         {'type_label':'FUNCTION'}]}
+        x=downloads.audit(ref,{0xf0:('ret','none')},entries=[2,3])
+        self.assertEqual(len(x['downloads']),1)
+        s=x['downloads'][0];self.assertEqual(len(s['candidates']),1)
+        self.assertEqual(s['candidates'][0]['unclassified_byte_offsets'],[0,1,3])
+        self.assertEqual(s['rejected_entries'][0]['entry_request_offset'],3)
 
 if __name__=='__main__':unittest.main()

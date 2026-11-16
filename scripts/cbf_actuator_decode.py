@@ -10,15 +10,29 @@ This file contains no hardware I/O or diagnostic sender.
 from pathlib import Path
 import json,re
 
-def decode(data,ops):
-    result=[];pc=0
+def decode(data,ops,*,entry=0,reachable=False,allow_external=False):
+    """Decode a supplied candidate region; offsets are relative, not ECU addresses.
+
+    In reachable mode, retain data after returns as undecoded and follow both
+    sides of conditional branches. An external target is a dependency, never
+    evidence of its actual runtime address (the load address is unknown).
+    """
+    result=[];pc=entry;pending=[];occupied={};starts=set()
     def r(n,width='b'):
         return ('R' + ('%02X'%n) + (':16' if width in ('w','e') else ':8')) if n else '0'
-    while pc<len(data):
+    while True:
+        if reachable and not 0<=pc<len(data):raise ValueError('fallthrough outside candidate region')
+        if reachable and pc in starts:
+            if not pending:break
+            pc=pending.pop();continue
+        if not reachable and pc>=len(data):break
+        if pc in occupied:raise ValueError('branch into an instruction operand')
         op=data[pc]
         if op not in ops:raise ValueError(f'unsupported opcode {op:02x} at {pc:04x}')
         name,mode=ops[op];n=1;args=[];target=None
-        def b(i):return data[pc+i]
+        def b(i):
+            if pc+i>=len(data):raise ValueError(f'truncated instruction at {pc:04x}')
+            return data[pc+i]
         def w(i):return b(i)|(b(i+1)<<8)
         def s8(v):return v-256 if v&128 else v
         if mode=='none':pass
@@ -53,13 +67,37 @@ def decode(data,ops):
             args=[r(b(i),width if i==n-1 or width!='e' else 'b') for i in reversed(range(2+size,n))]+[addr]
         else:raise ValueError('unsupported operand mode '+mode)
         assert pc+n<=len(data)
+        for at in range(pc,pc+n):
+            if at in occupied:raise ValueError('overlapping instructions')
+            occupied[at]=pc
+        starts.add(pc)
+        scope=None if target is None else ('internal' if target<len(data) else 'external')
         result.append({'offset':pc,'bytes_hex':data[pc:pc+n].hex(' '),'mnemonic':name,
-                       'operand_mode':mode,'operands':args,'branch_target':target,'end_offset':pc+n})
+                       'operand_mode':mode,'operands':args,'branch_target':target,
+                       'target_scope':scope,'end_offset':pc+n})
+        if reachable:
+            if target is not None and scope=='internal':pending.append(target)
+            terminal=name in ('ret','sjmp','ljmp','br','rst','trap')
+            if name=='br':raise ValueError('indirect control flow unresolved')
+            if terminal:
+                if not pending:break
+                pc=pending.pop();continue
         pc+=n
+    result.sort(key=lambda i:i['offset'])
     starts={i['offset'] for i in result}
-    assert all(i['branch_target'] is None or i['branch_target'] in starts for i in result),'branch not on an instruction'
-    assert bytes.fromhex(' '.join(i['bytes_hex'] for i in result))==data
+    assert all(i['branch_target'] is None or i['branch_target'] in starts or
+               (allow_external and i['target_scope']=='external') for i in result),'branch not on an instruction'
+    if not reachable:assert bytes.fromhex(' '.join(i['bytes_hex'] for i in result))==data[entry:]
     return result
+
+def load_opcodes(path):
+    ops={}
+    for line in Path(path).read_text().splitlines():
+        m=re.match(r'^([0-9a-f]{2}(?:-[0-9a-f]{2})?)\s+(\w+)\s+(\w+)(?:\s+(196))?$',line)
+        if not m:continue
+        lo,*hi=m[1].split('-')
+        for i in range(int(lo,16),int(hi[0] if hi else lo,16)+1):ops[i]=(m[2],m[3])
+    return ops
 
 if __name__=='__main__':
     import argparse
@@ -69,12 +107,7 @@ if __name__=='__main__':
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--listing', type=Path, required=True)
     args=parser.parse_args()
-    ref=json.loads(args.reference.read_text());ops={}
-    for line in args.opcodes.read_text().splitlines():
-        m=re.match(r'^([0-9a-f]{2}(?:-[0-9a-f]{2})?)\s+(\w+)\s+(\w+)(?:\s+(196))?$',line)
-        if not m:continue
-        lo,*hi=m[1].split('-')
-        for i in range(int(lo,16),int(hi[0] if hi else lo,16)+1):ops[i]=(m[2],m[3])
+    ref=json.loads(args.reference.read_text());ops=load_opcodes(args.opcodes)
     service=next(s for s in ref['services'] if s['qualifier']=='DL_RT_Stellglied_Diagnose')
     request=bytes.fromhex(service['request_hex'])
     # Entry after 9-byte prefix is a candidate based on coherent flow and
