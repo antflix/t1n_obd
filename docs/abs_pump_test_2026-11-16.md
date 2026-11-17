@@ -10,6 +10,12 @@ No actuator request, download, fault clear, or diagnostic-mode override was adde
 
 This is **not a completed active pump test**. Do not describe it as one.
 
+Later investigation found the manufacturer's DRB Sprinter program, an exact
+match to the CBF actuator download, pump-on/off/status bindings and its cyclic
+controller. See [factory runner analysis](abs_drb_factory_runner_2026-11-16.md).
+This supersedes earlier statements below that factory pump parameters were
+unavailable. Communication-loss release and hardware behavior remain unverified.
+
 Further executable decoding is recorded in
 `docs/abs_cbf_executable_decode_2026-11-16.md`: 589 PAL instructions decoded,
 nine paths stopped at four unsupported opcode values, and a complete 103-byte

@@ -1,5 +1,11 @@
 # ABS download continuation-table analysis — 2026-11-16
 
+Update: [factory runner analysis](abs_drb_factory_runner_2026-11-16.md) now
+identifies the exact download in the manufacturer's DRB software and links it
+to pump-on/off/status packets and the host controller. This supersedes the
+earlier missing-factory-parameters boundary below; ECU loss-of-communication
+release remains unverified.
+
 This is offline analysis of the same pinned ABSBR901.cbf. No firmware change,
 vehicle session, actuator command or memory read was performed. Pump control
 remains disabled. The ECU's calling convention and processor still lack
