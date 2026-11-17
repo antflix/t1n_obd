@@ -10,6 +10,12 @@ development sources. The normal profile and disabled pump control are preserved.
 See [qualification notes](abs_off_qualification_2026-11-17.md) for its fixed
 request plan, memory constraint, verification and remaining hardware evidence.
 
+Authorized 2026-11-17 qualification has now observed the exact actuator download
+reply **7B 00**, factory OFF reply **73 23 00**, and fresh group-03 stopped
+feedback on the identified controller. No ON request was sent. The unverified
+items below now apply to ON operation/physical pump motion and communication-loss
+release; the download/OFF-specific reply gap has been resolved.
+
 ## Source-backed test contract
 
 | Item | Information established | Evidence |

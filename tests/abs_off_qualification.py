@@ -36,7 +36,10 @@ struct {bool pending=false;}dtcScan;
 struct {uint32_t baud=10400,p3MinMs=60,byteSpacingUs=5952;uint8_t testerAddr=0xf3;}cfg;
 uint32_t ticks=1000,monRetryMs=0,lastGoodTrafficMs=0,p3ReadyAtMs=0;
 unsigned connects=0,releases=0;int keepaliveMisses=0;
-String absPartId="00 04 46 64 89",lastRxHex;
+String absPartId="00 04 46 64 89",lastTxHex,lastRxHex;
+uint32_t micros(){return ticks*1000;}
+void waitUntilUs(uint32_t target){int32_t wait=(int32_t)(target-micros());if(wait>0)ticks+=(wait+999)/1000;}
+void fixtureFrame(const uint8_t*,size_t);
 uint32_t millis(){return ticks;}void delay(uint32_t n){ticks+=n;}
 void activity(const String&){}void logx(const String&){}void setStatus(const String&){}
 void releaseKL(){releases++;}void allRelaysOff(){}void uartOn(){}
@@ -49,7 +52,9 @@ enum Fault {Normal,NegativeOff,PendingOff,PendingThenFinal,MissingDownload,BadDo
 Fault fault=Normal;
 struct Byte {uint32_t due;uint8_t value;};
 struct FakeUart {
- std::deque<Byte> bytes;
+ std::deque<Byte> bytes;std::vector<uint8_t> tx;
+ void write(uint8_t b){tx.push_back(b);if(tx.size()>=4&&tx.size()==size_t(tx[3])+5){fixtureFrame(tx.data(),tx.size());tx.clear();}}
+ void flush(){}
  int available(){return !bytes.empty()&&(int32_t)(ticks-bytes.front().due)>=0;}
  int read(){assert(available());auto v=bytes.front().value;bytes.pop_front();return v;}
 }KL;
@@ -61,13 +66,13 @@ std::vector<uint8_t> rxFrame(const std::vector<uint8_t>&p,bool extended=false){
  uint8_t sum=0;for(auto b:f)sum+=b;f.push_back(sum);return f;
 }
 void enqueue(const std::vector<uint8_t>&bytes,uint32_t after=0){for(auto b:bytes)KL.bytes.push_back({ticks+after,b});}
-void sendSpacedBytes(const uint8_t*frame,size_t length){
+void fixtureFrame(const uint8_t*frame,size_t length){
  assert(length>=6&&frame[0]==0x80&&frame[1]==0x34&&frame[2]==0xf3&&length==size_t(frame[3])+5);
  uint8_t sum=0;for(size_t i=0;i<length-1;i++)sum+=frame[i];assert(sum==frame[length-1]);
  std::vector<uint8_t>q(frame+4,frame+length-1);uint8_t step=abs_off::Count;
  for(uint8_t i=0;i<abs_off::Count;i++){size_t n;auto p=abs_off::request(i,n);if(n==q.size()&&!memcmp(p,q.data(),n)){step=i;break;}}
  assert(step<abs_off::Count); // No arbitrary payload and no ON request exists.
- transmitted.push_back(q);ticks+=(length-1)*6;enqueue({frame,frame+length});
+ transmitted.push_back(q);enqueue({frame,frame+length});
  std::vector<uint8_t>reply;
  if(q==std::vector<uint8_t>(abs_off::kStatus,abs_off::kStatus+3)){
   bool final=std::any_of(transmitted.begin(),transmitted.end(),[](const auto&p){return p[0]==0x31;});

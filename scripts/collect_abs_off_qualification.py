@@ -12,7 +12,7 @@ from pathlib import Path
 import time
 from urllib.request import Request, urlopen
 
-PROFILE='1.10.47-abs-off-qualification'
+PROFILE='1.10.47-abs-off-qualification-r2'
 ENDPOINT='/api/abs/off-qualification'
 
 

@@ -4,6 +4,11 @@ This is a research inventory, not a list of enabled scanner features. No listed
 test was run. Source is the pinned manufacturer DRB Sprinter program documented
 in [factory runner analysis](abs_drb_factory_runner_2026-11-16.md).
 
+2026-11-17 qualification update: the pump's exact actuator download and OFF
+request were acknowledged on this van, with fresh stopped feedback afterward.
+No pump ON or other actuation test was run. See
+[the complete recorded results](abs_off_qualification_2026-11-17.md).
+
 The repeatable inspector follows initialization at VA `0x43226C` and its actual
 module pointer assignments, then reads each module's declared descriptor count
 and label table. It found **17 initialized module tables and 43 variant-specific

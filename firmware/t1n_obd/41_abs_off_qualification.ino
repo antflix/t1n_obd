@@ -39,7 +39,13 @@ void absQualificationExchange(uint8_t step){
   }
   busy=true;
   const uint32_t started=millis();
-  waitP3Ready();uartOn();flushRx();record.attempted=true;sendSpacedBytes(tx,size);
+  waitP3Ready();uartOn();flushRx();record.attempted=true;
+  // Keep allocations and UART0 debug output out of the TX-to-RX window.
+  const uint32_t txStart=micros();
+  for(size_t i=0;i<size;i++){
+    if(i)waitUntilUs(txStart+i*cfg.byteSpacingUs);
+    KL.write(tx[i]);KL.flush();
+  }
   const uint32_t rxStart=millis();
   bool finished=false;
   while(millis()-rxStart<abs_off::kReplyTimeoutMs&&!finished){
@@ -51,7 +57,7 @@ void absQualificationExchange(uint8_t step){
   }
   abs_off::expire(record);record.elapsedMs=millis()-started;
   absQualification->finishedAt[step]=millis();
-  lastRxHex=bytesHex(record.raw,record.length);logx("ABS qualification RX "+lastRxHex);
+  lastTxHex=bytesHex(tx,size);lastRxHex=bytesHex(record.raw,record.length);
   if(record.outcome==abs_off::Observed){lastGoodTrafficMs=millis();keepaliveMisses=0;}
   p3ReadyAtMs=millis()+cfg.p3MinMs;
   busy=false;

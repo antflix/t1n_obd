@@ -1,8 +1,8 @@
 # ABS pump reply qualification — 2026-11-17
 
-This is the next evidence collection step for the pump test, not a released
-actuator feature. No vehicle commands or installation have been performed for
-this step. The regular dashboard's pump control remains disabled.
+This is evidence collection for the pump test, not a released actuator feature.
+The first authorized installation and OFF-only attempt are recorded below.
+The regular dashboard's pump control remains disabled.
 
 ## Established information and the actual gaps
 
@@ -30,7 +30,8 @@ The outstanding evidence is:
 ## Experimental collector
 
 `T1N_ABS_OFF_QUALIFICATION` enables a distinct experimental firmware profile,
-`1.10.47-abs-off-qualification`. The flag is absent from normal builds. The
+`1.10.47-abs-off-qualification` (first run) and
+`1.10.47-abs-off-qualification-r2` (debug-output isolation). The flag is absent from normal builds. The
 experimental tool has **no ON request and no arbitrary-payload input**.
 
 The explicit request plan is:
@@ -146,7 +147,84 @@ is 1,389,184 bytes, has its version string embedded, and independently passed
 esptool checksum/hash validation. SHA256:
 `933bae28ece6db8eeb24d7a5cca85ceaf37bbd19e8623c7d7c89a99bee131eac`.
 Both images remain private local artifacts. A valid image is not evidence of
-successful installation or physical pump behavior. No deployment occurred.
+successful installation or physical pump behavior. The first image was installed
+only after the current physical conditions and explicit approval were confirmed.
+
+## Authorized first vehicle exchange
+
+The user confirmed parked, ignition ON, engine stopped and OBD connected and
+authorized installation/collection. OTA returned HTTP 200, and subsequent real
+API responses identified the experimental version, initially idle. No collection
+was started merely by checking its status.
+
+One explicit host start produced:
+
+| Step | Observation |
+| --- | --- |
+| Identity | 00 04 46 64 89, matching the existing KM20 identification gate |
+| Initial group 03 | Valid reply; byte 6 was 00, stopped feedback |
+| Group 01 | Valid reply; all four little-endian wheel values were 0017, stationary deadband |
+| Group 04 | Valid reply; engine-speed bytes were zero |
+| 112-byte download | All 117 echoed transmit bytes matched the exact planned frame and checksum; subsequent bytes contained no valid matching acknowledgment |
+| OFF | **Not sent**, because the download was not acknowledged |
+| ON | No command exists in this build |
+
+The result was explicitly failed, not a claim of an ECU negative response or an
+accepted routine. Private evidence is
+`dist/abs-pump-guide/research/off-qualification-20261117-01.json`.
+Ownership released normally and a later read-only check confirmed CR2 connected,
+polling, no reported diagnostic error, and 80,132 bytes free heap.
+
+The original 1 MHz Autel waveform was re-decoded to retain byte timestamps.
+Its 107-byte download had median byte-start spacing **5,952 microseconds**
+(range 5,951–6,048), lasting 662.680 ms start-to-last-byte-start. Short requests
+had the same spacing. The scanner's actual settings were 10,400 baud and
+5,952 microseconds. There is no measured basis to change those settings.
+Private timestamp summary: `autel-request-timing.json` beside the evidence.
+
+One avoidable implementation difference was UART0 debug output and String
+construction between the end of transmission and starting reply collection.
+Revision r2 removes those operations from the experimental TX/RX window while
+preserving the byte schedule and request. Its fixture exercises actual byte
+writes and timing. This is a controlled experiment, **not an established cause**
+of the first failed acknowledgment. The normal transport helper is unchanged.
+
+### Revision r2: actual download/OFF path verified
+
+r2 was built, checksum/hash-validated, installed by OTA (HTTP 200), and verified
+by its actual API version before collection. Application size: 1,403,568 bytes;
+SHA256 `631faa17a4b366a0c8fde3b88478f327365614652c8480ff8b870892da0dccb9`.
+The initial POST received HTTP 409 while diagnostics were busy; it initiated no
+qualification, retained idle state, and was not automatically retried. A later
+explicit start after the busy period produced the complete exchange:
+
+| Step | Exact decoded result | Whole exchange duration |
+| --- | --- | ---: |
+| Initial feedback | 6A 03 00 ..., pump byte 6 = 00 | 155 ms |
+| Wheels | All four 0017, stationary deadband | 142 ms |
+| Engine speed | Group 04, RPM bytes 00 00 | 142 ms |
+| Actuator download | **7B 00** | 779 ms |
+| Factory OFF | **73 23 00** | 186 ms |
+| Final feedback | 6A 03 00 ..., pump byte 6 = 00 | 108 ms |
+
+Each raw capture was independently checked: complete matching TX echo followed
+by exactly one correctly addressed, additive-checksum-valid response. The extra
+bytes seen with debug printing were absent from every r2 exchange. This controlled
+change supports keeping UART0 output/allocations outside this exchange window;
+it does not establish the cause of every historical scanner failure.
+
+Private evidence: `off-qualification-20261117-03.json`, SHA256
+`a2f020250c55b6082fb8201886b4ec187361abf37580d4a912fb0d705163b5fd`.
+The intervening idle/409 observation is retained as `...-02.json` rather than
+discarded. No ON request was sent. Automatic CR2 connection and live polling
+resumed; subsequent status reported connected=1, polling=1, no error, and
+79,132 bytes free heap. The UART lease was released only after fresh stopped
+feedback. The normal dashboard's pump action is still disabled.
+
+This now verifies the exact actuator download, OFF reply and stopped readback
+on the identified controller. ON operation and physical pump motion remain
+unverified, as does release after communication loss. A bounded ON/OFF trial
+requires separate explicit authorization; the OFF-only approval is not ON approval.
 
 ## Coverage and other discovered tests
 

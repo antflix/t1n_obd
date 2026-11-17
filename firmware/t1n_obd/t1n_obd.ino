@@ -63,7 +63,7 @@ static const bool TX_DRIVE_LOW_HIGH = false; // TLIN1027 TXD LOW drives dominant
 static const bool RX_HIGH_MEANS_K_HIGH = true;
 
 #ifdef T1N_ABS_OFF_QUALIFICATION
-static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification";
+static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification-r2";
 #else
 static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";
 #endif
