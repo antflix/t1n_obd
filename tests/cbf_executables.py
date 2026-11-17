@@ -90,12 +90,31 @@ class ExecutableDecodeTests(unittest.TestCase):
             native.decode(bytes.fromhex('fd'),{0xfd:('nop','none')},reachable=True)
     def test_download_audit_preserves_unclassified_bytes_and_filters_services(self):
         ref={'services':[{'index':8,'qualifier':'Synthetic','type_label':'DOWNLOAD',
-                          'request_hex':'3b 00 f0 99'},
+                          'request_hex':'3b 00 00 aa 00 06 07 00 f0 f0'},
                          {'type_label':'FUNCTION'}]}
-        x=downloads.audit(ref,{0xf0:('ret','none')},entries=[2,3])
+        x=downloads.audit(ref,{0xf0:('ret','none')})
         self.assertEqual(len(x['downloads']),1)
-        s=x['downloads'][0];self.assertEqual(len(s['candidates']),1)
-        self.assertEqual(s['candidates'][0]['unclassified_byte_offsets'],[0,1,3])
-        self.assertEqual(s['rejected_entries'][0]['entry_request_offset'],3)
+        s=x['downloads'][0];self.assertEqual(len(s['entry_paths']),2)
+        self.assertEqual(s['instruction_bytes'],2)
+        self.assertEqual(s['unclassified_byte_offsets'],list(range(8)))
+    def test_sequence_header_preserves_repeated_continuations(self):
+        h=downloads.sequence_header(bytes.fromhex('3b 00 00 aa 06 06 06 00 f0'))
+        self.assertEqual([e['entry_request_offset'] for e in h['entries']],[8,8])
+        self.assertEqual(h['auxiliary_entry_request_offset'],8)
+    def test_sequence_single_step_can_end_at_code_boundary(self):
+        h=downloads.sequence_header(bytes.fromhex('3b 00 00 aa 00 04 f0'))
+        self.assertIsNone(h['zero_sentinel_request_offset'])
+        self.assertEqual(h['table_end_request_offset'],6)
+        self.assertEqual(h['initial_entry_request_offset'],6)
+    def test_sequence_header_rejects_bad_targets(self):
+        for value in ('3b 00 00 aa 00 01 f0',
+                      '3b 00 00 aa 00 06 ff 00 f0',
+                      '3b 00 00 aa ff 06 00 00 f0'):
+            with self.assertRaises(ValueError):downloads.sequence_header(bytes.fromhex(value))
+    def test_sequence_entry_graphs_cannot_overlap_operands(self):
+        ref={'services':[{'index':0,'qualifier':'Synthetic','type_label':'DOWNLOAD',
+                          'request_hex':'3b 00 00 aa 00 06 07 00 b1 f0 24 f0'}]}
+        with self.assertRaises(ValueError):
+            downloads.audit(ref,{0xb1:('ldb','immed_2b'),0xf0:('ret','none')})
 
 if __name__=='__main__':unittest.main()

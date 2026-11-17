@@ -6,13 +6,13 @@ Source: 176,340 bytes, SHA256 `3c9518b96ec61d6b43373147c7d13902b511214d6340cc940
 
 | State | Bytes | File percentage |
 | --- | ---: | ---: |
-| unprocessed | 2,508 | 1.42% |
-| raw_unexplained | 29,297 | 16.61% |
-| candidate_native | 103 | 0.06% |
+| unprocessed | 2,504 | 1.42% |
+| raw_unexplained | 28,427 | 16.12% |
+| candidate_native | 969 | 0.55% |
 | decoded_instruction | 1,385 | 0.79% |
-| decoded_structure | 143,047 | 81.12% |
+| decoded_structure | 143,055 | 81.12% |
 
-Decoded structure + supported instructions: **144,432 bytes (81.91%)**.
+Decoded structure + supported instructions: **144,440 bytes (81.91%)**.
 
 Every byte belongs to exactly one state; overlapping claims are counted once.
 
@@ -22,13 +22,13 @@ Every byte belongs to exactly one state; overlapping claims are counted once.
 | headers_ecu_interface_metadata | 7,240 | 7,175 | 0 | 47 | 18 |
 | string_pool | 33,194 | 23,694 | 0 | 9,500 | 0 |
 | variants | 5,868 | 5,692 | 0 | 104 | 72 |
-| services | 110,622 | 96,847 | 103 | 12,332 | 1,340 |
+| services | 110,622 | 96,847 | 969 | 11,466 | 1,340 |
 | dtcs | 1,008 | 864 | 0 | 144 | 0 |
 | vc_domain | 2,580 | 2,335 | 0 | 154 | 91 |
 | presentations | 2,908 | 2,683 | 0 | 128 | 97 |
 | internal_presentations | 1,298 | 1,267 | 0 | 23 | 8 |
-| dsc_pool | 10,578 | 3,713 | 0 | 6,865 | 0 |
-| trailer | 4 | 0 | 0 | 0 | 4 |
+| dsc_pool | 10,578 | 3,717 | 0 | 6,861 | 0 |
+| trailer | 4 | 4 | 0 | 0 | 0 |
 
 ## Counting rules
 
@@ -87,19 +87,26 @@ zeros does not earn decoding credit. The upstream language reader inspected
 here loads the primary string table and does not apply the secondary offset:
 [CaesarSuite CTFLanguage](https://github.com/jglim/CaesarSuite/blob/main/Caesar/Caesar/CTFLanguage.cs).
 
-12 coverage tests and the existing 17 executable-decoder tests passed. The
+14 coverage tests and 21 executable-decoder tests passed. The
 actual CBF produced the totals above, with no structure/instruction overlap.
 No firmware, ECU session, monitoring configuration or vehicle state changed.
 
 ## Remaining work
 
-31,908 bytes are outside the decoded total: 29,297 raw/unexplained, 103
-candidate native instructions, and 2508 unprocessed. Much of this is metadata,
+31,900 bytes are outside the decoded total: 28,427 raw/unexplained, 969
+candidate native instruction bytes, and 2504 unprocessed. Much of this is metadata,
 constant payloads and language-table storage; it is not all executable code.
 The ledger now identifies the exact remaining ranges, so further passes can
 target them without treating copied records as completed decoding.
 
-The pump test still requires resolution of the native entry/ABI, output
-descriptors, physical polarity, caller/timebase and release behavior. Four
+The [continuation-table follow-up](abs_download_sequencer_2026-11-16.md)
+now provides one consistent hypothesis for entry points across all ten
+downloads. It replaces the former arbitrary-offset scan. File and PAL CRC32
+relationships were also verified, accounting for eight additional decoded
+checksum bytes. Native instruction graphs remain candidates, excluded from
+the decoded percentage.
+
+The pump test still requires verification of the native caller/ABI, physical
+command mapping, timebase and normal/Stop/error release behavior. Four
 unsupported PAL opcodes remain in wheel-speed/coding paths. Resolving those
 opcodes alone would not establish a pump test.

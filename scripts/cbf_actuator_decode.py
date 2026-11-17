@@ -110,19 +110,22 @@ if __name__=='__main__':
     ref=json.loads(args.reference.read_text());ops=load_opcodes(args.opcodes)
     service=next(s for s in ref['services'] if s['qualifier']=='DL_RT_Stellglied_Diagnose')
     request=bytes.fromhex(service['request_hex'])
-    # Entry after 9-byte prefix is a candidate based on coherent flow and
-    # complete aligned branches, not an independently proven download format.
-    instructions=decode(request[9:],ops)
-    result={'service':service['qualifier'],'request_prefix_hex':request[:9].hex(' '),
-            'candidate_code_request_offset':9,'candidate_code_bytes':len(request)-9,
+    # Initial entry inferred from the continuation-table header; still not an
+    # independently verified ECU ABI. Other entry points are audited separately.
+    if len(request)<6 or request[:2]!=b'\x3b\0':raise ValueError('unsupported actuator download')
+    entry=2+request[5]
+    if not 5<entry<len(request):raise ValueError('invalid candidate entry')
+    instructions=decode(request[entry:],ops)
+    result={'service':service['qualifier'],'request_prefix_hex':request[:entry].hex(' '),
+            'candidate_code_request_offset':entry,'candidate_code_bytes':len(request)-entry,
             'status':'candidate MCS-96 static decode; CPU and runtime ABI unverified',
             'instructions':instructions,
             'dependencies':[{'address':'0x20A2','use':'loads a pointer to the output descriptor table'},
                             {'address':'0x20AC','use':'loads the base for a table of output register addresses'},
-                            {'address':'0x20A6','use':'loads a word subtracted from the wait field; timebase unresolved'}],
+                            {'address':'0x20A6','use':'loads the decrement subtracted from remaining wait in R7C; timebase unresolved'}],
             'unresolved':['ECU CPU/ABI','descriptor table contents','physical output polarity',
-                          'meaning and lifecycle of state pointed to by R40','wait/timebase semantics','reset/disconnect release behavior']}
+                          'ECU continuation dispatch and auxiliary-entry lifecycle','wait/timebase semantics','reset/disconnect release behavior']}
     args.output.write_text(json.dumps(result,indent=2)+'\n')
     lines=[result['status'],'',*(f"{i['offset']:04x}  {i['bytes_hex']:16} {i['mnemonic']:6} {', '.join(i['operands'])}" for i in instructions)]
     args.listing.write_text('\n'.join(lines)+'\n')
-    print('Candidate decode:',len(instructions),'instructions,',len(request)-9,'bytes; all bytes accounted for; all branches on instruction boundaries')
+    print('Candidate decode:',len(instructions),'instructions,',len(request)-entry,'bytes; all bytes accounted for; all branches on instruction boundaries')

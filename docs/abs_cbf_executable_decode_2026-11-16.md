@@ -201,3 +201,9 @@ It measures file-format interpretation, not the percentage of a working pump
 test. It also resolved the embedded selection XML documents and the service
 argument-preparation index arrays. The consolidated private reference now
 includes those results and the coverage summary.
+
+The arbitrary entry-offset scan described above has since been replaced by a
+[continuation-table hypothesis](abs_download_sequencer_2026-11-16.md) consistent
+across all ten downloads. It identifies 350 candidate instructions / 969 bytes
+and explains likely two-stage actuator execution. CPU/caller and cleanup
+behavior remain unverified; it does not enable the pump test.

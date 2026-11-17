@@ -1,6 +1,7 @@
 """Synthetic coverage-accounting regressions; no proprietary input or ECU I/O."""
 import importlib.util
 import unittest
+import struct
 from pathlib import Path
 
 spec=importlib.util.spec_from_file_location('coverage_tool',Path(__file__).resolve().parents[1]/'scripts/cbf_coverage.py')
@@ -31,6 +32,9 @@ class CoverageTests(unittest.TestCase):
     def test_conflicting_structure_and_instruction_claims_fail(self):
         l=coverage.Ledger(bytes(8));l.claim(0,4,'decoded_structure','header')
         l.claim(3,2,'decoded_instruction','conflicting instruction')
+        with self.assertRaises(ValueError):self.report(l)
+        l=coverage.Ledger(bytes(8));l.claim(0,4,'decoded_structure','header')
+        l.claim(3,2,'candidate_native','conflicting native code')
         with self.assertRaises(ValueError):self.report(l)
 
     def test_source_archive_and_region_envelopes_earn_no_credit(self):
@@ -72,6 +76,19 @@ class CoverageTests(unittest.TestCase):
 
     def test_source_hash_is_checked_before_parsing(self):
         with self.assertRaises(ValueError):coverage.decode_coverage(b'x',{'metadata':{'source_sha256':'bad'}})
+
+    def test_crc_validates_only_the_requested_source_interval(self):
+        raw=b'123456789';l=coverage.Ledger(b'xx'+raw+struct.pack('<I',0xcbf43926))
+        result=l.crc32(2,11,11,'fixture')
+        self.assertEqual(result['value'],'0xcbf43926')
+        self.assertEqual(self.report(l)['decoded_bytes'],4)
+
+    def test_inverted_crc_and_corruption(self):
+        raw=b'123456789';l=coverage.Ledger(raw+struct.pack('<I',0x340bc6d9))
+        l.crc32(0,9,9,'fixture',inverted=True)
+        with self.assertRaises(ValueError):l.crc32(0,9,9,'fixture',inverted=False)
+        broken=coverage.Ledger(b'023456789'+struct.pack('<I',0x340bc6d9))
+        with self.assertRaises(ValueError):broken.crc32(0,9,9,'fixture',inverted=True)
 
     def test_ranges_are_an_exact_partition_of_final_states(self):
         l=coverage.Ledger(bytes(12));l.claim(2,4,'decoded_structure','a');l.claim(8,2,'raw_unexplained','b')

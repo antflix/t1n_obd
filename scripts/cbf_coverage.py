@@ -10,6 +10,7 @@ import hashlib
 import json
 import struct
 import xml.etree.ElementTree as ET
+import zlib
 from collections import Counter
 from pathlib import Path
 
@@ -48,6 +49,15 @@ class Ledger:
         self.claim(at, end+1-at, 'decoded_structure', reason)
         return text
 
+    def crc32(self, start, end, at, label, inverted=False):
+        if not 0<=start<=end<=len(self.data) or not 0<=at<=len(self.data)-4:
+            raise ValueError('CRC range outside file')
+        calculated=zlib.crc32(self.data[start:end])^(0xffffffff if inverted else 0)
+        stored=struct.unpack_from('<I',self.data,at)[0]
+        if stored!=calculated:raise ValueError(label+' CRC mismatch')
+        self.claim(at,4,'decoded_structure',label+'.validated_crc32')
+        return {'start':start,'end':end,'stored_at':at,'value':hex(stored),'inverted':inverted}
+
     def report(self, regions):
         counts=Counter(self.states)
         runs=[]
@@ -58,11 +68,13 @@ class Ledger:
                 start=end
         summary={s:{'bytes':counts[i],'percent':round(counts[i]*100/len(self.data),4)} for i,s in enumerate(STATES)}
         interpreted=counts[3]+counts[4]
-        structural=set();instructions=set()
+        structural=set();instructions=set();native=set()
         for claim in self.claims:
             if claim['state']=='decoded_structure':structural.update(range(claim['start'],claim['end']))
             elif claim['state']=='decoded_instruction':instructions.update(range(claim['start'],claim['end']))
-        if structural & instructions:raise ValueError('structure/instruction claims overlap')
+            elif claim['state']=='candidate_native':native.update(range(claim['start'],claim['end']))
+        if structural & instructions or structural & native or instructions & native:
+            raise ValueError('structure/instruction claims overlap')
         result={'source_bytes':len(self.data),'source_sha256':hashlib.sha256(self.data).hexdigest(),
                 'definition':'Decoded encoding coverage, not behavioral or hardware verification.',
                 'decoded_bytes':interpreted,'decoded_percent':round(interpreted*100/len(self.data),4),
@@ -292,8 +304,10 @@ def decode_coverage(data, ref):
 
     # Coding and PAL coverage are attached by the helpers below.
     coding_coverage(l,ref,pointers)
-    pal_coverage(l,ref,data_base)
+    integrity=pal_coverage(l,ref,data_base)
+    integrity['file']=l.crc32(0,len(data)-4,len(data)-4,'CFF',inverted=True)
     result=l.report(ref['source_regions'])
+    result['integrity']=integrity
     result['newly_resolved']={'selection_xml':xml_records,'argument_preparation_indices':argument_records,
                             'argument_relationship_checked_services':len(ref['services'])+len(ref['environments'])}
     return result
@@ -326,18 +340,22 @@ def coding_coverage(l,ref,pointers):
 
 
 def pal_coverage(l,ref,data_base):
-    table=data_base+ref['header']['dsc_offset']
+    table=data_base+ref['header']['dsc_offset'];checks=[]
     for index,script in enumerate(ref['scripts']):
         at=script['address'];size=script['length'];p=table+index*ref['header']['dsc_entry_size']
         assert table+l.number(p,'i','DSC.script_offset')==at
         assert l.number(p+4,'i','DSC.script_size')==size
         l.claim(at,size,'raw_unexplained','PAL.body_copied_not_interpreted')
         l.claim(at,4,'decoded_structure','PAL.magic')
-        for off,fmt,name in ((4,'I','?version'),(8,'i','?crc_offset'),(12,'i','?debug'),(16,'i','function_table_offset'),
+        for off,fmt,name in ((4,'I','?version'),(8,'i','?size_or_end_marker'),(12,'i','?debug'),(16,'i','function_table_offset'),
                 (20,'h','function_count'),(22,'i','?function_hash_offset'),(26,'h','?function_hash_count'),(28,'h','?unknown1c'),
                 (30,'h','global_allocation'),(32,'h','?unknown20'),(34,'i','global_table_offset'),(38,'h','global_count'),
                 (40,'i','?unknown28'),(44,'h','?unknown2c'),(46,'i','global_init_offset'),(50,'h','global_init_size')):
             l.number(at+off,fmt,'PAL.'+name,not name.startswith('?'))
+        # Source header +8 is 10565, one below the actual CRC offset 10566.
+        # Keep its meaning unresolved; derive CRC position from record length.
+        crc_offset=size-4
+        checks.append(l.crc32(at,at+crc_offset,at+crc_offset,'PAL'))
         for fn in script['functions']:
             p=at+script['function_table_offset']+fn['ordinal']*50
             for off,fmt,name in ((0,'h','ordinal'),(2,'i','name_offset'),(6,'i','entry_offset'),(38,'i','input_offset'),
@@ -360,13 +378,19 @@ def pal_coverage(l,ref,data_base):
             target=ins.get('operands',{}).get('script_offset');text=ins.get('operands',{}).get('text')
             if target is not None and text is not None:l.string(at+target,'PAL.literal',text)
     for service in ref['services']:
-        analysis=service.get('executable_analysis')
+        analysis=service.get('download_control_flow')
+        if service.get('type_label')=='DOWNLOAD' and not analysis:
+            raise ValueError('missing canonical download control-flow record')
         if not analysis:continue
-        base=service['address']+service['request']['offset']+analysis['candidate_code_request_offset']
+        base=service['address']+service['request']['offset']
+        payload=l.data[base:base+service['request']['count']]
+        if hashlib.sha256(payload).hexdigest()!=analysis['request_sha256']:
+            raise ValueError('download control-flow source mismatch')
         for ins in analysis['instructions']:
             raw=bytes.fromhex(ins['bytes_hex']);start=base+ins['offset']
             if l.data[start:start+len(raw)]!=raw:raise ValueError('native instruction source mismatch')
-            l.claim(start,len(raw),'candidate_native','candidate actuator.'+ins['mnemonic'])
+            l.claim(start,len(raw),'candidate_native',service['qualifier']+'.candidate '+ins['mnemonic'])
+    return {'PAL':checks}
 
 
 def markdown(report):
