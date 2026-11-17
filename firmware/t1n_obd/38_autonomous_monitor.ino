@@ -177,6 +177,9 @@ void monitorBegin(){
 }
 
 void monitorStart(ModuleId mod){
+#ifdef T1N_ABS_OFF_QUALIFICATION
+  if(absQualificationOwnsUart())return;
+#endif
   // Never switch during an active diagnostic/test operation.
   if(busy||hzrFanOverrideActive)return;
   if(diagnosticSession)disconnectCurrentModule();
@@ -203,6 +206,9 @@ void monitorStart(ModuleId mod){
   }
 }
 void monitorTick(){
+#ifdef T1N_ABS_OFF_QUALIFICATION
+  if(absQualificationOwnsUart())return;
+#endif
   // A heartbeat records whether real UTC was available when monitoring ran.
   // The clock API clearly marks hard power-loss recovery as unsupported.
   if(sdCardReady() && millis()-monLastClockLogMs>=300000UL){
@@ -242,6 +248,9 @@ void monitorTick(){
 }
 String monitorStatusJson(){
   String s=String("{\"enabled\":true")
+#ifdef T1N_ABS_OFF_QUALIFICATION
+    +",\"owner\":\""+String(absQualificationOwnsUart()?"abs-off-qualification":"autonomous")+"\""
+#endif
     +",\"active\":"+String(monOwnSession?"true":"false")
     +",\"target\":"+String((int)monTarget)
     +",\"clock\":"+historyClockJson()

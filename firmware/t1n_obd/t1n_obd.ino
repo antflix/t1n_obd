@@ -27,6 +27,12 @@
 
 #include "sketch_types.h"
 #include "bounded_json.h"
+#ifdef T1N_ABS_OFF_QUALIFICATION
+#include "abs_off_qualification.h"
+bool absQualificationOwnsUart();
+void absQualificationTick();
+void absQualificationRoutes();
+#endif
 #include <WiFi.h>
 #include <esp_system.h>
 #include <WebServer.h>
@@ -56,7 +62,11 @@ int RX_PIN = 14;
 static const bool TX_DRIVE_LOW_HIGH = false; // TLIN1027 TXD LOW drives dominant
 static const bool RX_HIGH_MEANS_K_HIGH = true;
 
+#ifdef T1N_ABS_OFF_QUALIFICATION
+static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification";
+#else
 static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";
+#endif
 WebServer web(80);
 uint32_t lastMainLoopMs=0;
 HardwareSerial KL(2);

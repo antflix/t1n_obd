@@ -21,6 +21,8 @@ bool busy=false,hzrFanOverrideActive=false,diagnosticSession=false,livePolling=f
 ModuleId activeModule=MOD_ENGINE,requestedModule=MOD_ENGINE;
 uint32_t lastDtcScanMs=0;unsigned snapshotsLoaded=0;String lastError;
 std::vector<ModuleId> connections;
+bool qualificationOwns=false;
+bool absQualificationOwnsUart(){return qualificationOwns;}
 bool sdCardReady(){return false;}uint32_t historyNow(){return 0;}
 String historyClockJson(){return "unknown";}String moduleName(ModuleId){return "module";}
 void monitorLoadDtcSnapshots(){snapshotsLoaded++;}
@@ -87,12 +89,19 @@ int main(){
   assert(connections.size()==before&&monTarget==priorTarget&&diagnosticSession==priorSession);
  }
  std::cout<<"Automatic monitor: browser-free boot, 200 failures/recovery, one retry owner, session loss, secondary visits, no ABS, busy/wrap and manual HTTP409 PASS\n";
+#ifdef T1N_ABS_OFF_QUALIFICATION
+ before=connections.size();qualificationOwns=true;monRetryMs=ticks;
+ monitorStart(MOD_ABS);monitorTick();assert(connections.size()==before);
+ qualificationOwns=false;monitorTick();assert(connections.size()==before+1);
+ std::cout<<"Qualification lease: both autonomous entry points wait; automatic retries resume after release PASS\n";
+#endif
 }
 '''
 with tempfile.TemporaryDirectory(prefix='t1n-auto-monitor-') as temp:
     src=pathlib.Path(temp)/'monitor.cpp';binary=pathlib.Path(temp)/'monitor';src.write_text(program)
-    subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-I'+str(ROOT/'tests/fakes'),'-I'+str(ROOT/'firmware/t1n_obd'),str(src),'-o',str(binary)],check=True)
-    subprocess.run([str(binary)],check=True)
+    for flags in ([],['-DT1N_ABS_OFF_QUALIFICATION']):
+        subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror',*flags,'-I'+str(ROOT/'tests/fakes'),'-I'+str(ROOT/'firmware/t1n_obd'),str(src),'-o',str(binary)],check=True)
+        subprocess.run([str(binary)],check=True)
 for obsolete in ['monitorManualOverride','monitorManualHold','monHoldUntil','monEnabled','monAbsDue']:
     assert obsolete not in monitor,obsolete
 assert 't1nmonitor' not in monitor

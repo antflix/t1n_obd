@@ -286,6 +286,8 @@ def main():
                         help='Optionally verify an offline firmware protocol prototype; no deployment')
     parser.add_argument('--autel-transcript', type=Path,
                         help='Audit the pinned archived ABS transcript; never contacts a vehicle')
+    parser.add_argument('--off-qualification-header', type=Path,
+                        help='Verify the experimental OFF-only collector vectors')
     args = parser.parse_args()
     reference = json.loads(args.reference.read_text())
     # The original source is archived in the private reference. Its identity is
@@ -309,6 +311,19 @@ def main():
             require(vector(name) == bytes.fromhex(report[role]['packet']['payload_hex']),
                     'prototype '+role+' vector differs from factory source')
         report['prototype_vectors_verified'] = True
+    if args.off_qualification_header:
+        header = args.off_qualification_header.read_text()
+        require(re.search(r'\bkOn\b', header) is None, 'ON vector forbidden in the OFF-only collector')
+        def off_vector(name):
+            match = re.search(r'\b'+name+r'\[\]\s*=\s*\{([^}]+)\}', header)
+            require(match is not None, 'missing OFF-only vector '+name)
+            return bytes(int(n, 0) for n in re.findall(r'0x[0-9a-fA-F]+|\d+', match[1]))
+        require(off_vector('kDownload') == bytes.fromhex(reference['services'][8]['request_hex']),
+                'OFF-only routine differs from CBF/factory source')
+        for name, role in (('kOff','off'),('kStatus','status')):
+            require(off_vector(name) == bytes.fromhex(report[role]['packet']['payload_hex']),
+                    'OFF-only '+role+' vector differs from factory source')
+        report['off_qualification_vectors_verified'] = True
     args.output.write_text(json.dumps(report, indent=2)+'\n')
     print('Pinned source: 36 ABS records; exact 112-byte CBF download match; pump on/off/status bindings PASS')
     print('Offline evidence only; hardware_verified=false, actuation_ready=false')

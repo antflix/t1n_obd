@@ -5,6 +5,11 @@ device configuration changes were performed for this investigation. Protocol
 preparation was tested offline and retained privately; production firmware
 sources remain unchanged. The WebUI pump control is still disabled.
 
+2026-11-17 update: a compile-flag-gated OFF-only reply collector is now in the
+development sources. The normal profile and disabled pump control are preserved.
+See [qualification notes](abs_off_qualification_2026-11-17.md) for its fixed
+request plan, memory constraint, verification and remaining hardware evidence.
+
 ## Source-backed test contract
 
 | Item | Information established | Evidence |
