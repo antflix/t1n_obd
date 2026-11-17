@@ -82,3 +82,37 @@ semantics of the copied factory request remain hypotheses. The actual manual
 profile sends no timed OFF after acknowledged ON; that alone does not validate
 the ECU's output duration. Do not label the brief output a confirmed internal
 hardware failure without the additional measurements.
+
+## User's subsequent unpowered tracing report
+
+The user reports connector pin 2 as positive and pin 1 as ground on this unit.
+Positive traces to two internal locations, a large metal contact and a small
+rear finger. Ground traces to an internal contact and another rear finger.
+No direct continuity was found from the switched motor contacts to accessible
+internal contacts. Motor positive reads approximately 8.45 kOhm to most fine
+connector bond wires along the top, except the leftmost. These are reported
+measurements, not independently verified circuit identities. Confirm that all
+resistance measurements were made with the harness completely disconnected.
+
+Absence of continuity across a controlled output does not by itself establish
+a broken wire; a nonconducting power switch can isolate the supply from its
+output. A similar kilohm value across many nodes suggests a shared indirect
+path, but the resistor/feedback/protection/probe-contact explanation has not
+been established. It does not map the high-current motor path or identify a
+failed component. The large metal pieces in the photos were not identified as
+specific power devices from appearance or their 46062 marking.
+
+Next noninvasive measurements: with harness and motor disconnected and zero
+voltage verified, record diode-mode readings in both lead orientations for
+module B+ to motor positive, module ground to motor negative, and motor positive
+to motor negative. Record OL or displayed voltage plus red/black orientation.
+These are topology-screening measurements, not a module pass/fail test. Avoid
+the fine bond wires and bare die; use accessible large contacts. Do not jumper
+around a presumed break based on continuity beeps.
+
+General manufacturer references, not a schematic of this module:
+[Fluke diode-test procedure](https://www.fluke.com/en-us/learn/blog/digital-multimeters/how-to-test-diodes)
+requires power removed and explains polarity-dependent readings;
+[Infineon power-MOSFET application note](https://www.infineon.com/assets/row/public/documents/24/42/infineon-designing-with-power-mosfets-applicationnotes-en.pdf)
+describes semiconductor structure/body-diode behavior. Neither identifies this
+unit's particular switch, gate probe point or expected terminal readings.
