@@ -191,3 +191,13 @@ paths, external jump termination, unclassified bytes after return, overlap
 rejection, truncated/fallthrough rejection, and download-service filtering.
 The existing actuator listing remains 35 instructions / 103 candidate bytes.
 All ten real download payloads were audited offline. No vehicle I/O occurred.
+
+## Byte accounting follow-up
+
+The complete non-overlapping byte ledger is now implemented in
+`scripts/cbf_coverage.py`; see
+[the measured coverage report](abs_cbf_byte_coverage_2026-11-16.md).
+It measures file-format interpretation, not the percentage of a working pump
+test. It also resolved the embedded selection XML documents and the service
+argument-preparation index arrays. The consolidated private reference now
+includes those results and the coverage summary.
