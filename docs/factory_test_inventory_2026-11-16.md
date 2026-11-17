@@ -16,6 +16,13 @@ the command/reply path, not healthy pump operation. Details and the next
 electrical-measurement boundary are in [the trial result](abs_pump_trial_2026-11-17.md).
 No other listed actuator test was executed or enabled.
 
+Later physical observation: the test light reportedly illuminates only about
+0.1 second even when the captured ON/OFF packets are 2 seconds apart. Treat
+sustained electrical output as unresolved. The exceptional-bleeding helper at
+0x43261C has factory 1000-ms wait fields and a repeat/status loop, but combines
+pump selector 22 with selector 32. Do not repurpose that multi-output procedure
+as a pump-only duration fix. Details are in the trial notes.
+
 The repeatable inspector follows initialization at VA `0x43226C` and its actual
 module pointer assignments, then reads each module's declared descriptor count
 and label table. It found **17 initialized module tables and 43 variant-specific

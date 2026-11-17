@@ -183,3 +183,29 @@ and the UART lease released after stopped feedback. Private evidence:
 `pulse-qualification-20261117-02-test-light.json`. Test-light brightness and
 the other lead's connection have not yet been reported; do not infer the output
 or ground condition from an assumed lamp hookup.
+
+### Operator reports roughly 0.1-second light output
+
+The user later reported a brief test-light illumination/beep, estimated at a
+tenth of a second, and questioned the command duration. Read-only inspection
+of the latest UI-triggered capture found ON TX at 1,350,360 ms and OFF TX at
+1,352,360 ms: again exactly 2,000 ms apart. Both acknowledged 73 23 00. Group-03
+feedback was still 00 at 1,350,646 ms (286 ms after ON TX), before the later OFF.
+Private snapshot: `pulse-ui-inspection-20261117T194546Z.json`. No new actuation
+was sent during this inspection.
+
+The evidence proves packet spacing, **not** two seconds of electrical output.
+The native routine's wait field in the copied generic ON/OFF packets is zero;
+the 2,000-ms delay is in our host controller. The observed brief output leaves
+ECU-side hold/cleanup/protection and test-load effects unresolved. Do not infer
+a failed control module or healthy sustained actuation from acknowledgments.
+Do not lengthen, repeatedly refresh ON, or change native wait values blindly.
+
+Additional offline factory evidence: exceptional-bleeding helper 0x43261C loads
+13-byte payloads from VA 0x513FB1/0x513FBE, each with a native wait word 1000.
+The first combines selector 32 and pump selector 22, then clears selector 32;
+the second clears both. Its loop reissues the operation while checking status.
+This is a distinct procedure involving another output, not a safe pump-only
+substitute. The generic mode-9 controller instead alternates its existing rows
+with host waits/status reads. These observations do not establish that our
+single generic ON request maintains motor voltage for the host interval.
