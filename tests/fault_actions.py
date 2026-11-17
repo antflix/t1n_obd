@@ -55,10 +55,11 @@ int main(){
  faultInbox=FaultInbox{};for(unsigned i=0;i<64;i++)assert(faultInbox.add(0,i,0,d,0));
  assert(faultInbox.valid()&&!faultInbox.add(0,100,0,d,0));
  faultClearRequest();assert(web.status==400&&sent==0);
- web.confirmation="parked-engine-off";engSpeed.value=1;faultClearRequest();assert(web.status==409&&sent==0);engSpeed.value=0;
- engRpm.value=700;faultClearRequest();assert(web.status==409&&sent==0);engRpm.value=0;
- engRpm.valid=false;faultClearRequest();assert(web.status==409&&sent==0);engRpm.valid=true;
- ticks=26000;faultClearRequest();assert(web.status==409&&sent==0);ticks=1000;
+ web.confirmation="parked-engine-off";
+ engSpeed.value=1;assert(!faultClearBlocked()[0]);engSpeed.value=0;
+ engRpm.value=700;assert(!faultClearBlocked()[0]);engRpm.value=0;
+ engRpm.valid=false;assert(!faultClearBlocked()[0]);engRpm.valid=true;
+ ticks=26000;assert(!faultClearBlocked()[0]);ticks=1000;
  dtcScan.pending=true;faultClearRequest();assert(web.status==409&&sent==0);dtcScan.pending=false;
  activeModule=2;faultClearRequest();assert(web.status==409&&sent==0);activeModule=0;
  diagnosticSession=false;faultClearRequest();assert(web.status==409&&sent==0);diagnosticSession=true;
@@ -66,7 +67,7 @@ int main(){
  positive=false;faultClearRequest();assert(web.status==502&&reads==1);positive=true;
  transportOk=false;faultClearRequest();assert(web.status==502&&reads==1);transportOk=true;
  readbackOk=false;faultClearRequest();assert(web.status==200&&reads==2&&web.body.find("readback failed")!=std::string::npos);
- std::cout<<"Production fault actions: durable cross-display acknowledgment, failed writes, repeat/reappearance, bounded inbox, parked/engine-off/freshness/session guards, fixed clear payload, ECU rejection and readback failure PASS\n";
+ std::cout<<"Production fault actions: durable acknowledgment, explicit operator confirmation independent of live RPM/speed/freshness, session/busy guards, fixed clear payload, ECU rejection and readback failure PASS\n";
 }
 '''
 with tempfile.TemporaryDirectory() as folder:

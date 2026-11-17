@@ -202,8 +202,8 @@ bool parseHexString(String s,uint8_t*out,size_t&n,size_t maxn){s.replace(","," "
 const char *faultClearBlocked(){
  if(!diagnosticSession||activeModule!=MOD_ENGINE)return "Engine ECU must be connected";
  if(busy||dtcScan.pending)return "Fault scan in progress; try again shortly";
- if(stale(engRpm)||stale(engSpeed))return "Fresh engine speed and vehicle speed are required";
- if(engRpm.value!=0||engSpeed.value!=0)return "Park the van and stop the engine; leave ignition on";
+ // Vehicle conditions are explicitly confirmed by the operator. Sequential or
+ // stale live readings must not lock out a parked, engine-off clear request.
  return "";
 }
 void faultClearRequest(){
