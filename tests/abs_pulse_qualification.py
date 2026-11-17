@@ -13,7 +13,7 @@ prefix=prefix.replace('web.args["confirm"]="parked-key-on-engine-off"','web.args
 prefix=prefix.replace('Fault fault=Normal;','Fault fault=Normal;\nbool missingOn=false,negativeOn=false,pendingOn=false,missingDuring=false,pulseActive=false;\nstd::function<void()> onTransmit;')
 prefix=prefix.replace('uint32_t millis(){return ticks;}','bool pulseActive;\nuint32_t millis(){return ticks;}')
 prefix=prefix.replace('String bytesHex(const uint8_t*,size_t){return "fixture";}','String bytesHex(const uint8_t*,size_t){assert(!pulseActive);return "fixture";}')
-prefix=prefix.replace('bool missingOn=false,negativeOn=false,pendingOn=false,missingDuring=false,pulseActive=false;','bool missingOn=false,negativeOn=false,pendingOn=false,missingDuring=false;')
+prefix=prefix.replace('bool missingOn=false,negativeOn=false,pendingOn=false,missingDuring=false,pulseActive=false;','bool missingOn=false,negativeOn=false,pendingOn=false,missingDuring=false,missingOff=false;')
 prefix=prefix.replace('assert(step<abs_off::Count); // No arbitrary payload and no ON request exists.', 'assert(step<abs_off::Count);') # Existing comment differs; insert before actual assert.
 prefix=prefix.replace('assert(step<abs_off::Count);', 'if(q==std::vector<uint8_t>(abs_pulse::kOn,abs_pulse::kOn+13))step=abs_pulse::On;\n assert(step<abs_pulse::Count);')
 prefix=prefix.replace('std::vector<uint8_t>reply;','''std::vector<uint8_t>reply;
@@ -22,12 +22,12 @@ prefix=prefix.replace('std::vector<uint8_t>reply;','''std::vector<uint8_t>reply;
   if(missingOn)return;
   enqueue(rxFrame(negativeOn?std::vector<uint8_t>{0x7f,0x31,0}:pendingOn?std::vector<uint8_t>{0x7f,0x31,0x78}:std::vector<uint8_t>{0x73,0x23,0}));return;
  }
- if(step==abs_off::Off)pulseActive=false;
+ if(step==abs_off::Off){pulseActive=false;if(missingOff)return;}
 ''')
 prefix=prefix.replace('[](const auto&p){return p[0]==0x31;});\n  if(!final', '[](const auto&p){return p[0]==0x31&&p[3]==0;});\n  if(pulseActive){if(missingDuring)return;enqueue(rxFrame({0x6a,3,0,0,0xff,0,0xff}));return;}\n  if(!final')
 prefix='#define T1N_ABS_PULSE_QUALIFICATION\n#include "abs_pump_pulse.h"\n'+prefix
 program=prefix+r'''
-void pulseReset(Fault f=Normal,uint32_t now=1000){reset(f,now);missingOn=negativeOn=pendingOn=missingDuring=pulseActive=false;onTransmit={};}
+void pulseReset(Fault f=Normal,uint32_t now=1000){reset(f,now);missingOn=negativeOn=pendingOn=missingDuring=missingOff=pulseActive=false;onTransmit={};}
 size_t onCount(){return std::count_if(transmitted.begin(),transmitted.end(),[](const auto&p){return p[0]==0x31&&p[3]==255;});}
 size_t actualOffCount(){return std::count_if(transmitted.begin(),transmitted.end(),[](const auto&p){return p[0]==0x31&&p[3]==0;});}
 void assertBounded(){
@@ -55,6 +55,8 @@ int main(){
   assert(!absQualification->records[abs_pulse::During].attempted);
  }
  pulseReset();missingDuring=true;start();run();assertBounded();assert(absQualification->state==AQ_DONE);
+ pulseReset();missingOff=true;start();run();assertBounded();assert(absQualification->state==AQ_FAILED&&!absQualificationOwnsUart());
+ pulseReset(FinalOn);missingOff=true;start();run();assertBounded();assert(absQualification->state==AQ_ATTENTION&&absQualificationOwnsUart());
  // Worst allowed P3/byte timing skips optional feedback rather than delaying OFF.
  pulseReset();cfg.p3MinMs=250;cfg.byteSpacingUs=10000;start();run();assertBounded();
  assert(!absQualification->records[abs_pulse::During].attempted);
