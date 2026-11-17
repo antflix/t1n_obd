@@ -171,3 +171,15 @@ key OFF/ON before actuation and then checks connector condition, the fused
 optional-equipment-relay output feed, both fused B+ feeds and grounds. Its
 feed/ground checks use a 12-V test light. Do not invent motor-contact polarity
 or connector cavity numbers from that procedure.
+
+### Separately authorized test-light follow-up
+
+The user subsequently reported a test light on the module's positive motor
+contact, with the module's harness plugged in, and explicitly requested another
+test. One further pulse was run, without firmware changes or an automatic retry.
+Download/ON/OFF replies were again 7B 00 / 73 23 00 / 73 23 00. OFF transmission
+started 2,000 ms after ON; group-03 motor feedback remained 00 during and after,
+and the UART lease released after stopped feedback. Private evidence:
+`pulse-qualification-20261117-02-test-light.json`. Test-light brightness and
+the other lead's connection have not yet been reported; do not infer the output
+or ground condition from an assumed lamp hookup.
