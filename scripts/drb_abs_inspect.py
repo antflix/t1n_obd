@@ -9,6 +9,7 @@ import hashlib
 import json
 from pathlib import Path
 import struct
+import re
 
 EXE_SHA256 = 'be85cf4f9ed4db685942cad956bb8d5a84c91162bb0029ecf7d34bcd2d6e46ad'
 CBF_SHA256 = '3c9518b96ec61d6b43373147c7d13902b511214d6340cc94049ab4c303aa35fa'
@@ -54,6 +55,118 @@ def relay_actions(payload):
     return {'pairs': [{'command': payload[i], 'selector': payload[i+1]}
                       for i in (3, 5, 9, 11)],
             'wait_word': int.from_bytes(payload[7:9], 'little')}
+
+
+def module_inventory(read):
+    """Trace the pinned initializer's MOV pairs; no general x86 execution.
+
+    Category 1 alone is insufficient: J1979 also uses it for read-only PIDs.
+    Keep those out of the actuator candidate list rather than advertising them.
+    """
+    def u32(va):
+        return struct.unpack('<I', read(va, 4))[0]
+    def cstring(va):
+        result = bytearray()
+        for i in range(160):
+            value = read(va+i, 1)[0]
+            if not value:
+                return result.decode('ascii')
+            require(32 <= value <= 126, 'non-ASCII module/command label')
+            result.append(value)
+        raise ValueError('unterminated module/command label')
+
+    cursor = 0x43226C
+    modules = []
+    while read(cursor, 1) != b'\xc3':
+        require(cursor < 0x43232C, 'module initializer exceeded its known boundary')
+        start = cursor
+        first = read(cursor, 1)
+        if first == b'\xa1':  # MOV eax,[global]; MOV [slot],eax
+            pointer = u32(cursor+1)
+            require(read(cursor+5, 1) == b'\xa3', 'unrecognized initializer store')
+            slot = u32(cursor+6)
+            cursor += 10
+        else:  # MOV ecx/edx,[global]; MOV [slot],same register
+            op = read(cursor, 2)
+            require(op in (b'\x8b\x0d', b'\x8b\x15'), 'unrecognized initializer load')
+            pointer = u32(cursor+2)
+            require(read(cursor+6, 2) == b'\x89'+op[1:], 'initializer register mismatch')
+            slot = u32(cursor+8)
+            cursor += 12
+        require(0x5139DC <= slot < 0x5139DC+39*4 and (slot-0x5139DC) % 4 == 0,
+                'initializer does not target a module table slot')
+        module = (slot-0x5139DC)//4
+        base = u32(pointer)
+        count_function = u32(0x513B0C+module*4)
+        code = read(count_function, 6)
+        require(code[0] == 0xB8 and code[5] == 0xC3, 'module count is not a constant return')
+        count = struct.unpack_from('<I', code, 1)[0]
+        require(0 < count <= 600, 'unreasonable module record count')
+        labels = u32(0x513A74+module*4)
+        candidates = []
+        for i in range(count):
+            row = descriptor(read(base+i*30, 30))
+            if module == 22 or row['category'] != 1 or not row['variant_indices'] or row['command_id'] >= 0x8000:
+                continue
+            label_id = row['command_id'] & 0xFFF if row['command_id'] & 0x6000 else row['command_id']
+            candidates.append({
+                'label': cstring(u32(labels+label_id*4)), 'index': i,
+                'descriptor_va': f'0x{base+i*30:08x}', 'descriptor': row,
+                'classification': 'factory menu candidate; vehicle applicability and release unqualified',
+            })
+        modules.append({'module_index': module, 'label': cstring(u32(0x513BA4+module*4)),
+                        'record_count': count, 'descriptor_base_va': f'0x{base:08x}',
+                        'initializer_va': f'0x{start:08x}', 'candidates': candidates})
+    require(len(modules) == 17, 'initialized module count changed')
+    return {'source_sha256': EXE_SHA256, 'modules': modules,
+            'limitation': 'Generic menu candidates only. Procedural jobs outside these tables are catalogued separately. No commands are enabled.'}
+
+
+def capture_frames(data):
+    """Validate addresses, lengths and checksum; preserve skipped/noise bytes."""
+    frames = []
+    at = 0
+    while at+5 <= len(data):
+        fmt = data[at]
+        if fmt & 0xC0 != 0x80 or data[at+1:at+3] not in (b'\x34\xf3', b'\xf3\x34'):
+            at += 1
+            continue
+        length = fmt & 0x3F
+        header = 3
+        if not length:
+            length = data[at+3]
+            header = 4
+        end = at+header+length+1
+        if not length or end > len(data) or sum(data[at:end-1]) & 255 != data[end-1]:
+            at += 1
+            continue
+        frames.append({'offset': at, 'end': end, 'direction': 'TX' if data[at+1] == 0x34 else 'RX',
+                       'payload_hex': data[at+header:end-1].hex(' '), 'frame_hex': data[at:end].hex(' ')})
+        at = end
+    return frames
+
+
+def capture_audit(path, reference):
+    text = path.read_text()
+    data = bytes(int(n, 16) for n in re.findall(r'^uart-1: ([0-9A-Fa-f]{2})$', text, re.M))
+    require(hashlib.sha256(data).hexdigest() == 'ea592b32898f9227164ac575efed5c096e2216ebb43d5c6eb6ae387d731845ea',
+            'unsupported Autel transcript; review provenance before interpreting it')
+    frames = capture_frames(data)
+    require(len(frames) == 130, 'pinned transcript frame extraction changed')
+    downloads = []
+    for f in frames:
+        if f['direction'] != 'TX' or not f['payload_hex'].startswith('3b '):
+            continue
+        matches = [s['index'] for s in reference['services'] if s.get('request_hex') == f['payload_hex']]
+        downloads.append({'offset': f['offset'], 'payload_bytes': len(bytes.fromhex(f['payload_hex'])),
+                          'exact_cbf_service_matches': matches})
+    relevant = [f for f in frames if f['payload_hex'].split()[0] in ('31','32','33','71','72','73','7b','7f')]
+    return {'transcript_sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
+            'decoded_bytes_sha256': hashlib.sha256(data).hexdigest(), 'decoded_bytes': len(data),
+            'checksum_valid_frames': len(frames), 'skipped_bytes': len(data)-sum(f['end']-f['offset'] for f in frames),
+            'downloads': downloads, 'routine_transactions': relevant,
+            'scope': 'Autel coding/read-only session; no pump actuator download/start/stop captured',
+            'proves_pump_reply_format': False}
 
 
 def inspect(read, reference):
@@ -139,6 +252,7 @@ def inspect(read, reference):
                       'Verify release after communication loss and error/timeout paths.',
                       'Implement and bench-test bounded single-owner test controller before live actuation.'],
         'records': records,
+        'other_test_candidates': module_inventory(read),
     }
 
 
@@ -168,6 +282,10 @@ def main():
     parser.add_argument('--exe', type=Path, required=True)
     parser.add_argument('--reference', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--protocol-header', type=Path,
+                        help='Optionally verify an offline firmware protocol prototype; no deployment')
+    parser.add_argument('--autel-transcript', type=Path,
+                        help='Audit the pinned archived ABS transcript; never contacts a vehicle')
     args = parser.parse_args()
     reference = json.loads(args.reference.read_text())
     # The original source is archived in the private reference. Its identity is
@@ -176,9 +294,26 @@ def main():
     require(hashlib.sha256(base64.b64decode(reference['original_file_base64'])).hexdigest() == CBF_SHA256,
             'unsupported CBF source SHA256')
     report = inspect(read_executable(args.exe), reference)
+    if args.autel_transcript:
+        report['autel_capture'] = capture_audit(args.autel_transcript, reference)
+    report['prototype_vectors_verified'] = False
+    if args.protocol_header:
+        header = args.protocol_header.read_text()
+        def vector(name):
+            match = re.search(r'\b'+name+r'\[\]\s*=\s*\{([^}]+)\}', header)
+            require(match is not None, 'missing firmware vector '+name)
+            return bytes(int(n, 0) for n in re.findall(r'0x[0-9a-fA-F]+|\d+', match[1]))
+        require(vector('kDownload') == bytes.fromhex(reference['services'][8]['request_hex']),
+                'prototype routine does not match CBF and factory source')
+        for name, role in (('kOn','on'), ('kOff','off'), ('kStatus','status')):
+            require(vector(name) == bytes.fromhex(report[role]['packet']['payload_hex']),
+                    'prototype '+role+' vector differs from factory source')
+        report['prototype_vectors_verified'] = True
     args.output.write_text(json.dumps(report, indent=2)+'\n')
     print('Pinned source: 36 ABS records; exact 112-byte CBF download match; pump on/off/status bindings PASS')
     print('Offline evidence only; hardware_verified=false, actuation_ready=false')
+    if args.protocol_header:
+        print('Offline prototype download/on/off/status vectors match the pinned factory source')
 
 
 if __name__ == '__main__':

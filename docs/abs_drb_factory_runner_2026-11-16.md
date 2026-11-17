@@ -1,5 +1,10 @@
 # Factory DRB ABS pump implementation recovered — 2026-11-16
 
+Follow-up: [current pump information and qualification boundary](abs_test_information_2026-11-16.md)
+adds the actual Bosch `73` routine reply found in the archived capture and the
+63-byte encoder limit. [Other factory tests](factory_test_inventory_2026-11-16.md)
+records additional ABS procedures and module-specific candidates.
+
 ## Result and boundary
 
 The public manufacturer DRB emulator package contains a Sprinter executable

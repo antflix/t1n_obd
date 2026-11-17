@@ -59,6 +59,31 @@ class DrbLayoutTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 drb.relay_actions(value)
 
+    def test_capture_addresses_checksum_and_explicit_lengths(self):
+        tx=bytes.fromhex('80 34 f3 05 31 23 00 07 ff 06')
+        rx=bytes.fromhex('83 f3 34 73 23 00 40')
+        frames=drb.capture_frames(bytes.fromhex('00 55')+tx+rx)
+        self.assertEqual(len(frames),2)
+        self.assertEqual((frames[0]['offset'],frames[0]['direction']), (2,'TX'))
+        self.assertEqual(frames[0]['payload_hex'],'31 23 00 07 ff')
+        self.assertEqual(frames[1]['payload_hex'],'73 23 00')
+        self.assertEqual(frames[1]['direction'],'RX')
+        bad=bytearray(tx);bad[-1]^=1
+        self.assertEqual(len(drb.capture_frames(bad+rx)),1)
+        for short in (tx[:-1],rx[:-1],bytes.fromhex('80 34 f3 00')):
+            self.assertEqual(drb.capture_frames(short),[])
+
+    def test_valid_outer_frame_is_not_split_at_payload_header(self):
+        payload=bytes.fromhex('83 f3 34 73 23 00 40')
+        body=bytes([0x80,0x34,0xf3,len(payload)])+payload
+        frames=drb.capture_frames(body+bytes([sum(body)&255]))
+        self.assertEqual(len(frames),1)
+        self.assertEqual(frames[0]['payload_hex'],payload.hex(' '))
+
+    def test_unrecognized_module_initializer_is_not_guessed(self):
+        with self.assertRaisesRegex(ValueError,'initializer load'):
+            drb.module_inventory(lambda va,n: bytes([0x90])*n)
+
 
 if __name__ == '__main__':
     unittest.main()
