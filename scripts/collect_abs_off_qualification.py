@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 
 PROFILE='1.10.47-abs-off-qualification-r2'
 ENDPOINT='/api/abs/off-qualification'
-PULSE_PROFILE='1.10.47-abs-start-stop-test'
+PULSE_PROFILE='1.10.47-abs-manual-start-stop'
 PULSE_ENDPOINT='/api/abs/pulse-qualification'
 
 
@@ -41,21 +41,21 @@ def validate(data, pulse=False):
     return data
 
 
-def collect(base, run=False, confirmed=False, request=http_json, clock=time.monotonic, sleep=time.sleep, *, pulse=False, pulse_confirmed=False):
+def collect(base, run=False, confirmed=False, request=http_json, clock=time.monotonic, sleep=time.sleep, *, pulse=False):
     url=base.rstrip('/')+(PULSE_ENDPOINT if pulse else ENDPOINT)
     current=validate(request(url),pulse)
     evidence={'hostUtc':datetime.now(timezone.utc).isoformat(), 'postAttempted':False,
               'postReplyUnconfirmed':False,'errors':[], 'scanner':current}
     if run:
+        if pulse:
+            raise ValueError("Use the Start/Stop page for this manual profile; no automatic OFF timer exists")
         if not confirmed:
             raise ValueError('Explicit parked/key-on/engine-off/OBD confirmation required')
-        if pulse and not pulse_confirmed:
-            raise ValueError('Separate explicit authorization for one pump-ON/OFF pulse required')
         if current.get('ownsUart') or current['state']=='stop unconfirmed':
             raise ValueError('Existing qualification owns diagnostics; do not restart or release it automatically')
         evidence['postAttempted']=True
         try:
-            confirmation=b'confirm=parked-key-on-engine-off-one-pump-pulse' if pulse else b'confirm=parked-key-on-engine-off'
+            confirmation=b'confirm=parked-key-on-engine-off'
             result=request(url,'POST',confirmation)
             if result.get('queued') is not True or result.get('hasOnCommand') is not pulse:
                 raise ValueError('Start acknowledgment differs from the OFF-only contract')
@@ -87,13 +87,12 @@ def main():
     parser.add_argument('--output',type=Path,required=True)
     parser.add_argument('--run',action='store_true')
     parser.add_argument('--pulse',action='store_true',help='Select the separate pump-ON/OFF research profile; GET-only unless --run')
-    parser.add_argument('--confirm-one-two-second-pump-pulse',action='store_true')
     parser.add_argument('--confirm-parked-key-on-engine-off-obd-connected',action='store_true')
     args=parser.parse_args()
     if args.output.exists():
         raise SystemExit('Output already exists; choose a new evidence filename')
     evidence=collect(args.url,args.run,args.confirm_parked_key_on_engine_off_obd_connected,
-                     pulse=args.pulse,pulse_confirmed=args.confirm_one_two_second_pump_pulse)
+                     pulse=args.pulse)
     args.output.parent.mkdir(parents=True,exist_ok=True)
     args.output.write_text(json.dumps(evidence,indent=2)+'\n')
     print('Saved:',args.output)

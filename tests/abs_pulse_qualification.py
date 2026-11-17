@@ -31,55 +31,37 @@ program=prefix+r'''
 void pulseReset(Fault f=Normal,uint32_t now=1000){reset(f,now);missingOn=negativeOn=pendingOn=missingDuring=missingOff=pulseActive=false;onTransmit={};}
 size_t onCount(){return std::count_if(transmitted.begin(),transmitted.end(),[](const auto&p){return p[0]==0x31&&p[3]==255;});}
 size_t actualOffCount(){return std::count_if(transmitted.begin(),transmitted.end(),[](const auto&p){return p[0]==0x31&&p[3]==0;});}
-void assertBounded(){
- assert(onCount()==1&&actualOffCount()==1);
- assert(absQualification->records[abs_pulse::On].attempted&&absQualification->records[abs_off::Off].attempted);
- assert(absQualification->offTxAtMs-absQualification->onTxAtMs<=2001);
-}
+void beginHolding(){start();for(unsigned i=0;i<5;i++)absQualificationTick();assert(absQualificationHolding()&&onCount()==1&&actualOffCount()==0);}
+void stop(){web.handlers[{"/api/abs/pulse-qualification/stop",HTTP_POST}]();absQualificationTick();}
 int main(){
  absQualificationRoutes();pulseReset();
- assert(web.handlers.count({"/api/abs/pulse-qualification",HTTP_POST}));
- assert(!web.handlers.count({"/api/abs/off-qualification",HTTP_POST}));
  web.handlers[{"/api/abs/pulse-qualification",HTTP_GET}]();assert(transmitted.empty());
  web.args["confirm"]="parked-key-on-engine-off";absQualificationStart();assert(web.status==400&&transmitted.empty());
  for(uint32_t now:{1000U,0xffffff00U}){
-  pulseReset(Normal,now);start();run();assertBounded();assert(absQualification->state==AQ_DONE&&!absQualificationOwnsUart());
-  assert(abs_off::feedback(absQualification->records[abs_pulse::During])==1);
+  pulseReset(Normal,now);beginHolding();auto sent=transmitted.size();
+  for(unsigned i=0;i<60;i++){ticks+=1000;absQualificationTick();}
+  assert(absQualificationHolding()&&absQualificationOwnsUart()&&transmitted.size()==sent&&actualOffCount()==0);
+  web.requestPath="/abs-pulse-qualification";bool opened=false;web.middleware(web,[&]{opened=true;return true;});assert(opened);
+  web.requestPath="/api/history/data";bool entered=false;web.middleware(web,[&]{entered=true;return true;});assert(!entered&&web.status==409);
+  stop();assert(onCount()==1&&actualOffCount()==1&&!absQualificationOwnsUart()&&absQualification->state==AQ_DONE);
+  assert(absQualification->offTxAtMs-absQualification->onTxAtMs>=60000);
  }
  absQualificationStatus();const std::string pulseJson=web.body;
- pulseReset();web.handlers[{"/api/abs/pulse-qualification/stop",HTTP_POST}]();assert(web.status==200&&transmitted.empty());
- pulseReset();start();for(unsigned i=0;i<5;i++)absQualificationTick();assert(absQualificationHolding());
- web.requestPath="/api/history/data";bool nextCalled=false;web.middleware(web,[&]{nextCalled=true;return true;});assert(!nextCalled&&web.status==409);
- web.handlers[{"/api/abs/pulse-qualification/stop",HTTP_POST}]();assert(web.status==202);
- absQualificationTick();assertBounded();assert(absQualification->offTxAtMs-absQualification->onTxAtMs<2000&&!absQualificationOwnsUart());
- pulseReset();start();absQualificationTick();web.handlers[{"/api/abs/pulse-qualification/stop",HTTP_POST}]();absQualificationTick();assert(onCount()==0&&!absQualificationOwnsUart());
- pulseReset();start();for(unsigned i=0;i<5;i++)absQualificationTick();ticks=absQualification->onTxAtMs+2000;
- web.requestPath="/api/history/data";nextCalled=false;web.middleware(web,[&]{nextCalled=true;return true;});assert(nextCalled&&!absQualificationOwnsUart());assertBounded();
+ pulseReset();stop();assert(web.status==200&&transmitted.empty());
+ pulseReset();start();absQualificationTick();stop();assert(onCount()==0&&!absQualificationOwnsUart());
  for(Fault f:{MissingDownload,BadDownloadCrc,Moving,Running,InitialOn,OverflowBefore}){
   pulseReset(f);start();run();assert(onCount()==0&&actualOffCount()==0&&!absQualificationOwnsUart());
  }
  for(int mode=0;mode<3;mode++){
-  pulseReset();missingOn=mode==0;negativeOn=mode==1;pendingOn=mode==2;start();run();assertBounded();
-  assert(absQualification->state==AQ_FAILED&&!absQualificationOwnsUart());
-  assert(!absQualification->records[abs_pulse::During].attempted);
+  pulseReset();missingOn=mode==0;negativeOn=mode==1;pendingOn=mode==2;start();run();
+  assert(onCount()==1&&actualOffCount()==1&&absQualification->state==AQ_FAILED&&!absQualificationOwnsUart());
  }
- pulseReset();missingDuring=true;start();run();assertBounded();assert(absQualification->state==AQ_DONE);
- pulseReset();missingOff=true;start();run();assertBounded();assert(absQualification->state==AQ_FAILED&&!absQualificationOwnsUart());
- pulseReset(FinalOn);missingOff=true;start();run();assertBounded();assert(absQualification->state==AQ_ATTENTION&&absQualificationOwnsUart());
- // Worst allowed P3/byte timing skips optional feedback rather than delaying OFF.
- pulseReset();cfg.p3MinMs=250;cfg.byteSpacingUs=10000;start();run();assertBounded();
- assert(!absQualification->records[abs_pulse::During].attempted);
  for(Fault f:{PendingOff,FinalOn,UnknownFinal,MissingFinal}){
-  pulseReset(f);start();run();assertBounded();assert(absQualification->state==AQ_ATTENTION&&absQualificationOwnsUart());
-  web.handlers[{"/api/abs/pulse-qualification/cancel",HTTP_POST}]();assert(web.status==409&&absQualificationOwnsUart());
-  assert(absQualificationRejectUpdate()&&web.status==409&&absQualificationOwnsUart());
+  pulseReset(f);beginHolding();stop();assert(absQualification->state==AQ_ATTENTION&&absQualificationOwnsUart());
+  assert(absQualificationRejectUpdate()&&web.status==409);
  }
- pulseReset(FinalOn);start();run();assert(absQualificationOwnsUart());fault=Normal;
- web.handlers[{"/api/abs/pulse-qualification/stop",HTTP_POST}]();absQualificationTick();
- assert(onCount()==1&&actualOffCount()==2&&!absQualificationOwnsUart());
- pulseReset();start();for(unsigned i=0;i<4;i++)absQualificationTick();
- absQualification->cancel=true;absQualificationTick();assert(onCount()==0&&!absQualificationOwnsUart());
- pulseReset();onTransmit=[]{absQualification->cancel=true;};start();run();assertBounded();assert(!absQualificationOwnsUart());
+ pulseReset(FinalOn);beginHolding();stop();fault=Normal;stop();assert(onCount()==1&&actualOffCount()==2&&!absQualificationOwnsUart());
+ pulseReset();missingOff=true;beginHolding();stop();assert(absQualification->state==AQ_FAILED&&!absQualificationOwnsUart());
  std::cout<<pulseJson<<"\nPAGE\n";absQualificationPage();std::cout<<web.body;
 }
 '''
@@ -106,7 +88,6 @@ vm.runInNewContext(js,context);
  assert(!elements.parked.checked);elements.cancel.onclick();await new Promise(setImmediate);assert.equal(calls[2].path,'/api/abs/pulse-qualification/stop');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 ''',str(page_file)],check=True)
-    assert data['hasOnCommand'] is True and len(data['records'])==8
+    assert data['hasOnCommand'] is True and len(data['records'])==7
     assert data['records'][6]['payload']=='73 23 00'
-    assert data['records'][7]['payload']=='6A 03 00 00 FF 00 FF'
-    print('Actual Start/Stop controller: no ON without prerequisites; one ON; OFF <=2 s; no TX/RX debug allocation; lost/negative/pending ON still sends OFF; optional feedback deadline; final-stop lease; cancellation; clock wrap PASS')
+    print('Manual Start/Stop controller: no timed OFF or extra ECU requests during a 60-second wait; Stop verified;  no ON without prerequisites; one ON; explicit Stop; no TX/RX debug allocation; lost/negative/pending ON still sends OFF;  final-stop lease; cancellation; clock wrap PASS')

@@ -9,7 +9,7 @@ static constexpr uint8_t absQualificationRecordCount=abs_pulse::Count;
 #define ABS_QUAL_CANCEL "Stop"
 #define ABS_QUAL_STOP_PATH "/stop"
 #define ABS_QUAL_TITLE "ABS pump test"
-#define ABS_QUAL_DESCRIPTION "Start sends the pump-ON request. Stop sends OFF. The scanner also requests OFF automatically after two seconds. The ECU may stop the output sooner. Observe the test light or pump; disconnect its supply if physical stop is unconfirmed."
+#define ABS_QUAL_DESCRIPTION "Start sends ON once. Stop sends OFF. There is no timed automatic OFF. The ECU may stop its output independently. Keep this page available and observe the test light or pump."
 #define ABS_QUAL_BUTTON "Start"
 #define ABS_QUAL_CONFIRM "parked-key-on-engine-off-one-pump-pulse"
 #else
@@ -44,7 +44,7 @@ bool absQualificationHolding(){return absQualification&&absQualification->pulseH
 bool absQualificationNeedsPriority(){
 #ifdef T1N_ABS_PULSE_QUALIFICATION
   return absQualification&&(absQualification->stopRequested||(absQualification->pulseHolding&&
-    (absQualification->cancel||millis()-absQualification->onTxAtMs>=abs_pulse::kOffDueMs)));
+    absQualification->cancel));
 #else
   return false;
 #endif
@@ -72,14 +72,12 @@ void absQualificationFinish(bool okay,const char*message,bool attention=false){
 const char* absQualificationStepName(uint8_t step){
 #ifdef T1N_ABS_PULSE_QUALIFICATION
   if(step==abs_pulse::On)return "pump ON";
-  if(step==abs_pulse::During)return "feedback during pulse";
 #endif
   return abs_off::stepName(step);
 }
 const uint8_t* absQualificationRequest(uint8_t step,size_t&size){
 #ifdef T1N_ABS_PULSE_QUALIFICATION
   if(step==abs_pulse::On){size=sizeof(abs_pulse::kOn);return abs_pulse::kOn;}
-  if(step==abs_pulse::During)return abs_off::request(abs_off::Before,size);
 #endif
   return abs_off::request(step,size);
 }
@@ -88,7 +86,6 @@ void absQualificationExchange(uint8_t step){
   uint8_t parseStep=step;
 #ifdef T1N_ABS_PULSE_QUALIFICATION
   if(step==abs_pulse::On)parseStep=abs_off::Off;
-  if(step==abs_pulse::During)parseStep=abs_off::Before;
 #endif
   uint8_t tx[117];size_t size=abs_off::frame(parseStep,tx,sizeof(tx));
 #ifdef T1N_ABS_PULSE_QUALIFICATION
@@ -125,7 +122,7 @@ void absQualificationExchange(uint8_t step){
   abs_off::expire(record);record.elapsedMs=millis()-started;
   absQualification->finishedAt[step]=millis();
   #ifdef T1N_ABS_PULSE_QUALIFICATION
-  if(step!=abs_pulse::On&&step!=abs_pulse::During&&step!=abs_off::Off)
+  if(step!=abs_pulse::On&&step!=abs_off::Off)
 #endif
   {lastTxHex=bytesHex(tx,size);lastRxHex=bytesHex(record.raw,record.length);}
   if(record.outcome==abs_off::Observed){lastGoodTrafficMs=millis();keepaliveMisses=0;}
@@ -137,7 +134,6 @@ bool absQualificationRoutineAcknowledged(const abs_off::Record&r){
   return r.outcome==abs_off::Observed&&r.size==3&&r.payload[0]==0x73&&r.payload[1]==0x23&&r.payload[2]==0;
 }
 void absQualificationEndPulse(){
-  bool manual=absQualification->cancel||absQualification->stopRequested;
   absQualification->pulseHolding=false;absQualification->stopRequested=false;
   // ON is never retried. Stop always sends the same verified OFF request.
   absQualificationExchange(abs_off::Off);
@@ -150,8 +146,7 @@ void absQualificationEndPulse(){
   }
   bool okay=absQualificationRoutineAcknowledged(absQualification->records[abs_pulse::On])&&
     absQualificationRoutineAcknowledged(absQualification->records[abs_off::Off]);
-  absQualificationFinish(okay,okay?(manual?"Stop acknowledged; ECU reports stopped. Verify the test light/pump is off":
-    "Automatic OFF acknowledged; ECU reports stopped. Verify the test light/pump is off"):
+  absQualificationFinish(okay,okay?"Stop acknowledged; ECU reports stopped. Verify the test light/pump is off":
     "ECU reports stopped, but a command reply was not recognized. No ON retry was sent");
 }
 void absQualificationPulse(){
@@ -161,7 +156,7 @@ void absQualificationPulse(){
   }
   absQualification->pulseHolding=true;
   snprintf(absQualification->message,sizeof(absQualification->message),
-    "Start acknowledged. Watch the test light; press Stop. Automatic OFF requested after two seconds");
+    "Start acknowledged. Press Stop to send OFF. No timed automatic OFF");
 }
 void absQualificationStop(){
   if(!absQualificationAvailable())return;
@@ -177,11 +172,6 @@ void absQualificationTick(){
   if(absQualification->stopRequested){absQualificationEndPulse();return;}
   if(absQualification->pulseHolding){
     if(absQualificationNeedsPriority()){absQualificationEndPulse();return;}
-    uint32_t budget=abs_off::kReplyTimeoutMs+2*cfg.p3MinMs+(7*cfg.byteSpacingUs+999)/1000+12;
-    if(!absQualification->records[abs_pulse::During].attempted&&
-       millis()-absQualification->onTxAtMs+budget<abs_pulse::kOffDueMs){
-      absQualificationExchange(abs_pulse::During);
-    }
     return;
   }
 #endif
@@ -325,8 +315,8 @@ void absQualificationRoutes(){
   // Standard WebServer middleware: defer large/SD responses during the brief ON window.
   web.addMiddleware([](WebServer&server,Middleware::Callback next){
     if(absQualificationNeedsPriority())absQualificationTick();
-    if(absQualificationHolding()&&server.uri()!=ABS_QUAL_PATH&&server.uri()!=ABS_QUAL_PATH "/stop"&&server.uri()!=ABS_QUAL_PATH "/cancel"){
-      server.send(409,"application/json","{\"error\":\"Pump test active; press Stop or wait for automatic OFF\"}");return true;
+    if(absQualificationHolding()&&server.uri()!=ABS_QUAL_PATH&&server.uri()!=ABS_QUAL_PATH "/stop"&&server.uri()!=ABS_QUAL_PATH "/cancel"&&server.uri()!=ABS_QUAL_PAGE&&server.uri()!="/t1n-ui.css"){
+      server.send(409,"application/json","{\"error\":\"Pump test active; press Stop to end the test\"}");return true;
     }
     return next();
   });
