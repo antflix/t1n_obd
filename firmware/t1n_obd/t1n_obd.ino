@@ -27,8 +27,14 @@
 
 #include "sketch_types.h"
 #include "bounded_json.h"
+#if defined(T1N_ABS_PULSE_QUALIFICATION) && !defined(T1N_ABS_OFF_QUALIFICATION)
+#error "Pump pulse research profile requires the qualification controller"
+#endif
 #ifdef T1N_ABS_OFF_QUALIFICATION
 #include "abs_off_qualification.h"
+#ifdef T1N_ABS_PULSE_QUALIFICATION
+#include "abs_pump_pulse.h"
+#endif
 bool absQualificationOwnsUart();
 void absQualificationTick();
 void absQualificationRoutes();
@@ -62,7 +68,9 @@ int RX_PIN = 14;
 static const bool TX_DRIVE_LOW_HIGH = false; // TLIN1027 TXD LOW drives dominant
 static const bool RX_HIGH_MEANS_K_HIGH = true;
 
-#ifdef T1N_ABS_OFF_QUALIFICATION
+#ifdef T1N_ABS_PULSE_QUALIFICATION
+static const char* FIRMWARE_VERSION = "1.10.47-abs-pulse-qualification";
+#elif defined(T1N_ABS_OFF_QUALIFICATION)
 static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification-r2";
 #else
 static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";

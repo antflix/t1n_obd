@@ -288,6 +288,7 @@ def main():
                         help='Audit the pinned archived ABS transcript; never contacts a vehicle')
     parser.add_argument('--off-qualification-header', type=Path,
                         help='Verify the experimental OFF-only collector vectors')
+    parser.add_argument("--pulse-qualification-header",type=Path,help="Verify the additional fixed research ON vector against the factory source")
     args = parser.parse_args()
     reference = json.loads(args.reference.read_text())
     # The original source is archived in the private reference. Its identity is
@@ -324,6 +325,14 @@ def main():
             require(off_vector(name) == bytes.fromhex(report[role]['packet']['payload_hex']),
                     'OFF-only '+role+' vector differs from factory source')
         report['off_qualification_vectors_verified'] = True
+    if args.pulse_qualification_header:
+        require(args.off_qualification_header is not None, 'Pulse audit also requires the complete OFF/download vector audit')
+        header=args.pulse_qualification_header.read_text()
+        match=re.search(r'\bkOn\[\]\s*=\s*\{([^}]+)\}',header)
+        require(match is not None,'missing pulse ON vector')
+        on=bytes(int(n,0) for n in re.findall(r'0x[0-9a-fA-F]+|\d+',match[1]))
+        require(on==bytes.fromhex(report['on']['packet']['payload_hex']),'Pulse ON differs from factory source')
+        report['pulse_qualification_on_vector_verified']=True
     args.output.write_text(json.dumps(report, indent=2)+'\n')
     print('Pinned source: 36 ABS records; exact 112-byte CBF download match; pump on/off/status bindings PASS')
     print('Offline evidence only; hardware_verified=false, actuation_ready=false')

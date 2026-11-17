@@ -157,15 +157,18 @@ int main(){
  std::cout<<normalJson<<"\n"<<negativeJson<<"\n";
 }
 '''
-with tempfile.TemporaryDirectory(prefix='t1n-abs-off-') as folder:
-    cpp=Path(folder)/'qualification.cpp';binary=Path(folder)/'qualification';cpp.write_text(program)
-    subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation',
-                    '-I'+str(ROOT/'tests/fakes'),'-I'+str(ROOT/'firmware/t1n_obd'),str(cpp),'-o',str(binary)],check=True)
-    result=subprocess.run([str(binary)],capture_output=True,text=True,check=True)
-    normal,negative=[json.loads(line) for line in result.stdout.splitlines()]
-    assert normal['state']=='captured' and normal['hasOnCommand'] is False
-    assert normal['records'][4]['payload']=='73 23 00'
-    assert negative['state']=='failed' and negative['records'][4]['nrc']==0
-    assert all(row['attempted'] for row in normal['records'])
-    assert not normal['ownsUart'] and not negative['ownsUart']
-    print('OFF-only production collector: fixed request plan, real parser, pending/no resend, malformed/lost replies, safety gates, ownership, cancel, wrap, explicit unconfirmed stop and bounded JSON PASS')
+def check_off():
+    with tempfile.TemporaryDirectory(prefix='t1n-abs-off-') as folder:
+        cpp=Path(folder)/'qualification.cpp';binary=Path(folder)/'qualification';cpp.write_text(program)
+        subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation',
+                        '-I'+str(ROOT/'tests/fakes'),'-I'+str(ROOT/'firmware/t1n_obd'),str(cpp),'-o',str(binary)],check=True)
+        result=subprocess.run([str(binary)],capture_output=True,text=True,check=True)
+        normal,negative=[json.loads(line) for line in result.stdout.splitlines()]
+        assert normal['state']=='captured' and normal['hasOnCommand'] is False
+        assert normal['records'][4]['payload']=='73 23 00'
+        assert negative['state']=='failed' and negative['records'][4]['nrc']==0
+        assert all(row['attempted'] for row in normal['records'])
+        assert not normal['ownsUart'] and not negative['ownsUart']
+        print('OFF-only production collector: fixed request plan, real parser, pending/no resend, malformed/lost replies, safety gates, ownership, cancel, wrap, explicit unconfirmed stop and bounded JSON PASS')
+
+if __name__=='__main__':check_off()
