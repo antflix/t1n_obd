@@ -16,6 +16,15 @@ feedback on the identified controller. No ON request was sent. The unverified
 items below now apply to ON operation/physical pump motion and communication-loss
 release; the download/OFF-specific reply gap has been resolved.
 
+Later 2026-11-17: the separately authorized single ON/OFF trial also received
+**73 23 00** for ON, and transmitted OFF exactly 2,000 ms after ON. The operator
+heard only a weak attempt, and group-03 feedback stayed stopped before/during/
+after. The operator explicitly confirmed quiet/stopped afterward; CR2 logging
+resumed. See [the complete trial result](abs_pump_trial_2026-11-17.md).
+The factory command/reply path is established; healthy pump performance and
+release after communication loss are not established. No repeat actuation is
+authorized while the user removes/probes the electronic module.
+
 ## Source-backed test contract
 
 | Item | Information established | Evidence |

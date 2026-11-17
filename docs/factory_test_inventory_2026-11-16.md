@@ -9,6 +9,13 @@ request were acknowledged on this van, with fresh stopped feedback afterward.
 No pump ON or other actuation test was run. See
 [the complete recorded results](abs_off_qualification_2026-11-17.md).
 
+A later, separately authorized single pump ON/OFF trial acknowledged both
+requests, with OFF transmitted after 2,000 ms. The operator heard a weak attempt
+and confirmed physical stop; feedback stayed stopped throughout. This qualifies
+the command/reply path, not healthy pump operation. Details and the next
+electrical-measurement boundary are in [the trial result](abs_pump_trial_2026-11-17.md).
+No other listed actuator test was executed or enabled.
+
 The repeatable inspector follows initialization at VA `0x43226C` and its actual
 module pointer assignments, then reads each module's declared descriptor count
 and label table. It found **17 initialized module tables and 43 variant-specific

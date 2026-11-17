@@ -1,13 +1,14 @@
-# Single-pulse ABS qualification — prepared offline
+# Single-pulse ABS qualification — authorized vehicle result
 
 The preceding [OFF-only vehicle exchange](abs_off_qualification_2026-11-17.md)
 verified the exact 112-byte download (`7B 00`), OFF reply (`73 23 00`) and fresh
 stopped feedback. It did not prove that an energized pump can be stopped, that
 the motor physically runs, or that communication loss releases the output.
 
-This next profile is prepared for a separately authorized supervised trial.
-It has not been installed or run. The installed OFF-only r2 image contains no
-ON command. The normal dashboard pump button remains disabled.
+This profile was prepared offline, then installed and run once after the user
+explicitly confirmed readiness and authorized the pump test. The preceding
+OFF-only r2 build was replaced by the isolated pulse profile. The normal
+dashboard pump button remains disabled; this is not a general actuator release.
 
 ## Exact operation
 
@@ -117,5 +118,56 @@ Arduino CLI 1.5.1 / ESP32 core 3.3.12 compiled the isolated pulse profile.
 The final application is 1404944 bytes, below the 1,966,080-byte OTA slot.
 Esptool validated the ESP32 checksum and embedded validation hash. SHA256:
 `223c3e102a3f40caeb3de21d981f86799cfe1e794b2f3e399592c4423741e6c1`. The normal-profile 1.10.47 rollback image and
-verified OFF-only r2 image are retained privately. This pulse image has not
-been installed or operated; current ON authorization is still required.
+verified OFF-only r2 image are retained privately. Installation returned HTTP
+200 and the actual API version/profile was verified idle before the single start.
+
+## Actual authorized trial
+
+After the setup procedure (parked, ignition ON, engine stopped, OBD connected),
+the user said **"Ready run the pump test"**. The host sent one explicit start.
+There was no POST retry, repeated pulse, fault clear, reset or valve actuation.
+
+| Evidence | Actual result |
+| --- | --- |
+| Controller identity | 00 04 46 64 89, existing KM20 gate |
+| Initial wheel/RPM prerequisites | All wheel values 0017 within stationary deadband; engine RPM zero |
+| Actuator download acknowledgment | 7B 00 |
+| ON acknowledgment | 73 23 00 |
+| First ON transmit uptime | 36,911 ms |
+| First OFF transmit uptime | 38,911 ms |
+| Actual ON-to-OFF transmit interval | **2,000 ms** |
+| OFF acknowledgment | 73 23 00 |
+| Group-03 feedback before/during/after | Pump feedback byte 6 = **00 in all three** |
+| Operator observation | Thought the pump tried to kick on; much weaker than when powering the pump directly |
+| Physical stop confirmation | User explicitly confirmed **quiet and stopped** |
+| Post-trial scanner | CR2 connected=1, polling=1, busy=0, no error; 79,492 bytes free heap |
+
+Each of the eight stored transactions was independently checked against its
+complete echoed request and one correctly addressed/checksum-valid reply.
+Private raw evidence: `dist/abs-pump-guide/research/pulse-qualification-20261117-01.json`;
+operator observations are preserved in the adjacent `...-01-observation.json`.
+The ECU's stopped feedback allowed the lease to release; the operator then
+independently confirmed physical stop. Automatic ABS visits remain disabled.
+
+This establishes the factory download/ON/OFF request and reply path on the van
+and measures the host OFF scheduling. It does **not** establish healthy motor
+operation: the operator heard only a weak attempt and feedback never indicated
+running. Do not turn the word "captured" into an all-clear, diagnose a failed
+motor from the acknowledgment, or claim that OFF was proven to stop a normally
+running motor. Supply/ground/driver/contact behavior remains to be measured.
+Release after communication failure was not tested or established.
+
+The user next planned to separate the electronic module and measure the large
+contacts between it and the pump motor. No further ABS test commands are
+authorized while that work is underway. Ignition must be OFF before disconnecting
+the module. These motor contacts differ from the module's battery supply pins:
+key ON alone is not a useful test of a commanded motor output. Measure across
+the pair during an explicitly authorized command, without assuming either pin
+is ground. A no-load voltage reading cannot establish available motor current;
+loaded voltage and supply/ground voltage-drop checks are more conclusive.
+
+Factory context: the 2003 chassis manual, printed pp. 37–39, PUMP MOTOR, uses
+key OFF/ON before actuation and then checks connector condition, the fused
+optional-equipment-relay output feed, both fused B+ feeds and grounds. Its
+feed/ground checks use a 12-V test light. Do not invent motor-contact polarity
+or connector cavity numbers from that procedure.
