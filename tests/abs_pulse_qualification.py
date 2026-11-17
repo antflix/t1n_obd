@@ -25,6 +25,7 @@ prefix=prefix.replace('std::vector<uint8_t>reply;','''std::vector<uint8_t>reply;
  if(step==abs_off::Off){pulseActive=false;if(missingOff)return;}
 ''')
 prefix=prefix.replace('[](const auto&p){return p[0]==0x31;});\n  if(!final', '[](const auto&p){return p[0]==0x31&&p[3]==0;});\n  if(pulseActive){if(missingDuring)return;enqueue(rxFrame({0x6a,3,0,0,0xff,0,0xff}));return;}\n  if(!final')
+prefix=prefix.replace('i<10&&absQualification->state==AQ_RUNNING;i++)absQualificationTick();','i<4000&&absQualification->state==AQ_RUNNING;i++){absQualificationTick();delay(1);}')
 prefix='#define T1N_ABS_PULSE_QUALIFICATION\n#include "abs_pump_pulse.h"\n'+prefix
 program=prefix+r'''
 void pulseReset(Fault f=Normal,uint32_t now=1000){reset(f,now);missingOn=negativeOn=pendingOn=missingDuring=missingOff=pulseActive=false;onTransmit={};}
@@ -46,6 +47,14 @@ int main(){
   assert(abs_off::feedback(absQualification->records[abs_pulse::During])==1);
  }
  absQualificationStatus();const std::string pulseJson=web.body;
+ pulseReset();web.handlers[{"/api/abs/pulse-qualification/stop",HTTP_POST}]();assert(web.status==200&&transmitted.empty());
+ pulseReset();start();for(unsigned i=0;i<5;i++)absQualificationTick();assert(absQualificationHolding());
+ web.requestPath="/api/history/data";bool nextCalled=false;web.middleware(web,[&]{nextCalled=true;return true;});assert(!nextCalled&&web.status==409);
+ web.handlers[{"/api/abs/pulse-qualification/stop",HTTP_POST}]();assert(web.status==202);
+ absQualificationTick();assertBounded();assert(absQualification->offTxAtMs-absQualification->onTxAtMs<2000&&!absQualificationOwnsUart());
+ pulseReset();start();absQualificationTick();web.handlers[{"/api/abs/pulse-qualification/stop",HTTP_POST}]();absQualificationTick();assert(onCount()==0&&!absQualificationOwnsUart());
+ pulseReset();start();for(unsigned i=0;i<5;i++)absQualificationTick();ticks=absQualification->onTxAtMs+2000;
+ web.requestPath="/api/history/data";nextCalled=false;web.middleware(web,[&]{nextCalled=true;return true;});assert(nextCalled&&!absQualificationOwnsUart());assertBounded();
  for(Fault f:{MissingDownload,BadDownloadCrc,Moving,Running,InitialOn,OverflowBefore}){
   pulseReset(f);start();run();assert(onCount()==0&&actualOffCount()==0&&!absQualificationOwnsUart());
  }
@@ -65,6 +74,9 @@ int main(){
   web.handlers[{"/api/abs/pulse-qualification/cancel",HTTP_POST}]();assert(web.status==409&&absQualificationOwnsUart());
   assert(absQualificationRejectUpdate()&&web.status==409&&absQualificationOwnsUart());
  }
+ pulseReset(FinalOn);start();run();assert(absQualificationOwnsUart());fault=Normal;
+ web.handlers[{"/api/abs/pulse-qualification/stop",HTTP_POST}]();absQualificationTick();
+ assert(onCount()==1&&actualOffCount()==2&&!absQualificationOwnsUart());
  pulseReset();start();for(unsigned i=0;i<4;i++)absQualificationTick();
  absQualification->cancel=true;absQualificationTick();assert(onCount()==0&&!absQualificationOwnsUart());
  pulseReset();onTransmit=[]{absQualification->cancel=true;};start();run();assertBounded();assert(!absQualificationOwnsUart());
@@ -82,7 +94,7 @@ with tempfile.TemporaryDirectory(prefix='t1n-abs-pulse-') as folder:
     subprocess.run(['node','-e',r'''
 const vm=require('vm'),fs=require('fs'),assert=require('assert');
 const html=fs.readFileSync(process.argv[1],'utf8'),js=html.match(/<script>([\s\S]*?)<\/script>/)[1];
-assert(html.includes('Run one pump pulse'));
+assert(html.includes('>Start</button>')||html.includes(' Start</button>'));assert(html.includes('Stop</button>'));
 const calls=[],elements={};
 const context={document:{getElementById:id=>elements[id]??={checked:false,textContent:''}},
  fetch:async(path,opts={})=>{calls.push({path,opts});return {ok:true,json:async()=>({state:'idle',message:'',ownsUart:false})};},
@@ -91,10 +103,10 @@ vm.runInNewContext(js,context);
 (async()=>{await new Promise(setImmediate);assert.equal(calls.length,1);assert.equal(calls[0].path,'/api/abs/pulse-qualification');assert(!calls[0].opts.method);
  elements.start.onclick();assert.equal(calls.length,1);elements.parked.checked=true;elements.start.onclick();await new Promise(setImmediate);
  assert.equal(calls.length,2);assert.equal(calls[1].opts.method,'POST');assert.equal(calls[1].opts.body,'confirm=parked-key-on-engine-off-one-pump-pulse');
- assert(!elements.parked.checked);
+ assert(!elements.parked.checked);elements.cancel.onclick();await new Promise(setImmediate);assert.equal(calls[2].path,'/api/abs/pulse-qualification/stop');
 })().catch(e=>{console.error(e);process.exitCode=1;});
 ''',str(page_file)],check=True)
     assert data['hasOnCommand'] is True and len(data['records'])==8
     assert data['records'][6]['payload']=='73 23 00'
     assert data['records'][7]['payload']=='6A 03 00 00 FF 00 FF'
-    print('Actual pulse controller: no ON without prerequisites; one ON; OFF <=2 s; no TX/RX debug allocation; lost/negative/pending ON still sends OFF; optional feedback deadline; final-stop lease; cancellation; clock wrap PASS')
+    print('Actual Start/Stop controller: no ON without prerequisites; one ON; OFF <=2 s; no TX/RX debug allocation; lost/negative/pending ON still sends OFF; optional feedback deadline; final-stop lease; cancellation; clock wrap PASS')

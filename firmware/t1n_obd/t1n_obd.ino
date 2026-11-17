@@ -37,6 +37,8 @@
 #endif
 bool absQualificationOwnsUart();
 void absQualificationTick();
+bool absQualificationHolding();
+bool absQualificationNeedsPriority();
 void absQualificationRoutes();
 #endif
 #include <WiFi.h>
@@ -69,7 +71,7 @@ static const bool TX_DRIVE_LOW_HIGH = false; // TLIN1027 TXD LOW drives dominant
 static const bool RX_HIGH_MEANS_K_HIGH = true;
 
 #ifdef T1N_ABS_PULSE_QUALIFICATION
-static const char* FIRMWARE_VERSION = "1.10.47-abs-pulse-qualification";
+static const char* FIRMWARE_VERSION = "1.10.47-abs-start-stop-test";
 #elif defined(T1N_ABS_OFF_QUALIFICATION)
 static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification-r2";
 #else

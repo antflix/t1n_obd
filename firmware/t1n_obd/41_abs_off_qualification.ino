@@ -6,10 +6,11 @@ static constexpr uint8_t absQualificationRecordCount=abs_pulse::Count;
 #define ABS_QUAL_HAS_ON "true"
 #define ABS_QUAL_PATH "/api/abs/pulse-qualification"
 #define ABS_QUAL_PAGE "/abs-pulse-qualification"
-#define ABS_QUAL_CANCEL "Cancel before pulse"
-#define ABS_QUAL_TITLE "ABS pump pulse qualification"
-#define ABS_QUAL_DESCRIPTION "Runs one factory pump-ON request and schedules OFF within two seconds of the ON transmission. This is a host-timed request, not a guaranteed physical run duration. Observe the pump; be ready to disconnect its supply if stop is unconfirmed."
-#define ABS_QUAL_BUTTON "Run one pump pulse"
+#define ABS_QUAL_CANCEL "Stop"
+#define ABS_QUAL_STOP_PATH "/stop"
+#define ABS_QUAL_TITLE "ABS pump test"
+#define ABS_QUAL_DESCRIPTION "Start sends the pump-ON request. Stop sends OFF. The scanner also requests OFF automatically after two seconds. The ECU may stop the output sooner. Observe the test light or pump; disconnect its supply if physical stop is unconfirmed."
+#define ABS_QUAL_BUTTON "Start"
 #define ABS_QUAL_CONFIRM "parked-key-on-engine-off-one-pump-pulse"
 #else
 static constexpr uint8_t absQualificationRecordCount=abs_off::Count;
@@ -17,17 +18,19 @@ static constexpr uint8_t absQualificationRecordCount=abs_off::Count;
 #define ABS_QUAL_PATH "/api/abs/off-qualification"
 #define ABS_QUAL_PAGE "/abs-off-qualification"
 #define ABS_QUAL_CANCEL "Cancel collection"
+#define ABS_QUAL_STOP_PATH "/cancel"
 #define ABS_QUAL_TITLE "ABS OFF-only qualification"
 #define ABS_QUAL_DESCRIPTION "Records the factory routine replies. This profile has no pump-ON command."
 #define ABS_QUAL_BUTTON "Collect OFF-only replies"
 #define ABS_QUAL_CONFIRM "parked-key-on-engine-off"
 #endif
+bool absQualificationAvailable();
 enum AbsQualificationState { AQ_IDLE, AQ_RUNNING, AQ_DONE, AQ_FAILED, AQ_ATTENTION };
 struct AbsQualification {
   AbsQualificationState state=AQ_IDLE;
   uint8_t index=0;
   uint32_t startedMs=0,onTxAtMs=0,offTxAtMs=0;
-  bool cancel=false;
+  bool cancel=false,pulseHolding=false,stopRequested=false;
   char message[160]="No qualification has run",part[32]={};
   uint32_t finishedAt[absQualificationRecordCount]={};
   abs_off::Record records[absQualificationRecordCount];
@@ -37,6 +40,15 @@ static AbsQualification* absQualification=nullptr;
 static const uint8_t absQualificationPlan[]={abs_off::Before,abs_off::Wheels,abs_off::Engine,
                                            abs_off::Download,abs_off::Off,abs_off::After};
 bool absQualificationOwnsUart(){return absQualification&&(absQualification->state==AQ_RUNNING||absQualification->state==AQ_ATTENTION);}
+bool absQualificationHolding(){return absQualification&&absQualification->pulseHolding;}
+bool absQualificationNeedsPriority(){
+#ifdef T1N_ABS_PULSE_QUALIFICATION
+  return absQualification&&(absQualification->stopRequested||(absQualification->pulseHolding&&
+    (absQualification->cancel||millis()-absQualification->onTxAtMs>=abs_pulse::kOffDueMs)));
+#else
+  return false;
+#endif
+}
 bool absQualificationRejectUpdate(){
   if(!absQualificationOwnsUart())return false;
   web.send(409,"application/json","{\"error\":\"ABS qualification owns diagnostics; finish or physically confirm stopped before updating\"}");
@@ -124,35 +136,56 @@ void absQualificationExchange(uint8_t step){
 bool absQualificationRoutineAcknowledged(const abs_off::Record&r){
   return r.outcome==abs_off::Observed&&r.size==3&&r.payload[0]==0x73&&r.payload[1]==0x23&&r.payload[2]==0;
 }
-void absQualificationPulse(){
-  // One contiguous critical phase: no HTTP, SD reads or scheduler visits
-  // between a possibly delivered ON and OFF/feedback. Never retry ON.
-  absQualificationExchange(abs_pulse::On);
-  bool onObserved=absQualificationRoutineAcknowledged(absQualification->records[abs_pulse::On]);
-  uint32_t feedbackBudget=abs_off::kReplyTimeoutMs+2*cfg.p3MinMs+
-    (7*cfg.byteSpacingUs+999)/1000+12; // Includes the following OFF P3 wait.
-  if(onObserved&&millis()-absQualification->onTxAtMs+feedbackBudget<abs_pulse::kOffDueMs){
-    // Skip feedback when it cannot fit; OFF timing takes priority.
-    absQualificationExchange(abs_pulse::During);
-  }
-  if(onObserved)while(millis()-absQualification->onTxAtMs<abs_pulse::kOffDueMs)delay(1);
-  // A lost/negative/pending ON reply still requires OFF, immediately.
+void absQualificationEndPulse(){
+  bool manual=absQualification->cancel||absQualification->stopRequested;
+  absQualification->pulseHolding=false;absQualification->stopRequested=false;
+  // ON is never retried. Stop always sends the same verified OFF request.
   absQualificationExchange(abs_off::Off);
   if(absQualification->records[abs_off::Off].outcome==abs_off::PendingTimeout){
     absQualificationFinish(false,"OFF remained pending; stop unconfirmed. Physically verify the pump is stopped",true);return;
   }
   absQualificationExchange(abs_off::After);
   if(abs_off::feedback(absQualification->records[abs_off::After])!=0){
-    absQualificationFinish(false,"Fresh stopped feedback missing after pulse. Physically stop/verify the pump",true);return;
+    absQualificationFinish(false,"Stopped feedback missing. Physically stop/verify the pump",true);return;
   }
-  bool offObserved=absQualificationRoutineAcknowledged(absQualification->records[abs_off::Off]);
-  absQualificationFinish(onObserved&&offObserved,onObserved&&offObserved?
-    "One ON/OFF exchange captured; ECU reports stopped. Physical pump operation still requires operator observation":
-    "ECU reports stopped; an ON/OFF reply was not recognized. No ON retry was sent");
+  bool okay=absQualificationRoutineAcknowledged(absQualification->records[abs_pulse::On])&&
+    absQualificationRoutineAcknowledged(absQualification->records[abs_off::Off]);
+  absQualificationFinish(okay,okay?(manual?"Stop acknowledged; ECU reports stopped. Verify the test light/pump is off":
+    "Automatic OFF acknowledged; ECU reports stopped. Verify the test light/pump is off"):
+    "ECU reports stopped, but a command reply was not recognized. No ON retry was sent");
+}
+void absQualificationPulse(){
+  absQualificationExchange(abs_pulse::On);
+  if(!absQualificationRoutineAcknowledged(absQualification->records[abs_pulse::On])){
+    absQualificationEndPulse();return;
+  }
+  absQualification->pulseHolding=true;
+  snprintf(absQualification->message,sizeof(absQualification->message),
+    "Start acknowledged. Watch the test light; press Stop. Automatic OFF requested after two seconds");
+}
+void absQualificationStop(){
+  if(!absQualificationAvailable())return;
+  if(absQualification->state==AQ_RUNNING){absQualification->cancel=true;}
+  else if(absQualification->state==AQ_ATTENTION){absQualification->stopRequested=true;}
+  else{web.send(200,"application/json","{\"queued\":false,\"message\":\"No active pump test\"}");return;}
+  web.send(202,"application/json","{\"queued\":true,\"message\":\"Stop requested\"}");
 }
 #endif
 void absQualificationTick(){
-  if(!absQualification||absQualification->state!=AQ_RUNNING)return;
+  if(!absQualification)return;
+#ifdef T1N_ABS_PULSE_QUALIFICATION
+  if(absQualification->stopRequested){absQualificationEndPulse();return;}
+  if(absQualification->pulseHolding){
+    if(absQualificationNeedsPriority()){absQualificationEndPulse();return;}
+    uint32_t budget=abs_off::kReplyTimeoutMs+2*cfg.p3MinMs+(7*cfg.byteSpacingUs+999)/1000+12;
+    if(!absQualification->records[abs_pulse::During].attempted&&
+       millis()-absQualification->onTxAtMs+budget<abs_pulse::kOffDueMs){
+      absQualificationExchange(abs_pulse::During);
+    }
+    return;
+  }
+#endif
+  if(absQualification->state!=AQ_RUNNING)return;
   if(millis()-absQualification->startedMs>20000){
     bool offSent=absQualification->records[abs_off::Off].attempted;
     absQualificationFinish(false,"Qualification exceeded its 20-second limit",offSent);return;
@@ -232,6 +265,7 @@ void absQualificationStatus(){
   out.raw(",\"hasOnCommand\":" ABS_QUAL_HAS_ON ",\"message\":");out.string(absQualification->message);
   out.raw(",\"part\":");out.string(absQualification->part);
   out.raw(",\"startedUptimeMs\":");out.integer(absQualification->startedMs);
+  out.raw(",\"onRequestOutstanding\":");out.raw(absQualificationHolding()?"true":"false");
   out.raw(",\"onTxAtUptimeMs\":");out.integer(absQualification->onTxAtMs);
   out.raw(",\"offTxAtUptimeMs\":");out.integer(absQualification->offTxAtMs);
   out.raw(",\"records\":[");
@@ -271,22 +305,33 @@ void absQualificationStart(){
 void absQualificationPage(){
   web.sendHeader("Cache-Control","no-store");
   web.send_P(200,"text/html; charset=utf-8",R"QUAL(<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>)QUAL" ABS_QUAL_TITLE R"QUAL(</title><link rel="stylesheet" href="/t1n-ui.css">
-<style>body{font:17px system-ui;background:#0b1420;color:#e5edf7;max-width:850px;margin:auto;padding:20px}button,label{font:inherit;display:block;padding:14px;margin:10px 0}button{min-height:48px}pre{white-space:pre-wrap;overflow-wrap:anywhere}input{width:22px;height:22px}#release{border:2px solid #e55353;padding:14px}</style>
+<style>body{font:17px system-ui;background:#0b1420;color:#e5edf7;max-width:850px;margin:auto;padding:20px}button,label{font:inherit;display:block;padding:14px;margin:10px 0}button{min-height:48px}pre{white-space:pre-wrap;overflow-wrap:anywhere}input{width:22px;height:22px}#release{border:2px solid #e55353;padding:14px}#start,#cancel{display:inline-block;min-width:125px}#cancel{background:#a52635;color:white;border:1px solid #e55353}</style>
 <a href="/">Back to scanner</a><h1>)QUAL" ABS_QUAL_TITLE R"QUAL(</h1><p>)QUAL" ABS_QUAL_DESCRIPTION R"QUAL( It temporarily pauses autonomous diagnostic visits while it owns the single UART. Opening this page does not start anything.</p>
 <label><input id="parked" type="checkbox"> I authorize the operation described above: van parked, ignition ON, engine stopped, OBD connected, and I can observe the pump.</label><button id="start"> )QUAL" ABS_QUAL_BUTTON R"QUAL(</button><button id="cancel"> )QUAL" ABS_QUAL_CANCEL R"QUAL(</button><p id="summary" role="status">Reading status…</p>
 <section id="release" hidden><p>Stop is unconfirmed. Physically verify the pump is stopped. Ignition or a browser reset alone is not proof that the motor stopped.</p><label><input id="stopped" type="checkbox"> Ignition is OFF and I have physically verified the pump is stopped.</label><button id="end">End qualification and resume monitoring</button></section>
 <button id="download">Download collected JSON</button><details><summary>Raw collected evidence</summary><pre id="evidence"></pre></details>
 <script>
-const $=id=>document.getElementById(id);let evidence=null,inFlight=false,action=false;
-async function read(){if(inFlight||action)return;inFlight=true;try{const r=await fetch(')QUAL" ABS_QUAL_PATH R"QUAL(',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);evidence=await r.json();$('summary').textContent=evidence.state+': '+evidence.message;$('evidence').textContent=JSON.stringify(evidence,null,2);$('release').hidden=evidence.state!=='stop unconfirmed';$('start').disabled=evidence.ownsUart;$('cancel').disabled=evidence.state!=='collecting';}catch(e){$('summary').textContent='Scanner request failed: '+e.message;}finally{inFlight=false;}}
-async function post(path,body){if(action)return;action=true;$('start').disabled=true;try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error(await r.text());$('summary').textContent='Request accepted; collecting status…';}catch(e){$('summary').textContent=e.message;}finally{action=false;setTimeout(read,500);}}
+const $=id=>document.getElementById(id);let evidence=null,inFlight=false,action=false,stopPosting=false,generation=0;
+async function read(){if(inFlight||action||stopPosting)return;inFlight=true;const token=generation;try{const r=await fetch(')QUAL" ABS_QUAL_PATH R"QUAL(',{cache:'no-store'});if(!r.ok)throw Error('HTTP '+r.status);const fresh=await r.json();if(token!==generation)return;evidence=fresh;$('summary').textContent=evidence.state+': '+evidence.message;$('evidence').textContent=JSON.stringify(evidence,null,2);$('release').hidden=evidence.state!=='stop unconfirmed';$('start').disabled=evidence.ownsUart;$('cancel').disabled=evidence.state!=='collecting'&&evidence.state!=='stop unconfirmed';}catch(e){$('summary').textContent='Scanner request failed: '+e.message;}finally{inFlight=false;}}
+async function post(path,body,stop=false){if((action&&!stop)||(stop&&stopPosting))return;const token=++generation;action=true;if(stop){stopPosting=true;$('cancel').disabled=true;}$('start').disabled=true;if(!stop)$('cancel').disabled=false;$('summary').textContent=stop?'Sending Stop…':'Starting—checking ABS…';try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body});if(!r.ok)throw Error(await r.text());if(token===generation)$('summary').textContent=stop?'Stop requested; checking feedback…':'Start requested; checking ABS…';}catch(e){if(token===generation)$('summary').textContent=e.message;}finally{if(stop)stopPosting=false;action=false;setTimeout(read,500);}}
 $('start').onclick=()=>{if(!$('parked').checked){$('summary').textContent='Confirm the parked conditions first.';return;}$('parked').checked=false;post(')QUAL" ABS_QUAL_PATH R"QUAL(','confirm=)QUAL" ABS_QUAL_CONFIRM R"QUAL(');};
-$('cancel').onclick=()=>post(')QUAL" ABS_QUAL_PATH R"QUAL(/cancel','');$('end').onclick=()=>{if(!$('stopped').checked){$('summary').textContent='Physical stopped confirmation is required.';return;}post(')QUAL" ABS_QUAL_PATH R"QUAL(/release','confirm=ignition-off-pump-stopped');};
-$('download').onclick=()=>{if(!evidence)return;const u=URL.createObjectURL(new Blob([JSON.stringify(evidence,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='abs-off-qualification.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};read();setInterval(read,2000);
+$('cancel').onclick=()=>post(')QUAL" ABS_QUAL_PATH ABS_QUAL_STOP_PATH R"QUAL(','',true);$('end').onclick=()=>{if(!$('stopped').checked){$('summary').textContent='Physical stopped confirmation is required.';return;}post(')QUAL" ABS_QUAL_PATH R"QUAL(/release','confirm=ignition-off-pump-stopped');};
+$('download').onclick=()=>{if(!evidence)return;const u=URL.createObjectURL(new Blob([JSON.stringify(evidence,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=u;a.download='abs-off-qualification.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};read();setInterval(()=>{if(evidence?.ownsUart)read();},500);setInterval(read,2000);
 </script>)QUAL");
 }
 void absQualificationRoutes(){
   if(!absQualification)absQualification=new(std::nothrow) AbsQualification;
+#ifdef T1N_ABS_PULSE_QUALIFICATION
+  // Standard WebServer middleware: defer large/SD responses during the brief ON window.
+  web.addMiddleware([](WebServer&server,Middleware::Callback next){
+    if(absQualificationNeedsPriority())absQualificationTick();
+    if(absQualificationHolding()&&server.uri()!=ABS_QUAL_PATH&&server.uri()!=ABS_QUAL_PATH "/stop"&&server.uri()!=ABS_QUAL_PATH "/cancel"){
+      server.send(409,"application/json","{\"error\":\"Pump test active; press Stop or wait for automatic OFF\"}");return true;
+    }
+    return next();
+  });
+  web.on(ABS_QUAL_PATH "/stop",HTTP_POST,absQualificationStop);
+#endif
   web.on(ABS_QUAL_PAGE,HTTP_GET,absQualificationPage);
   web.on(ABS_QUAL_PATH,HTTP_GET,absQualificationStatus);
   web.on(ABS_QUAL_PATH,HTTP_POST,absQualificationStart);

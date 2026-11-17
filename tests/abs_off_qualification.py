@@ -17,7 +17,12 @@ program=r'''
 #include "abs_off_qualification.h"
 constexpr int HTTP_GET=0,HTTP_POST=1,CONTENT_LENGTH_UNKNOWN=-1;
 const char* FIRMWARE_VERSION="off-only-fixture";
+struct Middleware {using Callback=std::function<bool()>;};
 struct FakeWeb {
+ std::function<bool(FakeWeb&,Middleware::Callback)> middleware;
+ String requestPath;
+ String uri(){return requestPath;}
+ void addMiddleware(std::function<bool(FakeWeb&,Middleware::Callback)>fn){middleware=fn;}
  std::map<std::pair<std::string,int>,std::function<void()>> handlers;
  std::map<std::string,String> args;int status=0;std::string body;size_t largestChunk=0;
  String arg(const char*key){return args[key];}
@@ -28,6 +33,7 @@ struct FakeWeb {
  void sendContent(const char*data,size_t n){body.append(data,n);largestChunk=max(largestChunk,n);}
  void sendContent(const char*data){sendContent(data,strlen(data));}
 }web;
+using WebServer=FakeWeb;
 enum ModuleId {MOD_ENGINE,MOD_ABS};
 ModuleId activeModule=MOD_ENGINE,monTarget=MOD_ENGINE;
 bool busy=false,diagnosticSession=true,cr2Connected=true,livePolling=true,hzrFanOverrideActive=false;

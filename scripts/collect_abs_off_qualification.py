@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 
 PROFILE='1.10.47-abs-off-qualification-r2'
 ENDPOINT='/api/abs/off-qualification'
-PULSE_PROFILE='1.10.47-abs-pulse-qualification'
+PULSE_PROFILE='1.10.47-abs-start-stop-test'
 PULSE_ENDPOINT='/api/abs/pulse-qualification'
 
 
