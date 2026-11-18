@@ -1,0 +1,34 @@
+# Stationary speed / ABS communication investigation
+
+User reports no gear changes, ABS communication fault, and roughly 200 mph rear
+wheel speed while stationary. User confirmed key ON, engine OFF, battery cycled,
+ABS connector seated, and scanner reconnected. Do not run pump actuation or
+clear fault evidence during this investigation.
+
+Read-only evidence is retained privately under
+`dist/abs-pump-guide/research/stationary-speed-investigation-*.json` and
+`stationary-egs-20261117.json`.
+
+* Fresh CR2 RPM and speed are zero; battery approximately 12.49 V.
+* Fresh CR2 fault snapshot includes P2203 mask 0x21 and P0500 mask 0x01.
+  These are ABS/CAN-related fault definitions; raw status is retained and no
+  unverified active/stored status-bit interpretation is claimed.
+* Initial EGS snapshot was old, not a fresh scan. During the normal visit at
+  uptime 245.9 seconds, the EGS fast initialization received no valid response:
+  `81 20 F3 81 15 02 E2 00 80 CE 0E 80` (includes request echo).
+  No fresh EGS speeds or DTCs were obtained. Engine reconnected afterward.
+* EGS52 CBF field offsets 144/160 bits and scale 0.1 km/h agree with the current
+  group-31 rear/front speed conversion. No unavailable-value sentinel has been
+  established, so do not change values to zero or guess a sentinel.
+
+Added `mode=read-only` to the existing experimental ABS capture controller,
+requiring `confirm=parked-key-on-engine-off-read-only`. It runs only the first
+three existing entries: group 03 status, group 01 wheel speeds, group 04 engine
+RPM, after existing connection/identity checks. It stops before download/ON/OFF
+even when feedback says running or wheel/RPM values are nonzero. Unknown mode
+strings are rejected. No new task, transport, arbitrary sender, or data store.
+GET remains passive. Manual pump behavior and engine clear-button fix retained.
+
+Native controller regression passed, including read-only success, nonzero
+wheel/RPM/feedback, overflow, and asserting no download or actuator request.
+Research profile: `1.10.47-abs-manual-start-stop-r3`.

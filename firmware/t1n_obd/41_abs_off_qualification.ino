@@ -30,7 +30,7 @@ struct AbsQualification {
   AbsQualificationState state=AQ_IDLE;
   uint8_t index=0;
   uint32_t startedMs=0,onTxAtMs=0,offTxAtMs=0;
-  bool cancel=false,pulseHolding=false,stopRequested=false;
+  bool cancel=false,pulseHolding=false,stopRequested=false,readOnly=false;
   char message[160]="No qualification has run",part[32]={};
   uint32_t finishedAt[absQualificationRecordCount]={};
   abs_off::Record records[absQualificationRecordCount];
@@ -205,6 +205,13 @@ void absQualificationTick(){
 #endif
   absQualificationExchange(step);
   const abs_off::Record&r=absQualification->records[step];
+  if(absQualification->readOnly){
+    // The first three plan entries are status, wheel speeds and engine RPM.
+    // Finish here regardless of their values: never reach download or actuation.
+    if(r.outcome!=abs_off::Observed){absQualificationFinish(false,"Read-only ABS query failed; raw evidence retained");return;}
+    if(++absQualification->index==3)absQualificationFinish(true,"Read-only ABS status and speeds captured; no routine sent");
+    return;
+  }
   if(step==abs_off::Before&&abs_off::feedback(r)!=0){
     absQualificationFinish(false,"Initial pump feedback is not confirmed stopped; routine not sent");return;
   }
@@ -253,6 +260,7 @@ void absQualificationStatus(){
   out.raw(",\"state\":");out.string(states[absQualification->state]);
   out.raw(",\"ownsUart\":");out.raw(absQualificationOwnsUart()?"true":"false");
   out.raw(",\"hasOnCommand\":" ABS_QUAL_HAS_ON ",\"message\":");out.string(absQualification->message);
+  out.raw(",\"readOnly\":");out.raw(absQualification->readOnly?"true":"false");
   out.raw(",\"part\":");out.string(absQualification->part);
   out.raw(",\"startedUptimeMs\":");out.integer(absQualification->startedMs);
   out.raw(",\"onRequestOutstanding\":");out.raw(absQualificationHolding()?"true":"false");
@@ -277,7 +285,8 @@ void absQualificationStatus(){
 }
 void absQualificationStart(){
   if(!absQualificationAvailable())return;
-  if(web.arg("confirm")!=ABS_QUAL_CONFIRM){
+  bool readOnly=web.arg("mode")=="read-only";
+  if((web.arg("mode").length()&&!readOnly)||web.arg("confirm")!=(readOnly?"parked-key-on-engine-off-read-only":ABS_QUAL_CONFIRM)){
     web.send(400,"application/json","{\"error\":\"Confirm parked, ignition ON, engine stopped and OBD connected\"}");return;
   }
   if(absQualificationOwnsUart()||busy||dtcScan.pending||hzrFanOverrideActive){
@@ -287,6 +296,7 @@ void absQualificationStart(){
     web.send(409,"application/json","{\"error\":\"Transport settings differ from the qualified ABS setup\"}");return;
   }
   *absQualification=AbsQualification{};
+  absQualification->readOnly=readOnly;
   absQualification->state=AQ_RUNNING;absQualification->startedMs=millis();
   snprintf(absQualification->message,sizeof(absQualification->message),"Connecting ABS; autonomous engine visits temporarily paused");
   monOwnSession=false;absQualificationDropSession();

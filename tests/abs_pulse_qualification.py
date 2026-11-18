@@ -37,6 +37,13 @@ int main(){
  absQualificationRoutes();pulseReset();
  web.handlers[{"/api/abs/pulse-qualification",HTTP_GET}]();assert(transmitted.empty());
  web.args["confirm"]="parked-key-on-engine-off";absQualificationStart();assert(web.status==400&&transmitted.empty());
+ for(Fault f:{Normal,Moving,Running,InitialOn,OverflowBefore}){
+  pulseReset(f);web.args["mode"]="read-only";web.args["confirm"]="parked-key-on-engine-off-read-only";
+  absQualificationStart();assert(web.status==202);run();
+  assert(!absQualificationOwnsUart()&&absQualification->readOnly&&onCount()==0&&actualOffCount()==0);
+  for(const auto&q:transmitted)assert(q[0]==0x2a);
+  assert(!absQualification->records[abs_off::Download].attempted);
+ }
  for(uint32_t now:{1000U,0xffffff00U}){
   pulseReset(Normal,now);beginHolding();auto sent=transmitted.size();
   for(unsigned i=0;i<60;i++){ticks+=1000;absQualificationTick();}
