@@ -32,3 +32,30 @@ GET remains passive. Manual pump behavior and engine clear-button fix retained.
 Native controller regression passed, including read-only success, nonzero
 wheel/RPM/feedback, overflow, and asserting no download or actuator request.
 Research profile: `1.10.47-abs-manual-start-stop-r3`.
+
+## Installed/read-only results
+
+OTA returned HTTP 200; running r3 verified. Application 1,407,856 bytes, SHA256
+`d65349bfed1fc61b17e5f878c07da359aedeb7bd2e62cea8abedab204fe34ee5`;
+image checksum/hash valid; static RAM unchanged at 124,304 bytes.
+
+Two explicitly read-only ABS attempts failed to obtain a valid StartCommunication
+reply. Raw RX, including TX echo:
+
+* `81 34 F3 81 29 22 57 E4`
+* `81 34 F3 81 29 5E 48 E4`
+
+RXD followed the scanner's low/release line check on GPIO33/32. This does not
+prove the complete cable or ECU transceiver healthy. No identity, fresh wheel
+speeds, routine download, ON, or OFF were obtained/sent. Ownership released;
+autonomous engine recovery continues. No DTC was cleared. Captures are private
+`abs-read-only-stationary-20261117*.json` in the research directory.
+
+Factory 2003 chassis manual printed page 51 (PDF page 53) lists CAB connector:
+1/5 grounds, 2/6 fused B+, 23 fused optional-equipment relay output, 11 K-line,
+24 CAN+, 40 CAN-. These are CAB connector cavities, not OBD pins. Previous
+reported pin1/pin2 checks alone do not establish the other feeds/ground healthy.
+Next physical check: key-on supply at CAB pins 6 and 23 and ground at pin5,
+before concluding an internal ECU failure or changing wheel sensors.
+
+Source: https://www.mercedes.gen.in/Downloads/Sprinter%202003%20Svs%20Manual/18865-va-chassis_sgmldiag.pdf
