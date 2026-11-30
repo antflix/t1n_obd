@@ -11,6 +11,8 @@ static constexpr int LCD_RD=20, LCD_WR=31, LCD_CS=21, LCD_RS=30, LCD_RESET=22;
 static constexpr int TOUCH_INT=46, TOUCH_SDA=7, TOUCH_SCL=48, TOUCH_RESET=24;
 static Gsl1680 touch(Wire);
 static bool lcdReady=false, touchReady=false;
+// Expose startup progress to the web API even when serial is unavailable.
+static volatile int lcdTestStage=0, lcdInitialStatus=-1, lcdRegisterCheck=-1;
 
 static void lcdDirection(uint8_t mode) {
   for (auto pin : LCD_DATA) pinMode(pin, mode);
@@ -52,10 +54,14 @@ static bool lcdBegin() {
   lcdDirection(OUTPUT);
   digitalWrite(LCD_RESET,LOW); delay(100); digitalWrite(LCD_RESET,HIGH); delay(150);
   uint8_t status=lcdRead(false);
+  lcdInitialStatus=status;
+  lcdTestStage=1;
   Serial.printf("LT7381 initial status: 0x%02X\n",status);
   if (status==0xff || !waitStatus(0x02,0,500)) return false;
   // Test a readable/writable width register before sending configuration.
   uint8_t old=regRead(0x54); regWrite(0x54,0x40); uint8_t check=regRead(0x54); regWrite(0x54,old);
+  lcdRegisterCheck=check;
+  lcdTestStage=2;
   Serial.printf("LT7381 bus register test: 0x%02X\n",check);
   if(check!=0x40) return false;
   // Vendor's 1024x600 example: 51 MHz pixel clock, 100 MHz core/memory.
@@ -64,6 +70,7 @@ static bool lcdBegin() {
   regWrite(0x09,0x8a); regWrite(0x0a,100);
   regWrite(0x00,0x80); delay(2);
   regWrite(0xe0,0x29); regWrite(0xe1,0x03); reg16(0xe2,0x01e6); regWrite(0xe4,1);
+  lcdTestStage=3;
   if(!waitStatus(0x04,0x04,500)) { Serial.println("LT7381 SDRAM not ready"); return false; }
   // 8-bit host; panel RGB interface; panel timings from the vendor example.
   regWrite(0x01,(regRead(0x01)&~0x19)|0x10);
@@ -79,6 +86,7 @@ static bool lcdBegin() {
   regWrite(0x85,0x0a); regWrite(0x88,100); regWrite(0x8a,100);
   regWrite(0x8c,100); regWrite(0x8e,100); regWrite(0x86,0x33);
   regWrite(0x12,0xc0);
+  lcdTestStage=4;
   return true;
 }
 static void rectangle(uint16_t x0,uint16_t y0,uint16_t x1,uint16_t y1,uint16_t color) {
