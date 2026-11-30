@@ -1,6 +1,15 @@
 #if __has_include("wifi_build_config.h")
 #include "wifi_build_config.h"
 #endif
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+#include "p4_display_test.h"
+// Keep display bring-up and touch polling out of the diagnostic loop.
+static void p4DisplayTestTask(void *) {
+  p4DisplayTestBegin();
+  if (!touchReady) { vTaskDelete(nullptr); return; }
+  for (;;) { p4DisplayTestTick(); vTaskDelay(pdMS_TO_TICKS(100)); }
+}
+#endif
 uint32_t lastDtcScanMs=0,lastWifiRetryMs=0;
 String wifiConfigSource="none";
 // Event callback runs on the Wi-Fi task: only write plain scalar fields here.
@@ -253,7 +262,12 @@ if(wifiSSID.length()){
 }
 // Always bring up the recovery AP, regardless of station success.
 WiFi.mode(WIFI_AP_STA);WiFi.softAP(apSSID.c_str(),apPASS.c_str());
-sdInitialize();historyBegin();monitorBegin();setupRoutes();web.begin();activity("T1N Scanner "+String(FIRMWARE_VERSION)+" booted");logx(String("T1N Scanner ")+FIRMWARE_VERSION+" ready");logx(String("AP http://")+WiFi.softAPIP().toString()+" | station "+(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():String("not connected")));setStatus("DISCONNECTED - SELECT MODULE");}
+sdInitialize();historyBegin();monitorBegin();setupRoutes();web.begin();activity("T1N Scanner "+String(FIRMWARE_VERSION)+" booted");logx(String("T1N Scanner ")+FIRMWARE_VERSION+" ready");logx(String("AP http://")+WiFi.softAPIP().toString()+" | station "+(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():String("not connected")));setStatus("DISCONNECTED - SELECT MODULE");
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+if(xTaskCreatePinnedToCore(p4DisplayTestTask,"display-test",6144,nullptr,1,nullptr,0)!=pdPASS)
+  Serial.println("Could not start display test task");
+#endif
+}
 void loop(){lastMainLoopMs=millis();
 #ifdef T1N_ABS_PULSE_QUALIFICATION
 if(absQualificationNeedsPriority())absQualificationTick();
