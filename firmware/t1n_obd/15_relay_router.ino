@@ -4,28 +4,48 @@
 // TXD pin 4 <- TX GPIO, EN pin 2 -> 3.3V, LIN pin 6 -> assigned OBD pin.
 // Current wiring: chip1 CR2 OBD7, chip2 HVAC OBD15, chip3 EGS OBD11, chip4 ABS OBD9.
 // Check all selected pins against the exact ESP32 board variant.
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+// Waveshare ESP32-P4-WIFI6 bring-up wiring: only TLIN1027 #1 is connected
+// to the MCU (RXD pin 1 <- GPIO51, TXD pin 4 <- GPIO52), on OBD pin 7.
+// The remaining transceivers are not yet MCU-wired; keep them unavailable.
+static const uint8_t K_RX[4]  = {51,255,255,255};
+static const uint8_t K_TX[4]  = {52,255,255,255};
+static const uint8_t K_OBD[4] = {7,255,255,255};
+static const uint8_t K_MODULE[4] = {0,255,255,255}; // CR2 only
+#else
 static const uint8_t K_RX[4]  = {13,14,26,33};
 static const uint8_t K_TX[4]  = {23,27,21,32};
 static const uint8_t K_OBD[4] = {7,15,11,9};
 static const uint8_t K_MODULE[4] = {0,3,2,1}; // CR2, HVAC, EGS, ABS
+#endif
 int selectedKline = -1;
-bool relayGpioUsable(uint8_t pin){return pin>=1&&pin<=39;}
+bool relayGpioUsable(uint8_t pin){
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+  return pin>=1&&pin<=54;
+#else
+  return pin>=1&&pin<=39;
+#endif
+}
 int relayIndexForModule(ModuleId m) {
-  for(int i=0;i<4;i++)if(K_OBD[i]==moduleObdPin(m))return i;
+  for(int i=0;i<4;i++)if(K_OBD[i]!=255&&K_OBD[i]==moduleObdPin(m))return i;
   return -1;
 }
 void allRelaysOff() {
   // Legacy name retained for existing session/config call sites.
   // Never drive a K-line dominant as part of channel switching.
   if(uartAttached){KL.end();uartAttached=false;}
-  for(int i=0;i<4;i++){pinMode(K_TX[i],OUTPUT);digitalWrite(K_TX[i],HIGH);}
+  for(int i=0;i<4;i++)if(relayGpioUsable(K_TX[i])){pinMode(K_TX[i],OUTPUT);digitalWrite(K_TX[i],HIGH);}
 }
 void initRelayRouting(){
   allRelaysOff();
-  for(int i=0;i<4;i++)pinMode(K_RX[i],INPUT_PULLUP); // diagnostic fallback for TLIN1027 open-drain RXD
+  for(int i=0;i<4;i++)if(relayGpioUsable(K_RX[i]))pinMode(K_RX[i],INPUT_PULLUP); // diagnostic fallback for TLIN1027 open-drain RXD
   selectedKline=-1;
   TX_PIN=K_TX[0];RX_PIN=K_RX[0];
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+  activity("P4 wiring: CR2=chip1/OBD7, RX GPIO51, TX GPIO52; other channels unconnected");
+#else
   activity("Four-channel wiring: CR2=chip1/OBD7, HVAC=chip2/OBD15, EGS=chip3/OBD11, ABS=chip4/OBD9");
+#endif
 }
 bool selectRelayForModule(ModuleId m){
   int idx=relayIndexForModule(m);
@@ -45,12 +65,12 @@ String klineLogicJson(){
   String s="{\"lines\":[";
   for(int i=0;i<4;i++){
     if(i)s+=",";
-    s+="{\"obdPin\":"+String(K_OBD[i])+
+    s+="{\"obdPin\":"+(K_OBD[i]==255?String("null"):String(K_OBD[i]))+
        ",\"module\":\""+jsonEscape(K_MODULE[i]==255?String("Unconnected"):moduleName((ModuleId)K_MODULE[i]))+"\""+
-       ",\"rxGpio\":"+String(K_RX[i])+
-       ",\"txGpio\":"+String(K_TX[i])+
-       ",\"rxHigh\":"+String(digitalRead(K_RX[i])==HIGH?1:0)+
-       ",\"txHigh\":"+String(digitalRead(K_TX[i])==HIGH?1:0)+"}";
+       ",\"rxGpio\":"+(K_RX[i]==255?String("null"):String(K_RX[i]))+
+       ",\"txGpio\":"+(K_TX[i]==255?String("null"):String(K_TX[i]))+
+       ",\"rxHigh\":"+String(relayGpioUsable(K_RX[i])&&digitalRead(K_RX[i])==HIGH?1:0)+
+       ",\"txHigh\":"+String(relayGpioUsable(K_TX[i])&&digitalRead(K_TX[i])==HIGH?1:0)+"}";
   }
   return s+"]}";
 }
@@ -58,8 +78,8 @@ String relayDiagnosticsJson(){
   String s="{\"activeLow\":0,\"channels\":[";
   for(int i=0;i<4;i++){
     if(i)s+=",";
-    s+="{\"relay\":"+String(i+1)+",\"gpio\":"+String(K_RX[i])+
-      ",\"txGpio\":"+String(K_TX[i])+",\"obdPin\":"+String(K_OBD[i])+
+    s+="{\"relay\":"+String(i+1)+",\"gpio\":"+(K_RX[i]==255?String("null"):String(K_RX[i]))+
+      ",\"txGpio\":"+(K_TX[i]==255?String("null"):String(K_TX[i]))+",\"obdPin\":"+(K_OBD[i]==255?String("null"):String(K_OBD[i]))+
       ",\"module\":"+String(K_MODULE[i])+",\"commandedOn\":"+
       String(selectedKline==i?1:0)+",\"readback\":-1,\"expected\":\"UART RX/TX\"}";
   }

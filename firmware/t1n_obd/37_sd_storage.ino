@@ -38,6 +38,13 @@ bool sdAllowedName(const String &name) {
   return name=="index.html"||name=="advanced.html"||name=="pi.html.gz"||name=="troubleshoot.html.gz"||name=="t1n-ui.js.gz"||name=="manifest.json"||sdGuideName(name);
 }
 void sdInitialize() {
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+  // The classic ESP32 SPI wiring overlaps P4 display reset (22) and the
+  // onboard C6 SDIO bus (17-19).  P4 storage has not been configured yet.
+  sdReady=false;
+  sdLastError="P4 microSD storage is not configured";
+  return;
+#else
   // K-line pins are deliberately excluded from the custom SPI routing.
   SPI.begin(SD_CLK_PIN,SD_MISO_PIN,SD_MOSI_PIN,SD_CS_PIN);
   sdReady=SD.begin(SD_CS_PIN,SPI,4000000);
@@ -47,6 +54,7 @@ void sdInitialize() {
     SD.end();sdReady=false;sdLastError="Cannot create /www on card";return;
   }
   sdLastError="";
+#endif
 }
 String sdStatusJson() {
   String out="{\"mounted\":"+String(sdReady?"true":"false")

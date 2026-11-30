@@ -239,6 +239,11 @@ void monitorTick(){
   }
   // At least 120 s engine duty before any intermittent diagnostic window.
   if(now-monStartMs<120000UL)return;
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+  // Only CR2 / OBD pin 7 is connected to this P4 prototype so far.
+  // Do not schedule EGS or HVAC visits until their transceiver UARTs are wired.
+  return;
+#endif
   if((int32_t)(now-monEgsDue)>=0){
     monEgsDue=now+240000UL;monitorStart(MOD_EGS);return;
   }
