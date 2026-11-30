@@ -3,11 +3,15 @@
 // GPIO map is the user's annotated breakout-board image (FFC pin -> GPIO).
 #include <Arduino.h>
 #include <Wire.h>
+#include <SD_MMC.h>
 #include "gsl1680.h"
+#include "gsl_panel_firmware.h"
 
 static constexpr int LCD_DATA[8] = {23,50,26,49,27,5,32,4}; // FFC 15-22
 static constexpr int LCD_RD=20, LCD_WR=31, LCD_CS=21, LCD_RS=30, LCD_RESET=22;
 static constexpr int TOUCH_INT=46, TOUCH_SDA=7, TOUCH_SCL=48, TOUCH_RESET=24;
+static Gsl1680 touch(Wire);
+static bool lcdReady=false, touchReady=false;
 
 static void lcdDirection(uint8_t mode) {
   for (auto pin : LCD_DATA) pinMode(pin, mode);
@@ -55,10 +59,10 @@ static bool lcdBegin() {
   uint8_t old=regRead(0x54); regWrite(0x54,0x40); uint8_t check=regRead(0x54); regWrite(0x54,old);
   Serial.printf("LT7381 bus register test: 0x%02X\n",check);
   if(check!=0x40) return false;
-  // 10 MHz oscillator; conservative 25 MHz pixel and 50 MHz core/memory.
-  regWrite(0x05,0x94); regWrite(0x06,100);
-  regWrite(0x07,0x94); regWrite(0x08,200);
-  regWrite(0x09,0x94); regWrite(0x0a,200);
+  // Vendor's 1024x600 example: 51 MHz pixel clock, 100 MHz core/memory.
+  regWrite(0x05,0xca); regWrite(0x06,102);
+  regWrite(0x07,0x8a); regWrite(0x08,100);
+  regWrite(0x09,0x8a); regWrite(0x0a,100);
   regWrite(0x00,0x80); delay(2);
   regWrite(0xe0,0x29); regWrite(0xe1,0x03); reg16(0xe2,0x01e6); regWrite(0xe4,1);
   if(!waitStatus(0x04,0x04,500)) { Serial.println("LT7381 SDRAM not ready"); return false; }
@@ -87,7 +91,8 @@ static void rectangle(uint16_t x0,uint16_t y0,uint16_t x1,uint16_t y1,uint16_t c
 void setup() {
   Serial.begin(115200); delay(500);
   Serial.println("T1N P4 display bring-up: no ECU traffic");
-  if(lcdBegin()) {
+  lcdReady=lcdBegin();
+  if(lcdReady) {
     Serial.println("LT7381 register check passed; drawing color bars");
     rectangle(0,0,340,599,0xf800); rectangle(341,0,681,599,0x07e0); rectangle(682,0,1023,599,0x001f);
   } else Serial.println("LT7381 did not respond; check display power and FFC orientation");
@@ -95,8 +100,27 @@ void setup() {
   digitalWrite(TOUCH_RESET,LOW); delay(20); digitalWrite(TOUCH_RESET,HIGH); delay(50);
   if(Wire.begin(TOUCH_SDA,TOUCH_SCL,100000)) {
     Wire.beginTransmission(0x40);
-    Serial.printf("GSL1680 I2C address 0x40: %s\n",Wire.endTransmission()==0?"ACK":"no response");
+    bool present=Wire.endTransmission()==0;
+    Serial.printf("GSL1680 I2C address 0x40: %s\n",present?"ACK":"no response");
+    if(present) {
+      touchReady=touch.begin(GSL_PANEL_FIRMWARE,sizeof(GSL_PANEL_FIRMWARE)/sizeof(GSL_PANEL_FIRMWARE[0]));
+      Serial.printf("GSL1680 panel firmware: %s\n",touchReady?"running":"failed");
+    }
   } else Serial.println("Touch I2C failed to start");
-  Serial.println("Touch coordinates require the matching panel firmware; not loaded.");
+  bool mounted=SD_MMC.begin("/sdcard",false,false,SDMMC_FREQ_DEFAULT);
+  if(mounted) Serial.printf("Onboard SD mounted: %llu MiB\n",SD_MMC.totalBytes()/1048576ULL);
+  else Serial.println("Onboard SD not mounted (no card or unsupported filesystem)");
 }
-void loop() { delay(1000); }
+void loop() {
+  if(touchReady) {
+    GslTouch points[5]; uint8_t count;
+    if(touch.readTouch(points,5,count) && count) {
+      Serial.printf("Touch: %u,%u id %u\n",points[0].x,points[0].y,points[0].id);
+      if(lcdReady && points[0].x<1024 && points[0].y<600) {
+        uint16_t x=points[0].x, y=points[0].y;
+        rectangle(x,y,min((int)x+8,1023),min((int)y+8,599),0xffff);
+      }
+    }
+  }
+  delay(100);
+}

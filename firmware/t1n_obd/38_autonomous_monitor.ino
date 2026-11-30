@@ -3,7 +3,6 @@
 // No actuator commands, DTC clearing or unverified DTC services are issued.
 #include <Preferences.h>
 #include <ctype.h>
-#include <SD.h>
 #include <time.h>
 #include "monitor_dtc_diff.h"
 #include "fault_inbox.h"

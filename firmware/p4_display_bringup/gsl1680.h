@@ -35,7 +35,7 @@ class Gsl1680 {
     count=min((size_t)raw[0],capacity);
     for(uint8_t i=0;i<count;++i) {
       const uint8_t *p=raw+4+4*i;
-      points[i].x=(uint16_t)p[0]|((uint16_t)p[1]<<8);
+      points[i].x=(uint16_t)p[0]|((uint16_t)(p[1]&0x0f)<<8);
       points[i].y=(uint16_t)p[2]|((uint16_t)(p[3]&0x0f)<<8);
       points[i].id=p[3]>>4;
     }

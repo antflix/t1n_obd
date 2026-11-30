@@ -4,7 +4,6 @@
   15-minute min/mean/max envelopes, and one updatable record per UTC day.
   Never erases or writes the NVS, OTA partition, or bootloader.
 */
-#include <SD.h>
 #include <FS.h>
 #include <stdlib.h>
 #include <stdint.h>

@@ -2,7 +2,6 @@
 // CS=GPIO22, CLK=GPIO18, MISO=GPIO19, MOSI=GPIO17, common ground.
 // No flash history or NVS is modified by installing this support.
 #include <SPI.h>
-#include <SD.h>
 
 static const uint8_t SD_CS_PIN=22, SD_CLK_PIN=18, SD_MISO_PIN=19, SD_MOSI_PIN=17;
 static bool sdReady=false;
@@ -39,27 +38,31 @@ bool sdAllowedName(const String &name) {
 }
 void sdInitialize() {
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-  // The classic ESP32 SPI wiring overlaps P4 display reset (22) and the
-  // onboard C6 SDIO bus (17-19).  P4 storage has not been configured yet.
-  sdReady=false;
-  sdLastError="P4 microSD storage is not configured";
-  return;
+  // Waveshare ESP32-P4-WIFI6 onboard SD socket: SDMMC slot 0, 4-bit.
+  // The Arduino P4 variant supplies GPIO43/44, 39-42, power switch GPIO45,
+  // and the 3.3 V VO4 channel. C6 Wi-Fi uses the other SDMMC slot.
+  sdReady=SD.begin("/sdcard",false,false,SDMMC_FREQ_DEFAULT);
+  if(!sdReady){sdLastError="Onboard microSD mount failed (check card and FAT filesystem)";return;}
 #else
   // K-line pins are deliberately excluded from the custom SPI routing.
   SPI.begin(SD_CLK_PIN,SD_MISO_PIN,SD_MOSI_PIN,SD_CS_PIN);
   sdReady=SD.begin(SD_CS_PIN,SPI,4000000);
   if(!sdReady){sdLastError="SD mount failed (check card, wiring, FAT32)";return;}
+#endif
   if(SD.cardType()==CARD_NONE){SD.end();sdReady=false;sdLastError="No microSD card detected";return;}
   if(!SD.exists("/www")&&!SD.mkdir("/www")){
     SD.end();sdReady=false;sdLastError="Cannot create /www on card";return;
   }
   sdLastError="";
-#endif
 }
 String sdStatusJson() {
   String out="{\"mounted\":"+String(sdReady?"true":"false")
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+    +",\"interface\":\"sdmmc\",\"slot\":0,\"clk\":43,\"cmd\":44,\"d0\":39,\"d1\":40,\"d2\":41,\"d3\":42"
+#else
     +",\"cs\":"+String(SD_CS_PIN)+",\"clk\":"+String(SD_CLK_PIN)
     +",\"miso\":"+String(SD_MISO_PIN)+",\"mosi\":"+String(SD_MOSI_PIN)
+#endif
     +",\"error\":\""+jsonEscape(sdLastError)+"\"";
   if(sdReady){
     out+=",\"cardType\":"+String((int)SD.cardType())

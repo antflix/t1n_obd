@@ -51,6 +51,12 @@ void absQualificationRoutes();
 #include <HTTPClient.h>
 #include <WiFiClientSecure.h>
 #include <mbedtls/md.h>
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+#include <SD_MMC.h>
+#define SD SD_MMC
+#else
+#include <SD.h>
+#endif
 
 // Cross-sketch declarations for the autonomous logger; no simulation data is
 // presented as real ECU history.
