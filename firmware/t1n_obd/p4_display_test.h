@@ -1,14 +1,14 @@
 #pragma once
 // ESP32-P4 / ER-TFT050B1-1-5517 display test shared by scanner and bench build.
-// GPIO map is the user's annotated breakout-board image (FFC pin -> GPIO).
+// Display-end pin n maps to breakout pin 41-n with the current ribbon.
 #include <Arduino.h>
 #include <Wire.h>
 #include "gsl1680.h"
 #include "gsl_panel_firmware.h"
 
-static constexpr int LCD_DATA[8] = {23,50,26,49,27,5,32,4}; // FFC 15-22
-static constexpr int LCD_RD=20, LCD_WR=31, LCD_CS=21, LCD_RS=30, LCD_RESET=22;
-static constexpr int TOUCH_INT=46, TOUCH_SDA=7, TOUCH_SCL=48, TOUCH_RESET=24;
+static constexpr int LCD_DATA[8] = {47,28,3,2,4,32,5,27}; // display pins 15-22
+static constexpr int LCD_RD=24, LCD_WR=48, LCD_CS=7, LCD_RS=46, LCD_RESET=33;
+static constexpr int TOUCH_INT=30, TOUCH_SDA=21, TOUCH_SCL=31, TOUCH_RESET=20;
 static Gsl1680 touch(Wire);
 static bool lcdReady=false, touchReady=false;
 // Expose startup progress to the web API even when serial is unavailable.
