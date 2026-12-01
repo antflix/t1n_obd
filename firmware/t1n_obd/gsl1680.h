@@ -10,23 +10,32 @@ struct GslTouch { uint8_t id; uint16_t x, y; };
 class Gsl1680 {
  public:
   explicit Gsl1680(TwoWire &bus): bus_(bus) {}
+  int failureStage=0;
+  uint32_t readyValue=0;
   bool begin(const GslFirmwareWord *firmware, size_t count) {
     if (!firmware || !count) return false;
     const uint8_t zero=0, hold=0x88, reset=0x04, clearTouches=0x03;
     const uint8_t clear[4]={0,0,0,0};
-    if(!write(0xe0,&hold,1)) return false; delay(20);
-    if(!write(0x80,&clearTouches,1) || !write(0xe4,&reset,1) || !write(0xe0,&zero,1)) return false;
-    delay(1);
-    if(!write(0xe0,&hold,1) || !write(0xe4,&reset,1) || !write(0xbc,clear,4)) return false;
+    failureStage=1; if(!write(0xe0,&hold,1)) return false; delay(1);
+    failureStage=2; if(!write(0x80,&clearTouches,1)) return false; delay(1);
+    failureStage=3; if(!write(0xe4,&reset,1)) return false; delay(1);
+    failureStage=4; if(!write(0xe0,&zero,1)) return false; delay(1);
+    failureStage=5; if(!write(0xe0,&hold,1)) return false; delay(1);
+    failureStage=6; if(!write(0xe4,&reset,1)) return false; delay(1);
+    failureStage=7; if(!write(0xbc,clear,4)) return false; delay(1);
     for(size_t i=0;i<count;++i) {
       uint32_t value=firmware[i].value;
       uint8_t bytes[4]={(uint8_t)value,(uint8_t)(value>>8),(uint8_t)(value>>16),(uint8_t)(value>>24)};
-      if(!write(firmware[i].reg,bytes,4)) return false;
+      failureStage=1000+i; if(!write(firmware[i].reg,bytes,4)) return false;
     }
-    if(!write(0xe0,&zero,1)) return false;
-    delay(50);
-    uint8_t ready[4];
-    return read(0xb0,ready,4) && ready[0]==0x5a && ready[1]==0x5a && ready[2]==0x5a && ready[3]==0x5a;
+    failureStage=8; if(!write(0xe0,&zero,1)) return false;
+    delay(80);
+    uint8_t ready[4]={0,0,0,0};
+    failureStage=9; if(!read(0xb0,ready,4)) return false;
+    readyValue=(uint32_t)ready[0]|((uint32_t)ready[1]<<8)|((uint32_t)ready[2]<<16)|((uint32_t)ready[3]<<24);
+    failureStage=10;
+    if(readyValue!=0x5a5a5a5a) return false;
+    failureStage=0; return true;
   }
   bool readTouch(GslTouch *points, size_t capacity, uint8_t &count) {
     uint8_t raw[24]; count=0;
@@ -48,7 +57,7 @@ class Gsl1680 {
   }
   bool read(uint8_t reg,uint8_t *data,size_t len) {
     bus_.beginTransmission(0x40); bus_.write(reg);
-    if(bus_.endTransmission(false)!=0 || bus_.requestFrom((uint8_t)0x40,(uint8_t)len)!=(int)len) return false;
+    if(bus_.endTransmission()!=0 || bus_.requestFrom((uint8_t)0x40,(uint8_t)len)!=(int)len) return false;
     for(size_t i=0;i<len;++i) data[i]=bus_.read();
     return true;
   }

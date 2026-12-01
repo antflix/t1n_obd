@@ -202,7 +202,7 @@ web.on("/advanced",HTTP_GET,[]{if(sdServePage("/www/advanced.html"))return;web.s
 web.on("/update",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store, no-cache, must-revalidate");web.sendHeader("Pragma","no-cache");web.send(200,"text/html; charset=utf-8",updatePage());});
 web.on("/api/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",moduleStatusJson());});
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-web.on("/api/display/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",String("{\"stage\":")+lcdTestStage+",\"initialStatus\":"+lcdInitialStatus+",\"registerCheck\":"+lcdRegisterCheck+",\"touchStage\":"+touchTestStage+",\"touchProbeResult\":"+touchProbeResult+",\"touchReady\":"+(touchReady?"true":"false")+"}");});
+web.on("/api/display/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",String("{\"stage\":")+lcdTestStage+",\"initialStatus\":"+lcdInitialStatus+",\"registerCheck\":"+lcdRegisterCheck+",\"touchStage\":"+touchTestStage+",\"touchProbeResult\":"+touchProbeResult+",\"touchFailure\":"+touch.failureStage+",\"touchSignature\":"+touch.readyValue+",\"touchReady\":"+(touchReady?"true":"false")+"}");});
 #endif
 web.on("/api/sensors",HTTP_GET,[]{sensorsSend();});
 web.on("/api/history/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",historyStatusJson());});
