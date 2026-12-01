@@ -13,6 +13,7 @@ static Gsl1680 touch(Wire);
 static bool lcdReady=false, touchReady=false;
 // Expose startup progress to the web API even when serial is unavailable.
 static volatile int lcdTestStage=0, lcdInitialStatus=-1, lcdRegisterCheck=-1;
+static volatile int touchTestStage=0, touchProbeResult=-1;
 
 static void lcdDirection(uint8_t mode) {
   for (auto pin : LCD_DATA) pinMode(pin, mode);
@@ -104,12 +105,17 @@ static void p4DisplayTestBegin() {
   } else Serial.println("LT7381 not detected; display may be disconnected");
   pinMode(TOUCH_INT,INPUT); pinMode(TOUCH_RESET,OUTPUT);
   digitalWrite(TOUCH_RESET,LOW); delay(20); digitalWrite(TOUCH_RESET,HIGH); delay(50);
+  touchTestStage=1;
   if(Wire.begin(TOUCH_SDA,TOUCH_SCL,100000)) {
+    touchTestStage=2;
     Wire.beginTransmission(0x40);
-    bool present=Wire.endTransmission()==0;
+    touchProbeResult=Wire.endTransmission();
+    bool present=touchProbeResult==0;
     Serial.printf("GSL1680 I2C address 0x40: %s\n",present?"ACK":"no response");
     if(present) {
+      touchTestStage=3;
       touchReady=touch.begin(GSL_PANEL_FIRMWARE,sizeof(GSL_PANEL_FIRMWARE)/sizeof(GSL_PANEL_FIRMWARE[0]));
+      if(touchReady) touchTestStage=4;
       Serial.printf("GSL1680 panel firmware: %s\n",touchReady?"running":"failed");
     }
   } else Serial.println("Touch I2C failed to start");
