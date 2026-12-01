@@ -1,6 +1,7 @@
 #pragma once
 #include <lvgl.h>
 #include <stdio.h>
+#include <soc/gpio_struct.h>
 
 // The diagnostic loop publishes plain numeric values; LVGL owns all its objects
 // on the display task and never opens ECU sessions or accesses browser history.
@@ -21,15 +22,39 @@ static lv_obj_t *p4Status,*p4Footer,*p4Values[2][6],*p4Details[2][6],*p4Cards[2]
 static int p4Page=0;
 static int p4Selected=-1;
 static uint32_t p4LastTick=0,p4LastUi=0;
+// Stream pixel data without resetting chip-select or calling digitalWrite for
+// every individual bus bit. Keep a conservative 1 us write strobe; the
+// LT7381 specifies a 20 ns minimum. Only the dedicated display task uses it.
+static uint32_t p4DataLow[256], p4DataHigh[256], p4DataLowMask, p4DataHighMask;
+static void p4PrepareBus() {
+  for(int bit=0;bit<8;bit++) {
+    int pin=LCD_DATA[bit];
+    if(pin<32) p4DataLowMask |= 1UL << pin;
+    else p4DataHighMask |= 1UL << (pin-32);
+    for(int value=0;value<256;value++) if(value & (1<<bit)) {
+      if(pin<32) p4DataLow[value] |= 1UL << pin;
+      else p4DataHigh[value] |= 1UL << (pin-32);
+    }
+  }
+}
+static inline void p4StreamByte(uint8_t value) {
+  GPIO.out_w1tc.val=p4DataLowMask; GPIO.out1_w1tc.val=p4DataHighMask;
+  GPIO.out_w1ts.val=p4DataLow[value]; GPIO.out1_w1ts.val=p4DataHigh[value];
+  GPIO.out1_w1tc.val=1UL << (LCD_WR-32);
+  delayMicroseconds(1);
+  GPIO.out1_w1ts.val=1UL << (LCD_WR-32);
+}
 static void p4Flush(lv_disp_drv_t *driver,const lv_area_t *area,lv_color_t *pixels) {
   const int w=area->x2-area->x1+1, h=area->y2-area->y1+1;
   reg16(0x56,area->x1); reg16(0x58,area->y1); reg16(0x5a,w); reg16(0x5c,h);
   reg16(0x5f,area->x1); reg16(0x61,area->y1); lcdWrite(false,0x04);
+  digitalWrite(LCD_RS,HIGH); digitalWrite(LCD_CS,LOW);
   for(int i=0;i<w*h;i++) {
     uint16_t color=pixels[i].full;
-    lcdWrite(true,(uint8_t)color); lcdWrite(true,(uint8_t)(color>>8));
-    if((i&255)==255) vTaskDelay(1);
+    p4StreamByte((uint8_t)color); p4StreamByte((uint8_t)(color>>8));
+    if((i&2047)==2047) vTaskDelay(1);
   }
+  digitalWrite(LCD_CS,HIGH);
   lv_disp_flush_ready(driver);
 }
 static void p4TouchRead(lv_indev_drv_t *,lv_indev_data_t *data) {
@@ -116,7 +141,7 @@ static void p4UpdateUi() {
   }
 }
 static bool p4DashboardBegin() {
-  lv_init(); lv_disp_draw_buf_init(&p4DrawBuffer,p4Pixels,nullptr,1024*8);
+  p4PrepareBus(); lv_init(); lv_disp_draw_buf_init(&p4DrawBuffer,p4Pixels,nullptr,1024*8);
   lv_disp_drv_init(&p4DisplayDriver); p4DisplayDriver.hor_res=1024; p4DisplayDriver.ver_res=600;
   p4DisplayDriver.flush_cb=p4Flush; p4DisplayDriver.draw_buf=&p4DrawBuffer; lv_disp_drv_register(&p4DisplayDriver);
   lv_indev_drv_init(&p4InputDriver); p4InputDriver.type=LV_INDEV_TYPE_POINTER; p4InputDriver.read_cb=p4TouchRead; lv_indev_drv_register(&p4InputDriver);
