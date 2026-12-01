@@ -81,7 +81,11 @@ static const char* FIRMWARE_VERSION = "1.10.47-abs-manual-start-stop-r3";
 #elif defined(T1N_ABS_OFF_QUALIFICATION)
 static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification-r2";
 #else
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+static const char* FIRMWARE_VERSION = "1.10.47-p4-lvgl-health-test";
+#else
 static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";
+#endif
 #endif
 WebServer web(80);
 uint32_t lastMainLoopMs=0;

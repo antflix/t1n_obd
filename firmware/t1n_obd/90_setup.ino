@@ -3,11 +3,13 @@
 #endif
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
 #include "p4_display_test.h"
+#include "p4_lvgl_dashboard.h"
 // Keep display bring-up and touch polling out of the diagnostic loop.
 static void p4DisplayTestTask(void *) {
   p4DisplayTestBegin();
-  if (!touchReady) { vTaskDelete(nullptr); return; }
-  for (;;) { p4DisplayTestTick(); vTaskDelay(pdMS_TO_TICKS(100)); }
+  if (!lcdReady) { vTaskDelete(nullptr); return; }
+  p4DashboardBegin();
+  for (;;) { p4DashboardTick(); vTaskDelay(pdMS_TO_TICKS(20)); }
 }
 #endif
 uint32_t lastDtcScanMs=0,lastWifiRetryMs=0;
@@ -267,11 +269,15 @@ if(wifiSSID.length()){
 WiFi.mode(WIFI_AP_STA);WiFi.softAP(apSSID.c_str(),apPASS.c_str());
 sdInitialize();historyBegin();monitorBegin();setupRoutes();web.begin();activity("T1N Scanner "+String(FIRMWARE_VERSION)+" booted");logx(String("T1N Scanner ")+FIRMWARE_VERSION+" ready");logx(String("AP http://")+WiFi.softAPIP().toString()+" | station "+(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():String("not connected")));setStatus("DISCONNECTED - SELECT MODULE");
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-if(xTaskCreatePinnedToCore(p4DisplayTestTask,"display-test",6144,nullptr,1,nullptr,0)!=pdPASS)
+if(xTaskCreatePinnedToCore(p4DisplayTestTask,"display-ui",12288,nullptr,1,nullptr,0)!=pdPASS)
   Serial.println("Could not start display test task");
 #endif
 }
 void loop(){lastMainLoopMs=millis();
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+static uint32_t p4PublishedAt=0;
+if(millis()-p4PublishedAt>=250){p4PublishedAt=millis();p4PublishReadings();}
+#endif
 #ifdef T1N_ABS_PULSE_QUALIFICATION
 if(absQualificationNeedsPriority())absQualificationTick();
 #endif
