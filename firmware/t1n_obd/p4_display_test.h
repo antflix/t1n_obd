@@ -106,7 +106,7 @@ static void p4DisplayTestBegin() {
   pinMode(TOUCH_INT,INPUT); pinMode(TOUCH_RESET,OUTPUT);
   digitalWrite(TOUCH_RESET,LOW); delay(20); digitalWrite(TOUCH_RESET,HIGH); delay(50);
   touchTestStage=1;
-  if(Wire.begin(TOUCH_SDA,TOUCH_SCL,100000)) {
+  if(Wire.begin(TOUCH_SDA,TOUCH_SCL,50000)) {
     touchTestStage=2;
     Wire.beginTransmission(0x40);
     touchProbeResult=Wire.endTransmission();

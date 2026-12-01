@@ -11,6 +11,7 @@ class Gsl1680 {
  public:
   explicit Gsl1680(TwoWire &bus): bus_(bus) {}
   int failureStage=0;
+  int lastI2cError=0;
   uint32_t readyValue=0;
   bool begin(const GslFirmwareWord *firmware, size_t count) {
     if (!firmware || !count) return false;
@@ -53,7 +54,8 @@ class Gsl1680 {
  private:
   bool write(uint8_t reg,const uint8_t *data,size_t len) {
     bus_.beginTransmission(0x40); bus_.write(reg); bus_.write(data,len);
-    return bus_.endTransmission()==0;
+    lastI2cError=bus_.endTransmission();
+    return lastI2cError==0;
   }
   bool read(uint8_t reg,uint8_t *data,size_t len) {
     bus_.beginTransmission(0x40); bus_.write(reg);
