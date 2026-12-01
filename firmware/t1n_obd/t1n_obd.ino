@@ -82,7 +82,7 @@ static const char* FIRMWARE_VERSION = "1.10.47-abs-manual-start-stop-r3";
 static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification-r2";
 #else
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-static const char* FIRMWARE_VERSION = "1.10.47-p4-i80-dma-test";
+static const char* FIRMWARE_VERSION = "1.10.47-p4-dashboard-design";
 #else
 static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";
 #endif

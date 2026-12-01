@@ -24,7 +24,7 @@ static esp_lcd_panel_io_handle_t p4Io;
 static SemaphoreHandle_t p4TransferDone;
 static lv_disp_drv_t p4DisplayDriver;
 static lv_indev_drv_t p4InputDriver;
-static lv_obj_t *p4Status,*p4Footer,*p4Values[2][6],*p4Details[2][6],*p4Cards[2][6],*p4Gauge[2],*p4Pages[2],*p4Nav[2];
+static lv_obj_t *p4Status,*p4StatusDot,*p4PageTitle,*p4Footer,*p4Values[2][6],*p4Details[2][6],*p4Cards[2][6],*p4Gauge[2],*p4Pages[2],*p4Nav[2];
 static int p4Page=0;
 static int p4Selected=-1;
 static uint32_t p4LastTick=0,p4LastUi=0;
@@ -88,31 +88,36 @@ static lv_obj_t *p4Panel(lv_obj_t *parent,int x,int y,int w,int h,uint32_t color
   lv_obj_set_style_radius(o,16,0); return o;
 }
 static void p4MakeGauge(lv_obj_t *parent,int i,const char *title,int x) {
-  lv_obj_t *card=p4Panel(parent,x,0,224,335,0x111e2d); p4Cards[0][i]=card;
+  lv_obj_t *card=p4Panel(parent,x,0,224,340,0x111f2d); p4Cards[0][i]=card;
   lv_obj_add_flag(card,LV_OBJ_FLAG_CLICKABLE); lv_obj_add_event_cb(card,p4CardTapped,LV_EVENT_CLICKED,(void *)(intptr_t)i);
-  p4Label(card,title,17,15,&lv_font_montserrat_20,0xd5e3f1);
-  lv_obj_t *arc=lv_arc_create(card); p4Gauge[i]=arc; lv_obj_set_pos(arc,19,54); lv_obj_set_size(arc,184,184);
+  p4Label(card,title,18,18,&lv_font_montserrat_14,0xa9bed0);
+  p4Label(card,LV_SYMBOL_TINT,184,15,&lv_font_montserrat_20,0x54b6d5);
+  lv_obj_t *arc=lv_arc_create(card); p4Gauge[i]=arc; lv_obj_set_pos(arc,18,60); lv_obj_set_size(arc,186,186);
   lv_arc_set_rotation(arc,135); lv_arc_set_bg_angles(arc,0,270); lv_arc_set_range(arc,100,i==0?260:300); lv_arc_set_value(arc,100);
-  lv_obj_set_style_arc_width(arc,11,LV_PART_MAIN); lv_obj_set_style_arc_color(arc,lv_color_hex(0x263b4f),LV_PART_MAIN);
-  lv_obj_set_style_arc_width(arc,11,LV_PART_INDICATOR); lv_obj_set_style_arc_color(arc,lv_color_hex(0x46c5ed),LV_PART_INDICATOR);
+  lv_obj_set_style_arc_width(arc,12,LV_PART_MAIN); lv_obj_set_style_arc_color(arc,lv_color_hex(0x263d4e),LV_PART_MAIN);
+  lv_obj_set_style_arc_width(arc,12,LV_PART_INDICATOR); lv_obj_set_style_arc_color(arc,lv_color_hex(0x42c3df),LV_PART_INDICATOR);
   lv_obj_set_style_opa(arc,LV_OPA_TRANSP,LV_PART_KNOB); lv_obj_clear_flag(arc,LV_OBJ_FLAG_CLICKABLE);
-  p4Values[0][i]=p4Label(card,"--",52,120,&lv_font_montserrat_28,0xe2efff);
-  p4Label(card,"TEMPERATURE",61,159,&lv_font_montserrat_14,0x7f9bb4);
-  p4Details[0][i]=p4Label(card,"Waiting for data",17,264,&lv_font_montserrat_14,0x90adc4);
-  p4Label(card,i==0?"100 - 260 F":"100 - 300 F",17,294,&lv_font_montserrat_14,0x68849d);
+  p4Values[0][i]=p4Label(card,"--",0,0,&lv_font_montserrat_36,0xf0f6fb);
+  lv_obj_align(p4Values[0][i],LV_ALIGN_TOP_MID,0,126);
+  lv_obj_t *caption=p4Label(card,"TEMPERATURE",0,0,&lv_font_montserrat_14,0x8198aa);
+  lv_obj_align(caption,LV_ALIGN_TOP_MID,0,178);
+  p4Details[0][i]=p4Label(card,"Waiting for data",18,266,&lv_font_montserrat_14,0xa6bac9);
+  p4Label(card,i==0?"SCALE  100 - 260 F":"SCALE  100 - 300 F",18,301,&lv_font_montserrat_14,0x6b8497);
 }
 static void p4MakeTile(lv_obj_t *parent,int page,int i,const char *title,const char *icon,int x,int y,int w,int h) {
-  lv_obj_t *card=p4Panel(parent,x,y,w,h,0x111e2d); p4Cards[page][i]=card;
+  lv_obj_t *card=p4Panel(parent,x,y,w,h,0x111f2d); p4Cards[page][i]=card;
   lv_obj_add_flag(card,LV_OBJ_FLAG_CLICKABLE); lv_obj_add_event_cb(card,p4CardTapped,LV_EVENT_CLICKED,(void *)(intptr_t)i);
-  p4Label(card,title,17,14,&lv_font_montserrat_14,0xa9c0d2);
-  p4Label(card,icon,w-42,14,&lv_font_montserrat_20,0x5dbfe6);
-  p4Values[page][i]=p4Label(card,"--",17,48,&lv_font_montserrat_28,0xe2efff);
-  p4Details[page][i]=p4Label(card,"Waiting for data",17,105,&lv_font_montserrat_14,0x8ca7bd);
+  p4Label(card,title,18,17,&lv_font_montserrat_14,0xa4bacb);
+  p4Label(card,icon,w-44,14,&lv_font_montserrat_20,0x53bad6);
+  p4Values[page][i]=p4Label(card,"--",18,49,&lv_font_montserrat_28,0xf0f6fb);
+  p4Details[page][i]=p4Label(card,"Waiting for data",18,112,&lv_font_montserrat_14,0x8da7b9);
 }
 static void p4ChangePage(lv_event_t *event) {
   p4Page=(int)(intptr_t)lv_event_get_user_data(event);
   for(int i=0;i<2;i++) { if(i==p4Page) lv_obj_clear_flag(p4Pages[i],LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(p4Pages[i],LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_style_bg_color(p4Nav[i],lv_color_hex(i==p4Page?0x176a9a:0x15283b),0); }
+    lv_obj_set_style_bg_color(p4Nav[i],lv_color_hex(i==p4Page?0x185269:0x101f2c),0);
+    lv_obj_set_style_border_color(p4Nav[i],lv_color_hex(i==p4Page?0x3eafc9:0x263b4b),0); }
+  lv_label_set_text(p4PageTitle,p4Page==0?"Engine health":"Sensor readings");
   p4LastUi=0;
 }
 static void p4SetText(lv_obj_t *label,const char *text) { if(strcmp(lv_label_get_text(label),text)) lv_label_set_text(label,text); }
@@ -122,7 +127,7 @@ static void p4UpdateUi() {
   uint32_t now=millis(); char value[48],detail[72];
   p4SetText(p4Status,s.connected?"ENGINE ONLINE":"ENGINE OFFLINE");
   static int previousConnection=-1;
-  if(previousConnection!=(int)s.connected) { previousConnection=s.connected; lv_obj_set_style_text_color(p4Status,lv_color_hex(s.connected?0x55d99c:0xff7474),0); }
+  if(previousConnection!=(int)s.connected) { previousConnection=s.connected; lv_obj_set_style_text_color(p4Status,lv_color_hex(s.connected?0x81d4bc:0xff9b94),0); lv_obj_set_style_bg_color(p4StatusDot,lv_color_hex(s.connected?0x54d2a4:0xff7771),0); }
   const P4Metric a[]={s.coolant,s.oil,s.battery,s.rail,s.boost,s.lowFuel};
   const char *names[]={"Coolant","Oil temperature","Battery","Fuel rail","Boost / MAP","Low-side fuel"};
   for(int i=0;i<6;i++) {
@@ -158,29 +163,32 @@ static bool p4DashboardBegin() {
   lv_disp_drv_init(&p4DisplayDriver); p4DisplayDriver.hor_res=1024; p4DisplayDriver.ver_res=600;
   p4DisplayDriver.flush_cb=p4Flush; p4DisplayDriver.draw_buf=&p4DrawBuffer; lv_disp_drv_register(&p4DisplayDriver);
   lv_indev_drv_init(&p4InputDriver); p4InputDriver.type=LV_INDEV_TYPE_POINTER; p4InputDriver.read_cb=p4TouchRead; lv_indev_drv_register(&p4InputDriver);
-  lv_obj_t *screen=lv_scr_act(); lv_obj_set_style_bg_color(screen,lv_color_hex(0x07111d),0); lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
-  p4Label(screen,"T1N",27,21,&lv_font_montserrat_28,0xe6f3ff);
-  p4Label(screen,"VEHICLE MONITOR",104,30,&lv_font_montserrat_14,0x7190a9);
-  p4Status=p4Label(screen,"CONNECTING",758,28,&lv_font_montserrat_14,0x90a8bd);
-  lv_obj_t *rule=lv_obj_create(screen); lv_obj_set_pos(rule,26,69); lv_obj_set_size(rule,970,1); lv_obj_set_style_border_width(rule,0,0); lv_obj_set_style_bg_color(rule,lv_color_hex(0x22394d),0);
-  p4Label(screen,"ENGINE HEALTH",28,85,&lv_font_montserrat_14,0x79a2bd);
-  p4Pages[0]=p4Panel(screen,27,111,970,337,0x07111d); lv_obj_set_style_border_width(p4Pages[0],0,0);
+  lv_obj_t *screen=lv_scr_act(); lv_obj_set_style_bg_color(screen,lv_color_hex(0x08131e),0); lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+  p4Label(screen,"T1N",25,19,&lv_font_montserrat_28,0xf1f7fb);
+  p4Label(screen,"SPRINTER  /  VEHICLE MONITOR",98,29,&lv_font_montserrat_14,0x839eaf);
+  lv_obj_t *status=p4Panel(screen,780,16,218,44,0x132632); lv_obj_set_style_radius(status,22,0);
+  p4StatusDot=p4Panel(status,15,17,9,9,0x728795); lv_obj_set_style_radius(p4StatusDot,LV_RADIUS_CIRCLE,0); lv_obj_set_style_border_width(p4StatusDot,0,0);
+  p4Status=p4Label(status,"CONNECTING",34,14,&lv_font_montserrat_14,0x9db4c1);
+  p4PageTitle=p4Label(screen,"Engine health",25,77,&lv_font_montserrat_24,0xeaf3f8);
+  p4Label(screen,"LIVE VEHICLE DATA",26,109,&lv_font_montserrat_14,0x6e8b9c);
+  p4Pages[0]=p4Panel(screen,24,138,976,342,0x08131e); lv_obj_set_style_border_width(p4Pages[0],0,0);
   p4MakeGauge(p4Pages[0],0,"COOLANT",0); p4MakeGauge(p4Pages[0],1,"ENGINE OIL",238);
-  p4MakeTile(p4Pages[0],0,2,"BATTERY",LV_SYMBOL_CHARGE,476,0,240,158);
-  p4MakeTile(p4Pages[0],0,3,"FUEL RAIL",LV_SYMBOL_TINT,730,0,240,158);
-  p4MakeTile(p4Pages[0],0,4,"BOOST / MAP",LV_SYMBOL_SETTINGS,476,177,240,158);
-  p4MakeTile(p4Pages[0],0,5,"LOW-SIDE FUEL",LV_SYMBOL_TINT,730,177,240,158);
-  p4Pages[1]=p4Panel(screen,27,111,970,337,0x07111d); lv_obj_set_style_border_width(p4Pages[1],0,0);
+  p4MakeTile(p4Pages[0],0,2,"BATTERY",LV_SYMBOL_CHARGE,478,0,241,162);
+  p4MakeTile(p4Pages[0],0,3,"FUEL RAIL",LV_SYMBOL_TINT,733,0,241,162);
+  p4MakeTile(p4Pages[0],0,4,"BOOST / MAP",LV_SYMBOL_SETTINGS,478,178,241,162);
+  p4MakeTile(p4Pages[0],0,5,"LOW-SIDE FUEL",LV_SYMBOL_TINT,733,178,241,162);
+  p4Pages[1]=p4Panel(screen,24,138,976,342,0x08131e); lv_obj_set_style_border_width(p4Pages[1],0,0);
   const char *names[]={"COOLANT","ENGINE OIL","BATTERY","FUEL RAIL","BOOST / MAP","LOW-SIDE FUEL"};
   const char *icons[]={LV_SYMBOL_TINT,LV_SYMBOL_TINT,LV_SYMBOL_CHARGE,LV_SYMBOL_TINT,LV_SYMBOL_SETTINGS,LV_SYMBOL_TINT};
-  for(int i=0;i<6;i++) p4MakeTile(p4Pages[1],1,i,names[i],icons[i],(i%3)*327,(i/3)*177,316,158);
+  for(int i=0;i<6;i++) p4MakeTile(p4Pages[1],1,i,names[i],icons[i],(i%3)*330,(i/3)*178,314,162);
   lv_obj_add_flag(p4Pages[1],LV_OBJ_FLAG_HIDDEN);
-  p4Footer=p4Label(screen,"TAP A READING FOR ITS LAST UPDATE",29,464,&lv_font_montserrat_14,0x829eb7);
-  const char *nav[]={LV_SYMBOL_HOME "  HEALTH",LV_SYMBOL_LIST "  SENSORS"};
-  for(int i=0;i<2;i++) { p4Nav[i]=p4Panel(screen,27+i*245,507,230,65,i==0?0x176a9a:0x15283b);
+  p4Footer=p4Label(screen,"Tap a reading for its last update",27,494,&lv_font_montserrat_14,0x809bad);
+  const char *nav[]={LV_SYMBOL_HOME "   HEALTH",LV_SYMBOL_LIST "   SENSORS"};
+  for(int i=0;i<2;i++) { p4Nav[i]=p4Panel(screen,24+i*246,526,232,59,i==0?0x185269:0x101f2c);
+    lv_obj_set_style_border_color(p4Nav[i],lv_color_hex(i==0?0x3eafc9:0x263b4b),0);
     lv_obj_add_flag(p4Nav[i],LV_OBJ_FLAG_CLICKABLE); lv_obj_add_event_cb(p4Nav[i],p4ChangePage,LV_EVENT_CLICKED,(void *)(intptr_t)i);
-    p4Label(p4Nav[i],nav[i],39,23,&lv_font_montserrat_20,0xe2efff); }
-  p4Label(screen,"SPRINTER  /  LIVE",756,531,&lv_font_montserrat_14,0x6d8ca4);
+    lv_obj_t *label=p4Label(p4Nav[i],nav[i],0,0,&lv_font_montserrat_20,0xe2f0f6); lv_obj_center(label); }
+  p4Label(screen,"T1N   /   LIVE MONITOR",769,550,&lv_font_montserrat_14,0x627e90);
   p4LastTick=millis(); p4UpdateUi(); return true;
 }
 static void p4DashboardTick() {
