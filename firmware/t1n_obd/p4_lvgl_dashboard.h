@@ -1,7 +1,10 @@
 #pragma once
 #include <lvgl.h>
 #include <stdio.h>
-#include <soc/gpio_struct.h>
+#include <esp_lcd_io_i80.h>
+#include <esp_lcd_panel_io.h>
+#include <esp_heap_caps.h>
+#include <freertos/semphr.h>
 
 // The diagnostic loop publishes plain numeric values; LVGL owns all its objects
 // on the display task and never opens ECU sessions or accesses browser history.
@@ -15,46 +18,55 @@ static void p4PublishReadings() {
   portENTER_CRITICAL(&p4SnapshotLock); p4Snapshot=s; portEXIT_CRITICAL(&p4SnapshotLock);
 }
 static lv_disp_draw_buf_t p4DrawBuffer;
-static lv_color_t p4Pixels[1024*8];
+static lv_color_t *p4Pixels;
+static esp_lcd_i80_bus_handle_t p4Bus;
+static esp_lcd_panel_io_handle_t p4Io;
+static SemaphoreHandle_t p4TransferDone;
 static lv_disp_drv_t p4DisplayDriver;
 static lv_indev_drv_t p4InputDriver;
 static lv_obj_t *p4Status,*p4Footer,*p4Values[2][6],*p4Details[2][6],*p4Cards[2][6],*p4Gauge[2],*p4Pages[2],*p4Nav[2];
 static int p4Page=0;
 static int p4Selected=-1;
 static uint32_t p4LastTick=0,p4LastUi=0;
-// Stream pixel data without resetting chip-select or calling digitalWrite for
-// every individual bus bit. Keep a conservative 1 us write strobe; the
-// LT7381 specifies a 20 ns minimum. Only the dedicated display task uses it.
-static uint32_t p4DataLow[256], p4DataHigh[256], p4DataLowMask, p4DataHighMask;
-static void p4PrepareBus() {
-  for(int bit=0;bit<8;bit++) {
-    int pin=LCD_DATA[bit];
-    if(pin<32) p4DataLowMask |= 1UL << pin;
-    else p4DataHighMask |= 1UL << (pin-32);
-    for(int value=0;value<256;value++) if(value & (1<<bit)) {
-      if(pin<32) p4DataLow[value] |= 1UL << pin;
-      else p4DataHigh[value] |= 1UL << (pin-32);
-    }
-  }
+// Initialize the LT7381 with the existing register sequence first, then give
+// its 8080 bus to the P4 peripheral for DMA-backed pixel transfers.
+static bool IRAM_ATTR p4TransferComplete(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *) {
+  BaseType_t wake=pdFALSE;
+  xSemaphoreGiveFromISR(p4TransferDone,&wake);
+  return wake==pdTRUE;
 }
-static inline void p4StreamByte(uint8_t value) {
-  GPIO.out_w1tc.val=p4DataLowMask; GPIO.out1_w1tc.val=p4DataHighMask;
-  GPIO.out_w1ts.val=p4DataLow[value]; GPIO.out1_w1ts.val=p4DataHigh[value];
-  GPIO.out1_w1tc.val=1UL << (LCD_WR-32);
-  delayMicroseconds(1);
-  GPIO.out1_w1ts.val=1UL << (LCD_WR-32);
+static bool p4BeginBus() {
+  p4TransferDone=xSemaphoreCreateBinary();
+  if(!p4TransferDone) return false;
+  esp_lcd_i80_bus_config_t bus{};
+  bus.dc_gpio_num=LCD_RS; bus.wr_gpio_num=LCD_WR; bus.clk_src=LCD_CLK_SRC_DEFAULT;
+  for(int i=0;i<8;i++) bus.data_gpio_nums[i]=LCD_DATA[i];
+  bus.bus_width=8; bus.max_transfer_bytes=1024*8*sizeof(lv_color_t);
+  if(esp_lcd_new_i80_bus(&bus,&p4Bus)!=ESP_OK) return false;
+  esp_lcd_panel_io_i80_config_t io{};
+  io.cs_gpio_num=LCD_CS; io.pclk_hz=5000000; io.trans_queue_depth=1;
+  io.lcd_cmd_bits=8; io.lcd_param_bits=8;
+  io.dc_levels.dc_idle_level=0; io.dc_levels.dc_cmd_level=0;
+  io.dc_levels.dc_dummy_level=1; io.dc_levels.dc_data_level=1;
+  io.on_color_trans_done=p4TransferComplete;
+  if(esp_lcd_new_panel_io_i80(p4Bus,&io,&p4Io)!=ESP_OK) return false;
+  p4Pixels=(lv_color_t *)esp_lcd_i80_alloc_draw_buffer(p4Io,1024*8*sizeof(lv_color_t),MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA);
+  return p4Pixels!=nullptr;
+}
+static bool p4WriteReg(uint8_t reg,uint8_t value) {
+  return esp_lcd_panel_io_tx_param(p4Io,reg,&value,1)==ESP_OK;
+}
+static bool p4Write16(uint8_t reg,uint16_t value) {
+  return p4WriteReg(reg,(uint8_t)value) && p4WriteReg(reg+1,(uint8_t)(value>>8));
 }
 static void p4Flush(lv_disp_drv_t *driver,const lv_area_t *area,lv_color_t *pixels) {
   const int w=area->x2-area->x1+1, h=area->y2-area->y1+1;
-  reg16(0x56,area->x1); reg16(0x58,area->y1); reg16(0x5a,w); reg16(0x5c,h);
-  reg16(0x5f,area->x1); reg16(0x61,area->y1); lcdWrite(false,0x04);
-  digitalWrite(LCD_RS,HIGH); digitalWrite(LCD_CS,LOW);
-  for(int i=0;i<w*h;i++) {
-    uint16_t color=pixels[i].full;
-    p4StreamByte((uint8_t)color); p4StreamByte((uint8_t)(color>>8));
-    if((i&2047)==2047) vTaskDelay(1);
-  }
-  digitalWrite(LCD_CS,HIGH);
+  bool ok=p4Write16(0x56,area->x1) && p4Write16(0x58,area->y1) &&
+    p4Write16(0x5a,w) && p4Write16(0x5c,h) &&
+    p4Write16(0x5f,area->x1) && p4Write16(0x61,area->y1);
+  if(ok && esp_lcd_panel_io_tx_color(p4Io,0x04,pixels,w*h*sizeof(lv_color_t))==ESP_OK) {
+    xSemaphoreTake(p4TransferDone,portMAX_DELAY);
+  } else Serial.println("LT7381 display transfer failed");
   lv_disp_flush_ready(driver);
 }
 static void p4TouchRead(lv_indev_drv_t *,lv_indev_data_t *data) {
@@ -141,7 +153,8 @@ static void p4UpdateUi() {
   }
 }
 static bool p4DashboardBegin() {
-  p4PrepareBus(); lv_init(); lv_disp_draw_buf_init(&p4DrawBuffer,p4Pixels,nullptr,1024*8);
+  if(!p4BeginBus()) { Serial.println("LT7381 8080 bus initialization failed"); return false; }
+  lv_init(); lv_disp_draw_buf_init(&p4DrawBuffer,p4Pixels,nullptr,1024*8);
   lv_disp_drv_init(&p4DisplayDriver); p4DisplayDriver.hor_res=1024; p4DisplayDriver.ver_res=600;
   p4DisplayDriver.flush_cb=p4Flush; p4DisplayDriver.draw_buf=&p4DrawBuffer; lv_disp_drv_register(&p4DisplayDriver);
   lv_indev_drv_init(&p4InputDriver); p4InputDriver.type=LV_INDEV_TYPE_POINTER; p4InputDriver.read_cb=p4TouchRead; lv_indev_drv_register(&p4InputDriver);

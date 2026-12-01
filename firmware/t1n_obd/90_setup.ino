@@ -8,7 +8,7 @@
 static void p4DisplayTestTask(void *) {
   p4DisplayTestBegin();
   if (!lcdReady) { vTaskDelete(nullptr); return; }
-  p4DashboardBegin();
+  if (!p4DashboardBegin()) { vTaskDelete(nullptr); return; }
   for (;;) { p4DashboardTick(); vTaskDelay(pdMS_TO_TICKS(20)); }
 }
 #endif
