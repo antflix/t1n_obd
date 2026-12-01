@@ -11,7 +11,7 @@ The existing LT7381 and GSL1680 wiring remains unchanged. A low-priority
 display task owns LVGL and the screen; the diagnostic loop publishes only a
 small, numeric snapshot. Display updates do not request ECU sessions or use
 browser-collected measurements. Invalid or 24-second-old values show `--`.
-A touch on a card shows the reading age. Boost is absolute MAP, not gauge boost.
+The health page has coolant and oil gauges with pressure and voltage tiles; the sensors button switches to a six-tile view. A touch on a card shows the reading age. Boost is absolute MAP, not gauge boost. Gauge ranges are display scales, not alarm limits.
 
 This first screen is a test build, not a complete dashboard. History charts,
 fault details, persistent alert acknowledgment, and the full-screen critical
