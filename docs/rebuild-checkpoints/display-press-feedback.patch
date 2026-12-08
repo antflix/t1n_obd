@@ -1,0 +1,133 @@
+--- a/firmware/t1n_obd/lv_conf.h
++++ b/firmware/t1n_obd/lv_conf.h
+@@ -595,5 +595,5 @@
+ 
+     /*Default transition time in [ms]*/
+-    #define LV_THEME_DEFAULT_TRANSITION_TIME 80
++    #define LV_THEME_DEFAULT_TRANSITION_TIME 0
+ #endif /*LV_USE_THEME_DEFAULT*/
+ 
+--- a/firmware/t1n_obd/p4_lvgl_dashboard.h
++++ b/firmware/t1n_obd/p4_lvgl_dashboard.h
+@@ -7,4 +7,5 @@
+ #include <freertos/semphr.h>
+ #include "p4_lvgl_memory.h"
++#include "p4_press_feedback.h"
+ 
+ // The diagnostic loop publishes plain numeric values; LVGL owns all its objects
+@@ -181,5 +182,5 @@
+   p4Label(p4Picker,"Choose a measurement",24,19,&lv_font_montserrat_24,0xeaf3f8);
+   lv_obj_t *close=p4Panel(p4Picker,550,12,70,48,0x263c4c);
+-  lv_obj_add_flag(close,LV_OBJ_FLAG_CLICKABLE); lv_obj_add_event_cb(close,p4ClosePicker,LV_EVENT_CLICKED,nullptr);
++  lv_obj_add_flag(close,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(close); lv_obj_add_event_cb(close,p4ClosePicker,LV_EVENT_CLICKED,nullptr);
+   lv_obj_t *x=p4Label(close,"X",0,0,&lv_font_montserrat_20,0xeaf3f8); lv_obj_center(x);
+   lv_obj_t *list=lv_obj_create(p4Picker); lv_obj_set_pos(list,18,77); lv_obj_set_size(list,608,392);
+@@ -191,5 +192,5 @@
+     if((i==10||i==11||i==13||i==14)&&!available.metric[i].valid)continue;
+     lv_obj_t *item=p4Panel(list,0,row++*57,590,51,0x192e3d); lv_obj_set_style_radius(item,8,0);
+-    lv_obj_add_flag(item,LV_OBJ_FLAG_CLICKABLE); lv_obj_add_event_cb(item,p4ChooseMetric,LV_EVENT_CLICKED,(void *)(intptr_t)i);
++    lv_obj_add_flag(item,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(item); lv_obj_add_event_cb(item,p4ChooseMetric,LV_EVENT_CLICKED,(void *)(intptr_t)i);
+     p4Label(item,p4Names[i],16,15,&lv_font_montserrat_20,0xe2f0f6);
+     p4Label(item,p4Units[i],520,17,&lv_font_montserrat_14,0x8faabd);
+@@ -198,5 +199,5 @@
+ static void p4MakeTile(lv_obj_t *parent,int page,int slot,int x,int y) {
+   lv_obj_t *card=p4Panel(parent,x,y,314,162,0x111f2d);
+-  if(page==0) { lv_obj_add_flag(card,LV_OBJ_FLAG_CLICKABLE); lv_obj_add_event_cb(card,p4CardTapped,LV_EVENT_CLICKED,(void *)(intptr_t)slot); }
++  if(page==0) { lv_obj_add_flag(card,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(card); lv_obj_add_event_cb(card,p4CardTapped,LV_EVENT_CLICKED,(void *)(intptr_t)slot); }
+   p4Titles[page][slot]=p4Label(card,"",16,13,&lv_font_montserrat_14,0xa4bacb);
+   p4Values[page][slot]=p4Label(card,"--",16,40,&lv_font_montserrat_28,0xf0f6fb);
+@@ -334,5 +335,5 @@
+   lv_obj_add_flag(p4Pages[1],LV_OBJ_FLAG_HIDDEN);
+   p4ModeButton=p4Panel(screen,807,79,190,45,0x185269);
+-  lv_obj_add_flag(p4ModeButton,LV_OBJ_FLAG_CLICKABLE); lv_obj_add_event_cb(p4ModeButton,p4ChangeMode,LV_EVENT_CLICKED,nullptr);
++  lv_obj_add_flag(p4ModeButton,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(p4ModeButton); lv_obj_add_event_cb(p4ModeButton,p4ChangeMode,LV_EVENT_CLICKED,nullptr);
+   p4ModeLabel=p4Label(p4ModeButton,"CHARTS",0,0,&lv_font_montserrat_20,0xe2f0f6); lv_obj_center(p4ModeLabel);
+   p4Footer=p4Label(screen,"Tap a tile to change its measurement",27,494,&lv_font_montserrat_14,0x809bad);
+@@ -340,5 +341,5 @@
+   for(int i=0;i<4;i++) { p4Nav[i]=p4Panel(screen,24+i*246,526,232,59,i==0?0x185269:0x101f2c);
+     lv_obj_set_style_border_color(p4Nav[i],lv_color_hex(i==0?0x3eafc9:0x263b4b),0);
+-    lv_obj_add_flag(p4Nav[i],LV_OBJ_FLAG_CLICKABLE); lv_obj_add_event_cb(p4Nav[i],p4ChangePage,LV_EVENT_CLICKED,(void *)(intptr_t)i);
++    lv_obj_add_flag(p4Nav[i],LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(p4Nav[i]); lv_obj_add_event_cb(p4Nav[i],p4ChangePage,LV_EVENT_CLICKED,(void *)(intptr_t)i);
+     lv_obj_t *label=p4Label(p4Nav[i],nav[i],0,0,&lv_font_montserrat_20,0xe2f0f6); lv_obj_center(label); }
+   p4LastTick=millis(); p4UpdateUi();p4UiStage=3;p4UiReady=true;return true;
+--- a/firmware/t1n_obd/p4_operator_tests.h
++++ b/firmware/t1n_obd/p4_operator_tests.h
+@@ -27,5 +27,5 @@
+ }
+ static lv_obj_t *p4TestButton(lv_obj_t *parent,const char *text,int x,int y,int width,int action,uint32_t color){
+- lv_obj_t *b=lv_btn_create(parent);lv_obj_set_pos(b,x,y);lv_obj_set_size(b,width,48);lv_obj_set_style_bg_color(b,lv_color_hex(color),0);
++ lv_obj_t *b=lv_btn_create(parent);p4PressFeedback(b);lv_obj_set_pos(b,x,y);lv_obj_set_size(b,width,48);lv_obj_set_style_bg_color(b,lv_color_hex(color),0);
+  lv_obj_add_event_cb(b,p4TestAction,LV_EVENT_CLICKED,(void *)(intptr_t)action);lv_obj_t *l=p4Label(b,text,0,0,&lv_font_montserrat_14,0xffffff);lv_obj_center(l);return b;
+ }
+@@ -95,10 +95,10 @@
+ static void p4TestBuild(lv_obj_t *parent){
+  p4TestList=lv_obj_create(parent);lv_obj_set_pos(p4TestList,0,0);lv_obj_set_size(p4TestList,278,342);lv_obj_set_style_pad_all(p4TestList,4,0);lv_obj_set_style_bg_color(p4TestList,lv_color_hex(0x101f2d),0);lv_obj_set_scroll_dir(p4TestList,LV_DIR_VER);lv_obj_set_style_border_color(p4TestList,lv_color_hex(0x344c61),0);
+- int row=0;for(const auto &g:OP_GUIDES){lv_obj_t *b=lv_btn_create(p4TestList);lv_obj_set_pos(b,0,row++*77);lv_obj_set_size(b,248,70);lv_obj_set_style_bg_color(b,lv_color_hex(0x20384b),0);lv_obj_add_event_cb(b,p4TestSelect,LV_EVENT_CLICKED,(void *)(intptr_t)g.id);char text[100];snprintf(text,sizeof(text),"%d  %s\n%s%s",g.id,g.title,g.module,g.enabled?"":" / guide only");lv_obj_t *l=p4Label(b,text,0,0,&lv_font_montserrat_14,0xf1f6fb);lv_obj_set_width(l,226);lv_obj_center(l);}
++ int row=0;for(const auto &g:OP_GUIDES){lv_obj_t *b=lv_btn_create(p4TestList);p4PressFeedback(b);lv_obj_set_pos(b,0,row++*77);lv_obj_set_size(b,248,70);lv_obj_set_style_bg_color(b,lv_color_hex(0x20384b),0);lv_obj_add_event_cb(b,p4TestSelect,LV_EVENT_CLICKED,(void *)(intptr_t)g.id);char text[100];snprintf(text,sizeof(text),"%d  %s\n%s%s",g.id,g.title,g.module,g.enabled?"":" / guide only");lv_obj_t *l=p4Label(b,text,0,0,&lv_font_montserrat_14,0xf1f6fb);lv_obj_set_width(l,226);lv_obj_center(l);}
+  p4TestContent=lv_obj_create(parent);lv_obj_set_pos(p4TestContent,290,0);lv_obj_set_size(p4TestContent,680,235);lv_obj_set_style_bg_color(p4TestContent,lv_color_hex(0x101f2d),0);lv_obj_set_style_pad_all(p4TestContent,12,0);lv_obj_set_scroll_dir(p4TestContent,LV_DIR_VER);lv_obj_set_style_border_color(p4TestContent,lv_color_hex(0x344c61),0);
+  p4TestTitle=p4Label(p4TestContent,"Choose a test",0,0,&lv_font_montserrat_20,0xf1f6fb);lv_obj_set_width(p4TestTitle,625);
+  p4TestText=p4Label(p4TestContent,"Browse guides on the left. Browsing sends no diagnostic command.",0,32,&lv_font_montserrat_14,0xe4eef7);lv_obj_set_width(p4TestText,625);
+  p4TestDetails=p4Label(p4TestContent,"",0,68,&lv_font_montserrat_14,0xb6ccdd);lv_obj_set_width(p4TestDetails,625);
+- p4TestMore=lv_btn_create(parent);lv_obj_set_size(p4TestMore,185,48);lv_obj_set_style_bg_color(p4TestMore,lv_color_hex(0x234253),0);
++ p4TestMore=lv_btn_create(parent);p4PressFeedback(p4TestMore);lv_obj_set_size(p4TestMore,185,48);lv_obj_set_style_bg_color(p4TestMore,lv_color_hex(0x234253),0);
+  lv_obj_add_event_cb(p4TestMore,p4TestToggleDetails,LV_EVENT_CLICKED,nullptr);
+  lv_obj_t *more=p4Label(p4TestMore,"Steps & details",0,0,&lv_font_montserrat_14,0xffffff);lv_obj_center(more);
+--- a/firmware/t1n_obd/p4_alerts_page.h
++++ b/firmware/t1n_obd/p4_alerts_page.h
+@@ -154,5 +154,5 @@
+  p4AlertDetailStatus=p4Label(detail,"",17,85,&lv_font_montserrat_14,0xa4bac8);
+  lv_obj_set_width(p4AlertDetailStatus,706);
+- p4AlertAck=lv_btn_create(detail);lv_obj_set_pos(p4AlertAck,741,28);lv_obj_set_size(p4AlertAck,209,64);
++ p4AlertAck=lv_btn_create(detail);p4PressFeedback(p4AlertAck);lv_obj_set_pos(p4AlertAck,741,28);lv_obj_set_size(p4AlertAck,209,64);
+  lv_obj_set_style_bg_color(p4AlertAck,lv_color_hex(0x7b3439),0);
+  lv_obj_add_event_cb(p4AlertAck,p4AlertAcknowledge,LV_EVENT_CLICKED,nullptr);
+--- /dev/null
++++ b/firmware/t1n_obd/p4_press_feedback.h
+@@ -0,0 +1,25 @@
++#pragma once
++// LVGL owns PRESSED on touch-down and clears it on RELEASED / PRESS_LOST.
++// Keep actions on CLICKED. Shared state styles need no callback or manual redraw.
++static void p4PressFeedback(lv_obj_t *o){
++ static_assert(LV_THEME_DEFAULT_TRANSITION_TIME==0,"Native press feedback must not animate");
++ static lv_style_t pressed,disabledPressed;
++ static bool ready=false;
++ if(!ready){
++  lv_style_init(&pressed);
++  lv_style_set_outline_width(&pressed,3);
++  lv_style_set_outline_pad(&pressed,-5); // Inset: keep selection/alert border visible.
++  lv_style_set_outline_color(&pressed,lv_color_hex(0xe2f0f6));
++  lv_style_set_outline_opa(&pressed,LV_OPA_COVER);
++  // Keep the original fill, text, semantic colors and shadow while pressed.
++  lv_style_set_color_filter_opa(&pressed,LV_OPA_TRANSP);
++  // The default button theme grows by 3px; feedback stays inside its old box.
++  lv_style_set_transform_width(&pressed,0);
++  lv_style_set_transform_height(&pressed,0);
++  lv_style_init(&disabledPressed);
++  lv_style_set_outline_opa(&disabledPressed,LV_OPA_TRANSP);
++  ready=true;
++ }
++ lv_obj_add_style(o,&pressed,LV_PART_MAIN|LV_STATE_PRESSED);
++ lv_obj_add_style(o,&disabledPressed,LV_PART_MAIN|LV_STATE_PRESSED|LV_STATE_DISABLED);
++}
+--- a/tests/native_p4/prepare.py
++++ b/tests/native_p4/prepare.py
+@@ -17,4 +17,5 @@
+ #include <cstdlib>
+ #include "p4_lvgl_memory.h"
++#include "p4_press_feedback.h"
+ #include "operator_runner.h"
+ #define P4_NATIVE_UI_TEST 1
+@@ -39,5 +40,12 @@
+ static void render(const char *path){now+=100;lv_tick_inc(100);lv_refr_now(nullptr);FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\\n1024 600\\n255\\n");for(auto pixel:frame){uint32_t c=lv_color_to32(pixel);unsigned char rgb[]={uint8_t(c>>16),uint8_t(c>>8),uint8_t(c)};fwrite(rgb,1,3,f);}fclose(f);}
+ int main(){if(getenv("P4_NATIVE_NO_UI_MEMORY")){assert(!p4DashboardBegin());assert(p4UiStage==-2&&!p4UiReady);puts("Dashboard memory exhaustion: no lv_init or crash PASS");return 0;}
+-assert(p4DashboardBegin());assert(p4UiReady&&p4UiStage==3);assert(t1n_lvgl_pool_location()==(getenv("P4_NATIVE_NO_PSRAM")?2:1));lv_event_send(p4Nav[2],LV_EVENT_CLICKED,nullptr);render("/tmp/p4-test-catalog.ppm");
++assert(p4DashboardBegin());assert(p4UiReady&&p4UiStage==3);
++lv_obj_add_state(p4Nav[2],LV_STATE_PRESSED);
++assert(lv_obj_get_style_outline_width(p4Nav[2],LV_PART_MAIN)==3);
++assert(lv_obj_get_style_transform_width(p4Nav[2],LV_PART_MAIN)==0);
++assert(!queued);
++lv_obj_add_state(p4Nav[2],LV_STATE_DISABLED);
++assert(lv_obj_get_style_outline_opa(p4Nav[2],LV_PART_MAIN)==LV_OPA_TRANSP);
++lv_obj_clear_state(p4Nav[2], LV_STATE_PRESSED|LV_STATE_DISABLED);assert(t1n_lvgl_pool_location()==(getenv("P4_NATIVE_NO_PSRAM")?2:1));lv_event_send(p4Nav[2],LV_EVENT_CLICKED,nullptr);render("/tmp/p4-test-catalog.ppm");
+ for(const auto &g:OP_GUIDES){p4TestSelected=g.id;p4TestRevision=UINT32_MAX;p4TestRefresh();lv_obj_update_layout(p4TestContent);assert(lv_obj_get_width(p4TestText)<lv_obj_get_width(p4TestContent));assert(!queued);}
+ p4TestSelected=1;p4TestRevision=UINT32_MAX;p4TestRefresh();p4UpdateUi();render("/tmp/p4-test-blower-ready.ppm");
