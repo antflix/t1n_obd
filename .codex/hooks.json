@@ -1,0 +1,1 @@
+{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"python3 \"$(git rev-parse --show-toplevel)/scripts/end_turn_release.py\" --hook","timeout":10,"statusMessage":"Checkpointing scanner changes"}]}]}}

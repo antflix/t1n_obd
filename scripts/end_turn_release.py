@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""Project-only turn checkpoint. Deployment is a separate verified release step."""
+import argparse
+import fcntl
+import hashlib
+import re
+import time
+import zipfile
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+SCANNER = "http://192.168.8.233"
+ORIGIN = "https://github.com/antflix/t1n_obd.git"
+SAFE_DIRS = ("firmware/t1n_obd/", "firmware/sdcard/", "scripts/", "tests/", "design/", "data/", ".codex/")
+SAFE_EXT = {".c", ".cpp", ".h", ".hpp", ".ino", ".py", ".js", ".cjs", ".mjs", ".json", ".css", ".html", ".toml"}
+
+
+def run(*cmd, capture=False, **kwargs):
+    return subprocess.run(cmd, check=True, text=True, stdout=subprocess.PIPE if capture else None, **kwargs)
+
+
+def git(*args):
+    return run("git", *args, capture=True).stdout.strip()
+
+
+def staged_paths():
+    return run("git", "diff", "--cached", "--name-only", "--no-renames", "-z", capture=True).stdout.rstrip("\0").split("\0")
+
+
+def safe_path(name):
+    return (name.startswith(SAFE_DIRS) and Path(name).suffix in SAFE_EXT and
+            not any(x in name.lower() for x in ("/.env", "secret", "credential", "password", "token", "private_key")))
+
+
+def checkpoint(allow_upload):
+    branch = git("symbolic-ref", "--short", "HEAD")
+    if not branch.startswith(("recovery/p4-", "release/p4-", "tooling/scanner-turn-")):
+        return "Skipped: not a scanner work branch."
+    if git("remote", "get-url", "--push", "origin") != ORIGIN:
+        raise RuntimeError("Unexpected GitHub destination.")
+    lockpath = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "turn-release.lock"
+    with lockpath.open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return "Checkpoint already running."
+        paths = [p for p in staged_paths() if p]
+        if paths:
+            if not all(safe_path(p) for p in paths):
+                raise RuntimeError("Staged files include paths outside the hook source allowlist; nothing committed.")
+            run("git", "diff", "--cached", "--check")
+            # Do not collect unstaged/untracked files or other collaborators' edits.
+            run("git", "commit", "-m", "Checkpoint reviewed scanner changes")
+        commit = git("rev-parse", "HEAD")
+        ref = "refs/heads/" + branch
+        env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_SSH_COMMAND="ssh -oBatchMode=yes")
+        # This stage never contacts the ESP, even if a prior OTA is pending.
+        run("git", "push", "origin", "HEAD:" + ref, timeout=90, env=env)
+        actual = run("git", "ls-remote", "--refs", "origin", ref, capture=True, timeout=30, env=env).stdout.split()
+        if not actual or actual[0] != commit:
+            raise RuntimeError("GitHub did not report the checkpoint commit.")
+        print("GitHub checkpoint verified: " + commit, flush=True)
+        if branch.startswith("tooling/"):
+            return "Tooling branch: no firmware build."
+        release_dir = Path.home() / "sprinter-turn-releases" / commit
+        release_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        app, bundle = build(commit, release_dir)
+        if not allow_upload:
+            return "Build preserved; no deployment on this run."
+        proof = release_dir / "approved.json"
+        if not proof.is_file():
+            return "Build preserved; not yet qualified for automatic installation."
+        return deploy(app, bundle, json.loads(proof.read_text()), release_dir)
+
+
+
+def digest(p):
+    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+
+def build(commit, out):
+    source, archive = out / "source", out / "source.tar"
+    app, bundle = out / "build/t1n_obd.ino.bin", out / "web.zip"
+    manifest = out / "build.json"
+    if manifest.is_file() and app.is_file() and bundle.is_file() and archive.is_file():
+        m = json.loads(manifest.read_text())
+        if (m["commit"], m["app"], m["web"], m["source"]) == (commit, digest(app), digest(bundle), digest(archive)):
+            return app, bundle
+    source.mkdir(exist_ok=True)
+    with archive.open("wb") as stream:
+        subprocess.run(["git", "archive", commit], stdout=stream, check=True)
+    run("tar", "-xf", str(archive), "-C", str(source))
+    run("npm", "ci", "--include=dev", "--prefix", "design/pi-health-preview", cwd=source, timeout=240)
+    run("node", "design/pi-health-preview/build-live.mjs", cwd=source, timeout=120)
+    run(sys.executable, "scripts/build_p4.py", "--build-path", str(app.parent),
+        "--assets-zip", str(bundle), cwd=source, timeout=1200)
+    result = {"commit": commit, "app": digest(app), "web": digest(bundle), "source": digest(archive)}
+    tmp = out / "build.json.tmp"
+    tmp.write_text(json.dumps(result, indent=2) + "\n")
+    tmp.replace(manifest)
+    return app, bundle
+
+
+def deploy(app, bundle, proof, out):
+    # Existing updater and SD readback helpers are reused. A release proof is
+    # written only after feature, profile and rollback checks, never by Stop.
+    from provision_sd import upload
+    if (out / "installed.json").is_file():
+        return "Release already verified on this device."
+    if (proof.get("commit"), proof.get("app"), proof.get("web")) != (out.name, digest(app), digest(bundle)):
+        raise RuntimeError("Release qualification does not match this build.")
+    if proof.get("profile") != "rewired-abs23-touch-polled-audio-i2c1":
+        raise RuntimeError("Release profile mismatch.")
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", proof.get("from", "")):
+        raise RuntimeError("Release proof lacks the expected installed version.")
+    def get(path):
+        return json.loads(run("curl", "--noproxy", "*", "-fsS", "--max-time", "3", SCANNER+path,
+                              capture=True, stderr=subprocess.DEVNULL).stdout)
+    with zipfile.ZipFile(bundle) as z:
+        names = z.namelist()
+        if names != list(dict.fromkeys(names)) or "www/manifest.json" not in names:
+            raise RuntimeError("Invalid assets archive.")
+        assets = {n:z.read(n) for n in names}
+    sd = json.loads(assets.pop("www/manifest.json"))
+    target = sd.get("version")
+    if not target or target == proof["from"] or target != proof.get("version"):
+        raise RuntimeError("Release needs a unique target firmware version.")
+    if set(assets) != set(sd["sha256"]) or any(
+        not re.fullmatch(r"www/[A-Za-z0-9_.-]+", n) or hashlib.sha256(v).hexdigest() != sd["sha256"][n]
+        for n, v in assets.items()
+    ):
+        raise RuntimeError("Release assets do not match manifest hashes.")
+    try:
+        status = get("/api/status")
+        display = get("/api/display/status")
+    except (subprocess.SubprocessError, ValueError):
+        return "ESP offline/unreachable; build and GitHub commit are preserved."
+    if not display.get("uiReady") or status.get("firmware") not in (proof["from"], target):
+        return "Device identity or current version did not match; not uploaded."
+    if any(status.get(k) for k in ("connected", "busy", "polling")):
+        return "Scanner is busy; upload deferred."
+    pending = out / "ota-attempted"
+    if status["firmware"] != target:
+        if pending.exists():
+            return "Previous OTA was attempted; verify device state before retrying."
+        pending.write_text(str(time.time()))
+        try:
+            run("curl", "--noproxy", "*", "-fsS", "--max-time", "90", "-F",
+                "file=@" + str(app), SCANNER+"/api/update")
+        except subprocess.SubprocessError:
+            # A response can be lost during reboot; never resend blindly.
+            pass
+        for _ in range(15):
+            time.sleep(2)
+            try:
+                status = get("/api/status")
+                if status.get("firmware") == target and get("/api/display/status").get("uiReady"):
+                    break
+            except (subprocess.SubprocessError, ValueError):
+                pass
+        else:
+            return "OTA attempt not verified; no automatic retry."
+    if any(status.get(k) for k in ("connected", "busy", "polling")):
+        return "ESP firmware verified; SD asset sync deferred while scanner is busy."
+    if get("/api/sd/status").get("mounted"):
+        with zipfile.ZipFile(bundle) as z:
+            for n in [*assets, "www/manifest.json"]:
+                upload(SCANNER, n.split("/")[1], z.read(n))
+    (out / "installed.json").write_text(json.dumps({"version":target, "at":time.time()})+"\n")
+    return "ESP firmware verified: " + target
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("--hook", action="store_true")
+    p.add_argument("--allow-upload", action="store_true")
+    args = p.parse_args()
+    if args.hook:
+        # Stop expects one JSON object on stdout. A detached worker lets the
+        # turn end without tying its timeout to GitHub or Arduino CLI.
+        event = json.load(sys.stdin)
+        if event.get("stop_hook_active"):
+            print("{}")
+            return
+        root = git("rev-parse", "--show-toplevel")
+        state = Path(git("rev-parse", "--path-format=absolute", "--git-dir"))
+        with (state / "turn-release.log").open("a") as log:
+            subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "--allow-upload"], cwd=root,
+                             stdin=subprocess.DEVNULL, stdout=log, stderr=log,
+                             start_new_session=True)
+        print("{}")
+        return
+    print(checkpoint(args.allow_upload))
+
+
+if __name__ == "__main__":
+    main()
