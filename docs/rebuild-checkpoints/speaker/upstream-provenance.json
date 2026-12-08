@@ -1,0 +1,20 @@
+{
+  "es8311.c": {
+    "repo": "waveshareteam/ESP32-P4-WIFI6-Touch-LCD-5",
+    "ref": "8f7f3fc60c31701c4382f3adf60da64c1ed06dd1",
+    "path": "examples/arduino/examples/09_Audio_Playback/es8311.c",
+    "sha256": "54cf13ae1d977c130844e03ae44a63e7a87f26bee168f644a1731477fe1dd6b1"
+  },
+  "es8311.h": {
+    "repo": "waveshareteam/ESP32-P4-WIFI6-Touch-LCD-5",
+    "ref": "8f7f3fc60c31701c4382f3adf60da64c1ed06dd1",
+    "path": "examples/arduino/examples/09_Audio_Playback/es8311.h",
+    "sha256": "db17f2ba40e79280e1c9f9ae2bdf8c347f739da7c5b1fb72ba9879c59d4e5743"
+  },
+  "es8311_reg.h": {
+    "repo": "waveshareteam/ESP32-P4-WIFI6-Touch-LCD-5",
+    "ref": "8f7f3fc60c31701c4382f3adf60da64c1ed06dd1",
+    "path": "examples/arduino/examples/09_Audio_Playback/es8311_reg.h",
+    "sha256": "fa76f643f51eb6d6a2079a669d3b9048a4456adf4cc7d9e8f52b80d7ee55d813"
+  }
+}
