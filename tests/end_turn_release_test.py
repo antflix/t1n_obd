@@ -21,7 +21,7 @@ class ReleaseTests(unittest.TestCase):
                         "rev-parse":d if a[-1]=="--git-common-dir" else "abc"}[a[0]]
             def run(*a, **k):
                 log.append(a)
-                return subprocess.CompletedProcess(a,0,"abc refs/heads/recovery/p4-test")
+                return subprocess.CompletedProcess(a,0,"abc refs/heads/recovery/p4-test" if any(c[:2] == ("git","push") for c in log) else "")
             def build(*a):
                 self.assertTrue(any(c[:2] == ("git","push") for c in log))
                 raise RuntimeError("compile failed")

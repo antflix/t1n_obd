@@ -58,16 +58,37 @@ def checkpoint(allow_upload):
         ref = "refs/heads/" + branch
         env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_SSH_COMMAND="ssh -oBatchMode=yes")
         # This stage never contacts the ESP, even if a prior OTA is pending.
-        run("git", "push", "origin", "HEAD:" + ref, timeout=90, env=env)
-        actual = run("git", "ls-remote", "--refs", "origin", ref, capture=True, timeout=30, env=env).stdout.split()
-        if not actual or actual[0] != commit:
-            raise RuntimeError("GitHub did not report the checkpoint commit.")
-        print("GitHub checkpoint verified: " + commit, flush=True)
+        published = False
+        try:
+            def is_published():
+                actual = run("git", "ls-remote", "--refs", "origin", ref, capture=True,
+                             timeout=30, env=env).stdout.split()
+                return bool(actual and actual[0] == commit)
+            published = is_published()
+            if not published:
+                run("git", "push", "origin", "HEAD:" + ref, timeout=90, env=env)
+                published = is_published()
+        except subprocess.SubprocessError:
+            pass
+        if published:
+            print("GitHub checkpoint verified: " + commit, flush=True)
+        else:
+            # ML4 has the existing authenticated GitHub SSH session and pulls
+            # only this explicit commit/branch request over its pinned HA SSH.
+            queue = lockpath.parent / "turn-push"
+            queue.mkdir(mode=0o700, exist_ok=True)
+            request = queue / (hashlib.sha256(ref.encode()).hexdigest() + ".json")
+            draft = request.with_suffix(".new")
+            draft.write_text(json.dumps({"ref":ref, "commit":commit}) + "\n")
+            draft.replace(request)
+            print("GitHub push queued: " + commit, flush=True)
         if branch.startswith("tooling/"):
             return "Tooling branch: no firmware build."
         release_dir = Path.home() / "sprinter-turn-releases" / commit
         release_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         app, bundle = build(commit, release_dir)
+        if not published:
+            return "Build preserved; GitHub verification pending."
         if not allow_upload:
             return "Build preserved; no deployment on this run."
         proof = release_dir / "approved.json"
