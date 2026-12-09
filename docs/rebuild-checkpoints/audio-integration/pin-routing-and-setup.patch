@@ -1,0 +1,35 @@
+--- a/firmware/t1n_obd/15_relay_router.ino
++++ b/firmware/t1n_obd/15_relay_router.ino
+@@ -9,2 +9,3 @@
+-static const uint8_t K_RX[4]  = {52,30,49,2};
+-static const uint8_t K_TX[4]  = {51,28,4,7};
++#include "release_profile.h"
++static constexpr uint8_t K_RX[4]  = {52,30,49,2};
++static constexpr uint8_t K_TX[4]  = {51,28,4,T1N_REWIRED_AUDIO ? 23 : 7};
+--- a/firmware/t1n_obd/90_setup.ino
++++ b/firmware/t1n_obd/90_setup.ino
+@@ -125,0 +126,4 @@
++#if defined(CONFIG_IDF_TARGET_ESP32P4)
++ web.on("/api/audio",HTTP_GET,audibleStatus);
++ web.on("/api/audio",HTTP_POST,audibleAction);
++#endif
+@@ -311,0 +316 @@
++audibleBegin();
+@@ -318,0 +324 @@
++audibleTick();
+--- a/firmware/t1n_obd/p4_display_test.h
++++ b/firmware/t1n_obd/p4_display_test.h
+@@ -7,0 +8 @@
++#include "release_profile.h"
+@@ -106 +107,5 @@
+-  pinMode(TOUCH_INT,INPUT); pinMode(TOUCH_RESET,OUTPUT);
++  // Rewired scanner polls touch and reserves GPIO23 for ABS TX.
++#if !T1N_REWIRED_AUDIO
++  pinMode(TOUCH_INT,INPUT);
++#endif
++  pinMode(TOUCH_RESET,OUTPUT);
+--- a/firmware/t1n_obd/t1n_obd.ino
++++ b/firmware/t1n_obd/t1n_obd.ino
+@@ -94 +94 @@
+-static const char* FIRMWARE_VERSION = "1.10.49-p4-operator-tests";
++static const char* FIRMWARE_VERSION = "1.10.57-p4-rebuild-audio-dev1";
