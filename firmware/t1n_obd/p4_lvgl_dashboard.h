@@ -28,6 +28,7 @@ static SemaphoreHandle_t p4TransferDone;
 static lv_disp_drv_t p4DisplayDriver;
 static lv_indev_drv_t p4InputDriver;
 static lv_obj_t *p4Status,*p4StatusDot,*p4PageTitle,*p4Subtitle,*p4Footer,*p4Pages[4],*p4Nav[4],*p4ModeButton,*p4ModeLabel,*p4Picker;
+static lv_obj_t *p4AlertNavBadge,*p4AlertNavCount;
 static lv_obj_t *p4Values[2][6],*p4Details[2][6],*p4Titles[2][6],*p4Charts[6];
 static lv_chart_series_t *p4Series[6];
 static lv_coord_t p4OverviewY[6][P4_POINTS];
@@ -243,13 +244,33 @@ static void p4MakeTile(lv_obj_t *parent,int page,int slot,int x,int y) {
 }
 static void p4CsvRefresh();
 static void p4SavedAvailability();
+static void p4AlertNavRefresh(const P4AlertsSnapshot &alerts,const audible::View &sound) {
+  unsigned critical=0,custom=0;
+  for(uint8_t i=0;i<alerts.count&&i<3;i++)critical+=alerts.rows[i].active&&!alerts.rows[i].acknowledged;
+  for(const auto &state:sound.custom)custom+=state.active&&!state.acknowledged;
+  const unsigned count=critical+custom;
+  const bool visible=count!=0;
+  if(visible==lv_obj_has_flag(p4AlertNavBadge,LV_OBJ_FLAG_HIDDEN))
+    p4AlertShow(p4AlertNavBadge,visible);
+  if(visible){
+    char label[4];snprintf(label,sizeof(label),"%u",count);
+    p4SetText(p4AlertNavCount,label);
+    const lv_color_t fill=lv_color_hex(critical?0xff856f:0xffc15a);
+    if(lv_obj_get_style_bg_color(p4AlertNavBadge,0).full!=fill.full)
+      lv_obj_set_style_bg_color(p4AlertNavBadge,fill,0);
+  }
+  const lv_color_t border=lv_color_hex(critical?0xff856f:custom?0xffc15a:p4Page==3?0x3eafc9:0x263b4b);
+  if(lv_obj_get_style_border_color(p4Nav[3],0).full!=border.full)
+    lv_obj_set_style_border_color(p4Nav[3],border,0);
+}
 static void p4ChangePage(lv_event_t *event) {
   int nextPage=(int)(intptr_t)lv_event_get_user_data(event);
   if(p4Page==2&&nextPage!=2)p4TestLeave();
   p4Page=nextPage;
   for(int i=0;i<4;i++) { if(i==p4Page) lv_obj_clear_flag(p4Pages[i],LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(p4Pages[i],LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_style_bg_color(p4Nav[i],lv_color_hex(i==p4Page?0x185269:0x101f2c),0);
-    lv_obj_set_style_border_color(p4Nav[i],lv_color_hex(i==p4Page?0x3eafc9:0x263b4b),0); }
+    if(i!=3)lv_obj_set_style_border_color(p4Nav[i],lv_color_hex(i==p4Page?0x3eafc9:0x263b4b),0); }
+  p4AlertNavRefresh(p4ReadAlerts(),audibleRead());
   lv_label_set_text(p4PageTitle,p4Page==0?"Engine health":p4Page==1?"Sensor readings":p4Page==2?"Diagnostic tests":"Critical alerts");
   if(p4Page==0) lv_obj_clear_flag(p4ModeButton,LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(p4ModeButton,LV_OBJ_FLAG_HIDDEN);
   p4SetText(p4Subtitle,p4Page==2?"GUIDED DIAGNOSTICS":p4Page==3?"VEHICLE MONITOR":"LIVE VEHICLE DATA");
@@ -367,12 +388,7 @@ static void p4UpdateUi() {
   else if(p4Page==1)p4SetText(p4Footer,"Current engine measurements");
   else if(p4Page==2)p4SetText(p4Footer,"Finish setup, then tap Start Test");
   else p4SetText(p4Footer,"Acknowledged alerts stay visible until readings recover");
-  bool alarm=false;
-  for(uint8_t i=0;i<alerts.count&&i<3;i++)alarm|=alerts.rows[i].active&&!alerts.rows[i].acknowledged;
-  const lv_color_t alertBorder=lv_color_hex(alarm?0xff856f:p4Page==3?0x3eafc9:0x263b4b);
-  // LVGL invalidates the object even if this style property is set to itself.
-  if(lv_obj_get_style_border_color(p4Nav[3],LV_PART_MAIN).full!=alertBorder.full)
-    lv_obj_set_style_border_color(p4Nav[3],alertBorder,LV_PART_MAIN);
+  p4AlertNavRefresh(alerts,audibleRead());
 }
 static bool p4DashboardBegin() {
   p4UiReady=false;p4UiStage=1;
@@ -416,6 +432,13 @@ static bool p4DashboardBegin() {
     lv_obj_set_style_border_color(p4Nav[i],lv_color_hex(i==0?0x3eafc9:0x263b4b),0);
     lv_obj_add_flag(p4Nav[i],LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(p4Nav[i]); lv_obj_add_event_cb(p4Nav[i],p4ChangePage,LV_EVENT_CLICKED,(void *)(intptr_t)i);
     lv_obj_t *label=p4Label(p4Nav[i],nav[i],0,0,&lv_font_montserrat_20,0xe2f0f6); lv_obj_center(label); }
+  p4AlertNavBadge=p4Panel(p4Nav[3],195,14,28,28,0xffc15a);
+  lv_obj_set_style_radius(p4AlertNavBadge,LV_RADIUS_CIRCLE,0);
+  lv_obj_set_style_border_width(p4AlertNavBadge,0,0);
+  lv_obj_clear_flag(p4AlertNavBadge,LV_OBJ_FLAG_CLICKABLE);
+  p4AlertNavCount=p4Label(p4AlertNavBadge,"",0,0,&lv_font_montserrat_14,0x08131e);
+  lv_obj_center(p4AlertNavCount);
+  p4AlertShow(p4AlertNavBadge,false);
   p4AudibleBuild();
   p4LastTick=millis(); p4UpdateUi();p4UiStage=3;p4UiReady=true;return true;
 }

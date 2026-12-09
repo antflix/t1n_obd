@@ -155,6 +155,27 @@ view.id=12;view.pending=true;view.state=optest::State::Ready;view.revision++;p4T
 assert(!lv_obj_has_flag(p4TestNext,LV_OBJ_FLAG_HIDDEN));
 lv_event_send(p4TestNext,LV_EVENT_CLICKED,nullptr);
 assert(queued==4&&lastAction==2&&lastId==12&&lastJob==63);
+{
+ const auto requests=fixtureRequests;
+ fixtureView.settings.customMute=true;fixtureView.hardware=audible::HardwareStatus::Failed;
+ fixtureView.custom[0].active=true;
+ fixtureView.custom[1].active=true;fixtureView.custom[1].acknowledged=true;
+ p4UpdateUi();
+ assert(!lv_obj_has_flag(p4AlertNavBadge,LV_OBJ_FLAG_HIDDEN)&&!strcmp(lv_label_get_text(p4AlertNavCount),"1"));
+ assert(lv_obj_get_style_bg_color(p4AlertNavBadge,0).full==lv_color_hex(0xffc15a).full);
+ assert(!lv_obj_has_flag(p4AlertNavBadge,LV_OBJ_FLAG_CLICKABLE));
+ lv_event_send(p4Nav[0],LV_EVENT_CLICKED,nullptr);
+ p4UpdateUi();render("/tmp/p4-test-custom-alert-badge.ppm");
+ assert(!lv_obj_has_flag(p4AlertNavBadge,LV_OBJ_FLAG_HIDDEN)&&fixtureRequests==requests);
+ p4AlertsShared.count=1;p4AlertsShared.rows[0].active=true;
+ p4UpdateUi();assert(!strcmp(lv_label_get_text(p4AlertNavCount),"2"));
+ assert(lv_obj_get_style_bg_color(p4AlertNavBadge,0).full==lv_color_hex(0xff856f).full);
+ fixtureView.custom[0].acknowledged=true;p4UpdateUi();
+ assert(!strcmp(lv_label_get_text(p4AlertNavCount),"1"));
+ p4AlertsShared={};fixtureView=audible::View{};p4UpdateUi();
+ assert(lv_obj_has_flag(p4AlertNavBadge,LV_OBJ_FLAG_HIDDEN)&&fixtureRequests==requests);
+ puts("LVGL alert badge: muted custom alerts, critical priority, acknowledgement and no audio side effects PASS");
+}
 p4AlertsShared.count=3;
 P4AlertRow &alert=p4AlertsShared.rows[0];
 alert.id="coolant";alert.label="Coolant temperature";alert.unit="C";alert.action="Stop safely and let the engine cool.";
