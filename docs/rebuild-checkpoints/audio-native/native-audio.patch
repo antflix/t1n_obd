@@ -1,0 +1,51 @@
+--- a/firmware/t1n_obd/p4_lvgl_dashboard.h
++++ b/firmware/t1n_obd/p4_lvgl_dashboard.h
+@@ -112,0 +113 @@
++#include "p4_audible_controls.h"
+@@ -225 +226,2 @@
+-  if(p4Page==3)p4AlertsRefresh(p4ReadAlerts());
++  p4AlertShow(p4SoundButton,p4Page==3);
++  if(p4Page==3){p4AlertsRefresh(p4ReadAlerts());p4AudibleRefresh();}
+@@ -266 +268 @@
+-  if(p4Page==3)p4AlertsRefresh(alerts);
++  if(p4Page==3){p4AlertsRefresh(alerts);p4AudibleRefresh();}
+@@ -344,0 +347 @@
++  p4AudibleBuild();
+--- a/tests/native_p4/prepare.py
++++ b/tests/native_p4/prepare.py
+@@ -20,0 +21,6 @@
++#include "audible_bridge.h"
++static audible::View fixtureView;
++static audible::Request fixtureRequest;
++static unsigned fixtureRequests=0;
++static audible::View audibleRead(){return fixtureView;}
++static bool audibleEnqueue(const audible::Request &r){fixtureRequest=r;++fixtureRequests;return true;}
+@@ -80,0 +87,24 @@
++assert(!lv_obj_has_flag(p4SoundButton,LV_OBJ_FLAG_HIDDEN));
++fixtureView.hardware=audible::HardwareStatus::Ready;fixtureView.settings.volume=40;
++const int operatorCount=queued;
++lv_event_send(p4SoundButton,LV_EVENT_CLICKED,nullptr);assert(p4SoundOverlay&&p4SoundModal);
++lv_obj_update_layout(lv_scr_act());assert(lv_obj_get_width(p4SoundOverlay)==1024&&lv_obj_get_height(p4SoundOverlay)==600);
++assert(lv_obj_has_flag(p4SoundOverlay,LV_OBJ_FLAG_CLICKABLE));
++assert(!lv_obj_has_state(p4SoundPreview,LV_STATE_DISABLED));
++assert(lv_slider_get_max_value(p4SoundVolume)==100&&lv_slider_get_value(p4SoundVolume)==40);
++lv_slider_set_value(p4SoundVolume,100,LV_ANIM_OFF);p4SoundVolumeChanged(nullptr);
++lv_event_send(p4SoundPreview,LV_EVENT_CLICKED,nullptr);
++assert(fixtureRequests==1&&fixtureRequest.command==audible::Command::Preview);
++p4SoundSave(nullptr);assert(fixtureRequests==2&&fixtureRequest.command==audible::Command::Save&&fixtureRequest.settings.volume==100);
++render("/tmp/p4-test-sound.ppm");
++fixtureView.hardware=audible::HardwareStatus::Failed;p4AudibleRefresh();
++assert(lv_obj_has_state(p4SoundPreview,LV_STATE_DISABLED));
++assert(strstr(lv_label_get_text(p4SoundHardware),"Visual alerts still work"));
++fixtureView.hardware=audible::HardwareStatus::Ready;p4AudibleRefresh();assert(!lv_obj_has_state(p4SoundPreview,LV_STATE_DISABLED));
++assert(p4AlertsShared.rows[0].active&&queued==operatorCount);
++p4SoundClose(nullptr);assert(!p4SoundOverlay&&!p4SoundModal);
++lv_mem_monitor_t sm;lv_mem_monitor(&sm);const size_t soundFree=sm.free_size;
++for(int i=0;i<30;++i){p4SoundOpen(nullptr);p4SoundClose(nullptr);}
++lv_mem_monitor(&sm);assert(sm.free_size+1000>=soundFree);
++puts("LVGL native: sound entry, full-scale controls, simulated failure recovery, and critical visual alert unchanged PASS");
++
+--- a/firmware/t1n_obd/audible_board.h
++++ b/firmware/t1n_obd/audible_board.h
+@@ -3,0 +4 @@
++#include <initializer_list>
