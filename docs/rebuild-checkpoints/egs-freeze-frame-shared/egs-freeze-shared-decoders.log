@@ -1,0 +1,3 @@
+Sub-faults: captured EGS, definition-derived CR2, short/wrong/negative replies, raw-status separation, baseline and subtype changes PASS
+EGS replay: first/last, unknown history, invalid values, exact length, wrong fault and unsupported variant PASS
+EGS snapshot ownership: stale scans, wrong module/code, missing details and new sessions PASS
