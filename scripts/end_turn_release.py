@@ -13,6 +13,8 @@ import subprocess
 import sys
 
 SCANNER = "http://192.168.8.233"
+# These public routes are served from flash, even when the dashboard is on SD.
+FLASH_TEST_ASSETS = ("www/operator-tests.json", "www/operator-tests.js", "www/operator-tests.css")
 ORIGIN = "https://github.com/antflix/t1n_obd.git"
 SAFE_DIRS = ("firmware/t1n_obd/", "firmware/sdcard/", "scripts/", "tests/", "design/", "data/", ".codex/")
 SAFE_EXT = {".c", ".cpp", ".h", ".hpp", ".ino", ".py", ".js", ".cjs", ".mjs", ".json", ".css", ".html", ".toml"}
@@ -133,7 +135,7 @@ def build(commit, out):
 def deploy(app, bundle, proof, out):
     # Existing updater and SD readback helpers are reused. A release proof is
     # written only after feature, profile and rollback checks, never by Stop.
-    from provision_sd import upload
+    from provision_sd import FILES, request, upload
     if (out / "installed.json").is_file():
         return "Release already verified on this device."
     if (proof.get("commit"), proof.get("app"), proof.get("web")) != (out.name, digest(app), digest(bundle)):
@@ -159,6 +161,8 @@ def deploy(app, bundle, proof, out):
         for n, v in assets.items()
     ):
         raise RuntimeError("Release assets do not match manifest hashes.")
+    if set(assets) != set(FILES[:-1]) | set(FLASH_TEST_ASSETS):
+        raise RuntimeError("Release bundle does not match the SD and flash asset contract.")
     try:
         status = get("/api/status")
         display = get("/api/display/status")
@@ -191,9 +195,15 @@ def deploy(app, bundle, proof, out):
             return "OTA attempt not verified; no automatic retry."
     if any(status.get(k) for k in ("connected", "busy", "polling")):
         return "ESP firmware verified; SD asset sync deferred while scanner is busy."
+    # This content is compiled into the image. The SD endpoint intentionally
+    # rejects these names; writing them there cannot update the active routes.
+    for n in FLASH_TEST_ASSETS:
+        if hashlib.sha256(request(SCANNER, n.removeprefix("www"), timeout=5)).digest() != hashlib.sha256(assets[n]).digest():
+            raise RuntimeError(f"{n}: embedded Tests asset does not match the release.")
     if get("/api/sd/status").get("mounted"):
         with zipfile.ZipFile(bundle) as z:
-            for n in [*assets, "www/manifest.json"]:
+            # FILES ends with the activation manifest, after verified readbacks.
+            for n in FILES:
                 upload(SCANNER, n.split("/")[1], z.read(n))
     (out / "installed.json").write_text(json.dumps({"version":target, "at":time.time()})+"\n")
     return "ESP firmware verified: " + target

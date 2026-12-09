@@ -12,6 +12,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import end_turn_release as release
+import provision_sd
 
 
 class ReleaseTests(unittest.TestCase):
@@ -88,21 +89,69 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(pushes, ["a", "b"])
                 self.assertEqual(builds, ["a", "b"])
 
+    def build_fake_candidate(self, out, extras=()):
+        app, bundle = out/"app.bin", out/"web.zip"
+        app.write_bytes(b"mock")
+        assets = {name:name.encode() for name in (*provision_sd.FILES[:-1], *release.FLASH_TEST_ASSETS, *extras)}
+        with zipfile.ZipFile(bundle,"w") as z:
+            for name, data in assets.items():
+                z.writestr(name, data)
+            z.writestr("www/manifest.json",json.dumps({"version":"v2","sha256":{
+                name:hashlib.sha256(data).hexdigest() for name, data in assets.items()}}))
+        proof = {"commit":out.name,"version":"v2","from":"v1","profile":"rewired-abs23-touch-polled-audio-i2c1","app":release.digest(app),"web":release.digest(bundle)}
+        return app, bundle, proof
+
+    def fake_installed_status(self, *args, **kwargs):
+        responses = {"/api/status":{"firmware":"v2"}, "/api/display/status":{"uiReady":True},
+                     "/api/sd/status":{"mounted":True}}
+        assert "-F" not in args
+        path = args[-1].removeprefix(release.SCANNER)
+        return subprocess.CompletedProcess(args, 0, json.dumps(responses[path]))
+
     def test_offline_never_attempts_upload(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
-            app, bundle = out/"app.bin", out/"web.zip"
-            app.write_bytes(b"mock")
-            file = "www/index.html"
-            with zipfile.ZipFile(bundle,"w") as z:
-                z.writestr(file,b"ok")
-                z.writestr("www/manifest.json",json.dumps({"version":"v2","sha256":{file:hashlib.sha256(b"ok").hexdigest()}}))
-            proof = {"commit":out.name,"version":"v2","from":"v1","profile":"rewired-abs23-touch-polled-audio-i2c1","app":release.digest(app),"web":release.digest(bundle)}
+            app, bundle, proof = self.build_fake_candidate(out)
             with patch.object(release,"run",side_effect=subprocess.CalledProcessError(7,["curl"])) as curl:
                 self.assertIn("offline",release.deploy(app,bundle,proof,out))
                 self.assertEqual(curl.call_count,1)
                 self.assertNotIn("-F", curl.call_args.args)
                 self.assertFalse((out/"ota-attempted").exists())
+
+    def test_verifies_flash_routes_and_only_writes_sd_assets(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            app, bundle, proof = self.build_fake_candidate(out)
+            with patch.object(release,"run",side_effect=self.fake_installed_status), \
+                 patch.object(provision_sd,"request",side_effect=lambda base, path, **kwargs: ("www"+path).encode()) as read, \
+                 patch.object(provision_sd,"upload") as write:
+                self.assertIn("verified: v2",release.deploy(app,bundle,proof,out))
+                self.assertEqual([c.args[1] for c in read.call_args_list],
+                                 [n.removeprefix("www") for n in release.FLASH_TEST_ASSETS])
+                self.assertEqual([c.args[1] for c in write.call_args_list],
+                                 [n.split("/")[1] for n in provision_sd.FILES])
+                self.assertTrue((out/"installed.json").exists())
+
+    def test_bad_flash_bytes_leave_sd_and_completion_marker_untouched(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            app, bundle, proof = self.build_fake_candidate(out)
+            with patch.object(release,"run",side_effect=self.fake_installed_status), \
+                 patch.object(provision_sd,"request",return_value=b"wrong"), \
+                 patch.object(provision_sd,"upload") as write:
+                with self.assertRaisesRegex(RuntimeError, "embedded Tests asset"):
+                    release.deploy(app,bundle,proof,out)
+                write.assert_not_called()
+                self.assertFalse((out/"installed.json").exists())
+
+    def test_unexpected_zip_asset_rejected_before_scanner_io(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            app, bundle, proof = self.build_fake_candidate(out, ("www/unexpected.html",))
+            with patch.object(release,"run") as run:
+                with self.assertRaisesRegex(RuntimeError,"asset contract"):
+                    release.deploy(app,bundle,proof,out)
+                run.assert_not_called()
 
     def test_excludes_local_private_and_generated_files(self):
         self.assertTrue(release.safe_path("firmware/t1n_obd/p4_display_test.h"))
