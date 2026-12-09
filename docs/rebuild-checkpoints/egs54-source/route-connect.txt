@@ -1,0 +1,10 @@
+  if(id==54){
+   if(!tcmAddressHeld){
+    if(diagnosticSession)disconnectCurrentModule();
+    tcmPreviousTester=cfg.testerAddr;
+    tcmAddressHeld=true;cfg.testerAddr=0xf1;
+   }
+   requestedModule=MOD_EGS;
+   if(!connectModule(MOD_EGS))return false;
+   livePolling=false;return diagnosticSession&&activeModule==MOD_EGS;
+  }

@@ -1,0 +1,30 @@
+ void tickTransmissionSolenoids(uint32_t now){
+  if((int32_t)(now-pollAt)<0)return;
+  if(phase>=1&&phase<=4){
+   const uint8_t i=phase-1;
+   const uint8_t q[]={0x21,uint8_t(i==0||i==3?0x31:0x30)};
+   uint8_t b[256];size_t n=0;command=send(q,sizeof(q),b,n,now);
+   bool ok=command==Reply::Accepted;
+   if(i==0)ok=ok&&n>=10&&b[8]==0&&b[9]==0;
+   if(i==1)ok=ok&&n>=10&&(b[9]&15)==5;
+   if(i==2)ok=ok&&n>=24&&!(b[23]&1);
+   if(i==3)ok=ok&&n>=20&&b[18]==0&&b[19]==0;
+   if(!ok){finish(command==Reply::NoResponse?State::NoResponse:State::Failed,
+     i==0?"Engine-off check failed. Nothing was sent to the solenoids.":
+     i==1?"Selector must read D. Nothing was sent to the solenoids.":
+     i==2?"Transmission fault check failed. Nothing was sent to the solenoids.":
+          "Stationary wheel-speed check failed. Nothing was sent to the solenoids.");return;}
+   if(i==0)absBeforeAt=io.afterRequest(now);
+   if(i==3)sampledAt=io.afterRequest(now);
+   phase++;pollAt=io.afterRequest(now)+500;return;
+  }
+  if(phase!=5)return;
+  if(now-sampledAt>1300||now-absBeforeAt>6500){finish(State::Failed,"Stationary check expired. No solenoid command sent.");return;}
+  // Reuse the factory one-shot only. No separate incline-recognition request,
+  // no repeated Start, no invented Stop or response-based physical verdict.
+  const uint8_t q[]={0x30,0x10,0x07,0x00,0x02};
+  command=send(q,sizeof(q),now);commandSent=true;
+  snprintf(startRaw,sizeof(startRaw),"%s",raw);
+  if(command==Reply::Accepted)finish(State::Stopped,"Solenoid request acknowledged. Return the selector to Park.");
+  else finish(command==Reply::Rejected?State::Failed:State::NoResponse,"No confirmed reply. Return the selector to Park. No repeat command was sent.");
+ }

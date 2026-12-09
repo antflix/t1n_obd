@@ -1,0 +1,16 @@
+{
+  "id": 54,
+  "title": "Transmission Solenoids",
+  "module": "Transmission",
+  "kind": "Output test",
+  "setup": "On level ground, chock the wheels and set the parking brake. Key RUN, engine OFF. Hold the brake, then select D. Stay in the driver seat.",
+  "run": "Press Start once. The test checks that the engine is off, the wheels are stationary, D is selected and there are no active transmission faults.",
+  "watch": "Listen for faint clicks from the transmission. A quiet test is inconclusive.",
+  "stop": "No Stop is needed. Return the lever to Park before releasing the brake.",
+  "implication": "A click is an observable response, not proof the transmission shifts correctly.",
+  "reason": "",
+  "evidence": "Trial; factory valve actuation on the factory tester address and source prechecks. No hardware outcome assumed.",
+  "summary": "Commands a short transmission solenoid test. Listen for faint clicks.",
+  "steps": "Chock wheels and set the parking brake. Key RUN, engine OFF. Hold the brake; select D. Press Start once. Return to Park afterward.",
+  "enabled": true
+}

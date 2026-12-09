@@ -1,0 +1,92 @@
+{
+  "static": true,
+  "records": [
+    {
+      "kind": "prerequisite",
+      "callAddress": "0x4567da",
+      "commandId": "0x8011",
+      "row": 13,
+      "packet": 544,
+      "request": "2131",
+      "packetMetadata": "0b020100",
+      "rawFrameOffset": 11,
+      "expectedBytes": 2,
+      "servicePayloadOffset": 8,
+      "physicalField": "DT_Motordrehzahl",
+      "unit": "1/min",
+      "condition": "lt50"
+    },
+    {
+      "kind": "prerequisite",
+      "callAddress": "0x45681e",
+      "commandId": "0x8012",
+      "row": 14,
+      "packet": 548,
+      "request": "2130",
+      "packetMetadata": "0c010100",
+      "rawFrameOffset": 12,
+      "expectedBytes": 1,
+      "servicePayloadOffset": 9,
+      "physicalField": "DT_Waehlhebelstellung",
+      "unit": "enumeration D=5",
+      "condition": "lowNibble5"
+    },
+    {
+      "kind": "prerequisite",
+      "callAddress": "0x456860",
+      "commandId": "0x8013",
+      "row": 15,
+      "packet": 682,
+      "request": "2130",
+      "packetMetadata": "1a010100",
+      "rawFrameOffset": 26,
+      "expectedBytes": 1,
+      "servicePayloadOffset": 23,
+      "physicalField": "DT_Fehler_aktuell",
+      "unit": "current fault bit",
+      "condition": "bit0clear"
+    },
+    {
+      "kind": "prerequisite",
+      "callAddress": "0x4568a0",
+      "commandId": "0x8014",
+      "row": 16,
+      "packet": 529,
+      "request": "2131",
+      "packetMetadata": "15020100",
+      "rawFrameOffset": 21,
+      "expectedBytes": 2,
+      "servicePayloadOffset": 18,
+      "physicalField": "DT_Geschwindigkeit_h",
+      "unit": "0.1 km/h rear",
+      "condition": "zero"
+    },
+    {
+      "kind": "valve test",
+      "callAddress": "0x4568e4",
+      "commandId": "0x8016",
+      "row": 18,
+      "packet": 683,
+      "request": "3010070002",
+      "packetMetadata": "03030100"
+    },
+    {
+      "kind": "independent incline recognition option",
+      "callAddress": "0x4569f1",
+      "commandId": "0x8017",
+      "row": 19,
+      "packet": 684,
+      "request": "3010070004",
+      "packetMetadata": "03010100"
+    }
+  ],
+  "independentSource": "EGS52 CBF FN_Ventiltest",
+  "checks": "Four prechecks and a valve test request, separate incline option. Normal success branches past incline; no separate stop was found on this path.",
+  "pending": "Exact compiled reply-field and variant bindings, operating safety review and no live test.",
+  "archivedReplyCounts": {
+    "6130": 20,
+    "6131": 6
+  },
+  "archivedActuationRequestCount": 0,
+  "decision": "Do not expose. DRB uses tester F1 for actuator requests, but archived scanner reads only prove F3; no actuator result or timing captured."
+}

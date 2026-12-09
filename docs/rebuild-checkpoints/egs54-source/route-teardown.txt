@@ -1,0 +1,6 @@
+  if(tcmAddressHeld){
+   // Return the address to the normal scanner setting and release the wire
+   // without sending any extra ECU command in the factory one-shot session.
+   diagnosticSession=false;cr2Connected=false;releaseKL();allRelaysOff();
+   cfg.testerAddr=tcmPreviousTester;tcmAddressHeld=false;
+  }
