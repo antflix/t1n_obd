@@ -1,0 +1,710 @@
+--- a/firmware/t1n_obd/36_history.ino
++++ b/firmware/t1n_obd/36_history.ino
+@@ -322,17 +322,51 @@
+ static HistoryPoint hQuery[HISTORY_QUERY_LIMIT];
+ static HistoryRecord hQueryBlock[16]; // One SD sector; fixed storage, no allocation.
+ struct HistoryQuery {
++  enum class Owner : uint8_t { Web, Handheld };
++  enum class Result : uint8_t { InvalidSensor, InvalidRange, Unavailable,
++                                BadClock, Busy, Loading, Failed, Ready };
++  Owner owner=Owner::Web;
++  uint32_t generation=0;
+   bool active=false,ready=false,failed=false,truncated=false;
+   uint8_t module=0,tier=0;
+   uint16_t slot=0,used[3]={};unsigned count=0;
+   uint32_t lastRequest=0,now=0,after=0,key=0,corrupt=0;
+   String id,range;File file;
++  void reset(){if(file)file.close();*this=HistoryQuery();}
++  void expire(){if(active&&millis()-lastRequest>15000UL)reset();}
++  bool finish(Owner client,uint32_t token){
++    if(!active||owner!=client||generation!=token)return false;
++    reset();return true;
++  }
++  Result request(Owner client,uint32_t token,uint8_t nextModule,
++                 const String &nextId,const String &nextRange){
++    if(nextModule>5||!nextId.length()||nextId.length()>50)return Result::InvalidSensor;
++    if(nextRange!="1h"&&nextRange!="24h"&&nextRange!="7d"&&nextRange!="30d"&&nextRange!="all")
++      return Result::InvalidRange;
++    if(!hReady)return Result::Unavailable;
++    const uint32_t epoch=historyNow();
++    if(!epoch&&nextRange!="all")return Result::BadClock;
++    expire();
++    if(active&&(owner!=client||generation!=token||module!=nextModule||
++                id!=nextId||range!=nextRange))return Result::Busy;
++    if(!active){
++      reset();active=true;owner=client;generation=token;
++      module=nextModule;id=nextId;range=nextRange;
++      now=epoch?epoch:hLatestEpoch;key=historyKey(module,id.c_str());
++      uint32_t span=range=="1h"?3600UL:range=="24h"?86400UL:range=="7d"?604800UL:2592000UL;
++      after=range=="all"?0:(epoch>span?epoch-span:0);
++      const unsigned tiers=range=="1h"?1:range=="24h"?2:3;
++      for(unsigned i=0;i<tiers;i++)used[i]=hRings[i].used;
++    }
++    lastRequest=millis();
++    return !ready||busy?Result::Loading:failed?Result::Failed:Result::Ready;
++  }
+ };
+ static HistoryQuery hQueryState;
+ void historyQueryTick(){
+   HistoryQuery &q=hQueryState;
++  q.expire();
+   if(!q.active)return;
+-  if(millis()-q.lastRequest>15000UL){if(q.file)q.file.close();q=HistoryQuery();return;}
+   if(q.ready||busy)return;
+   const uint32_t sliceStarted=millis();
+   for(unsigned step=0;step<128;){
+@@ -367,31 +401,21 @@
+ }
+ void historyDataSend(uint8_t module,const String &id,const String &range){
+   web.sendHeader("Cache-Control","no-store");
+-  if(module>5||!id.length()||id.length()>50){historyQueryError(400,"INVALID_SENSOR","Invalid module or sensor ID");return;}
+-  if(range!="1h"&&range!="24h"&&range!="7d"&&range!="30d"&&range!="all"){
+-    historyQueryError(400,"INVALID_RANGE","Choose 1h, 24h, 7d, 30d or all");return;
+-  }
+-  if(!hReady){historyQueryError(503,"HISTORY_UNAVAILABLE","microSD history unavailable");return;}
++  HistoryQuery &q=hQueryState;
++  using Result=HistoryQuery::Result;
++  constexpr auto owner=HistoryQuery::Owner::Web;
++  switch(q.request(owner,0,module,id,range)){
++    case Result::InvalidSensor: historyQueryError(400,"INVALID_SENSOR","Invalid module or sensor ID");return;
++    case Result::InvalidRange: historyQueryError(400,"INVALID_RANGE","Choose 1h, 24h, 7d, 30d or all");return;
++    case Result::Unavailable: historyQueryError(503,"HISTORY_UNAVAILABLE","microSD history unavailable");return;
++    case Result::BadClock: historyQueryError(503,"CLOCK_INVALID","Clock unknown; choose all retained history");return;
++    case Result::Busy: web.sendHeader("Retry-After","1");historyQueryError(503,"HISTORY_QUERY_BUSY","Another SD query is in progress");return;
++    case Result::Loading:
++      web.send(202,"application/json","{\"ok\":false,\"code\":\"HISTORY_LOADING\",\"error\":\"Reading saved SD records\",\"retryAfterMs\":250,\"points\":[]}");return;
++    case Result::Failed: q.finish(owner,0);historyQueryError(503,"HISTORY_READ_FAILED","Cannot read microSD history journal");return;
++    case Result::Ready: break;
++  }
+   const uint32_t now=historyNow();
+-  if(!now&&range!="all"){historyQueryError(503,"CLOCK_INVALID","Clock unknown; choose all retained history");return;}
+-  HistoryQuery &q=hQueryState;
+-  if(q.active&&millis()-q.lastRequest>15000UL){if(q.file)q.file.close();q=HistoryQuery();}
+-  bool same=q.active&&q.module==module&&q.id==id&&q.range==range;
+-  if(q.active&&!same){web.sendHeader("Retry-After","1");historyQueryError(503,"HISTORY_QUERY_BUSY","Another SD query is in progress");return;}
+-  if(!q.active){
+-    q=HistoryQuery();q.active=true;q.module=module;q.id=id;q.range=range;
+-    q.now=now?now:hLatestEpoch;q.key=historyKey(module,id.c_str());
+-    uint32_t span=range=="1h"?3600UL:range=="24h"?86400UL:range=="7d"?604800UL:2592000UL;
+-    q.after=range=="all"?0:(now>span?now-span:0);
+-    const unsigned tiers=range=="1h"?1:range=="24h"?2:3;
+-    for(unsigned i=0;i<tiers;i++)q.used[i]=hRings[i].used;
+-  }
+-  q.lastRequest=millis();
+-  // SD reads advance in historyQueryTick(); pending responses stay small.
+-  if(!q.ready||busy){
+-    web.send(202,"application/json","{\"ok\":false,\"code\":\"HISTORY_LOADING\",\"error\":\"Reading saved SD records\",\"retryAfterMs\":250,\"points\":[]}");return;
+-  }
+-  if(q.failed){q.active=false;historyQueryError(503,"HISTORY_READ_FAILED","Cannot read microSD history journal");return;}
+   web.setContentLength(CONTENT_LENGTH_UNKNOWN);web.send(200,"application/json","");
+   BoundedJson out([](const char *data,size_t length,void*){web.sendContent(data,length);});
+   out.raw("{\"ok\":true,\"schemaVersion\":1,\"storage\":\"microSD\",\"module\":");out.integer(module);
+@@ -408,7 +432,7 @@
+   }
+   out.raw("],\"count\":");out.integer(q.count);out.raw(",\"truncated\":");out.raw(q.truncated?"true":"false");
+   out.raw(",\"recording\":{\"minimumChangeSeconds\":10,\"heartbeatSeconds\":1800}}");
+-  out.flush();web.sendContent("");q=HistoryQuery();
++  out.flush();web.sendContent("");q.finish(owner,0);
+ }
+ bool historySetClock(uint32_t seconds){
+   if(seconds<1609459200UL||seconds>=4102444800UL)return false;
+--- a/firmware/t1n_obd/90_setup.ino
++++ b/firmware/t1n_obd/90_setup.ino
+@@ -4,6 +4,7 @@
+ #if defined(CONFIG_IDF_TARGET_ESP32P4)
+ #include "operator_display_bridge.h"
+ #include "p4_display_test.h"
++#include "p4_saved_trend_bridge.h"
+ #include "p4_lvgl_dashboard.h"
+ // Keep display bring-up and touch polling out of the diagnostic loop.
+ static void p4DisplayTestTask(void *) {
+@@ -314,6 +315,7 @@
+ WiFi.mode(WIFI_AP_STA);WiFi.softAP(apSSID.c_str(),apPASS.c_str());
+ #if defined(CONFIG_IDF_TARGET_ESP32P4)
+ p4SessionCsvMutex.begin();
++p4HistoryMutex.begin();
+ #endif
+ sdInitialize();historyBegin();pointerBegin();monitorBegin();setupRoutes();web.begin();activity("T1N Scanner "+String(FIRMWARE_VERSION)+" booted");logx(String("T1N Scanner ")+FIRMWARE_VERSION+" ready");logx(String("AP http://")+WiFi.softAPIP().toString()+" | station "+(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():String("not connected")));setStatus("DISCONNECTED - SELECT MODULE");
+ #if defined(CONFIG_IDF_TARGET_ESP32P4)
+@@ -325,6 +327,7 @@
+ void loop(){lastMainLoopMs=millis();
+ #if defined(CONFIG_IDF_TARGET_ESP32P4)
+ operatorDisplayTick();
++p4HistoryBridge.tick(millis());
+ audibleTick();
+ p4ApplyAlertAck();
+ static uint32_t p4PublishedAt=0;
+--- a/firmware/t1n_obd/p4_lvgl_dashboard.h
++++ b/firmware/t1n_obd/p4_lvgl_dashboard.h
+@@ -235,6 +235,7 @@
+   }
+ }
+ static void p4CsvRefresh();
++static void p4SavedAvailability();
+ static void p4ChangePage(lv_event_t *event) {
+   int nextPage=(int)(intptr_t)lv_event_get_user_data(event);
+   if(p4Page==2&&nextPage!=2)p4TestLeave();
+@@ -248,13 +249,13 @@
+   if(p4Page==2)p4TestRefresh();
+   p4AlertShow(p4SoundButton,p4Page==3);
+   if(p4Page==3){p4AlertsRefresh(p4ReadAlerts());p4AudibleRefresh();}
+-  p4LastUi=0;p4CsvRefresh();
++  p4LastUi=0;p4CsvRefresh();p4SavedAvailability();
+ }
+ static void p4ChangeMode(lv_event_t *) {
+   p4ChartsMode=!p4ChartsMode;
+   p4SetText(p4ModeLabel,p4ChartsMode?"VALUES":"CHARTS");
+   for(int i=0;i<6;i++) { if(p4ChartsMode) lv_obj_clear_flag(p4Charts[i],LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(p4Charts[i],LV_OBJ_FLAG_HIDDEN); }
+-  p4DrawnRevision=UINT32_MAX; p4LastUi=0;p4CsvRefresh();
++  p4DrawnRevision=UINT32_MAX; p4LastUi=0;p4CsvRefresh();p4SavedAvailability();
+ }
+ // Fixed-size cache covers the whole connected session; successive compression
+ // halves older points and doubles the interval instead of dropping trip start.
+@@ -291,6 +292,7 @@
+ }
+ #include "p4_session_csv_page.h"
+ #include "p4_session_chart_detail.h"
++#include "p4_saved_trend_page.h"
+ static void p4DrawHistory(int slot,int metric) {
+   float lo=INFINITY,hi=-INFINITY;
+   for(int n=0;n<p4HistoryCount;n++) { float v=p4History[n][metric]; if(isfinite(v)) { if(v<lo)lo=v; if(v>hi)hi=v; } }
+@@ -307,6 +309,7 @@
+ static void p4UpdateUi() {
+   if(p4Page==2)p4TestRefresh();
+   const P4AlertsSnapshot alerts=p4ReadAlerts();
++  p4SavedAlerts(alerts);
+   if(p4Page==3){p4AlertsRefresh(alerts);p4AudibleRefresh();}
+   P4Snapshot s; portENTER_CRITICAL(&p4SnapshotLock); s=p4Snapshot; portEXIT_CRITICAL(&p4SnapshotLock);
+   uint32_t now=millis(); char value[48],detail[80]; p4Capture(s,now);p4CsvRefresh();p4ChartDetailRefresh();
+@@ -379,6 +382,8 @@
+   lv_obj_add_flag(p4Pages[1],LV_OBJ_FLAG_HIDDEN);
+   p4ModeButton=p4Panel(screen,807,79,190,45,0x185269);
+   lv_obj_add_flag(p4ModeButton,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(p4ModeButton); lv_obj_add_event_cb(p4ModeButton,p4ChangeMode,LV_EVENT_CLICKED,nullptr);
++  p4SavedOpen=p4CsvAction(screen,"Saved",444,79,148,45,p4MakeSavedPage);
++  p4SavedAvailability();
+   p4CsvButton=p4CsvAction(screen,"Export CSV",606,79,186,45,p4CsvOpen);
+   lv_obj_add_flag(p4CsvButton,LV_OBJ_FLAG_HIDDEN);
+   p4ModeLabel=p4Label(p4ModeButton,"CHARTS",0,0,&lv_font_montserrat_20,0xe2f0f6); lv_obj_center(p4ModeLabel);
+@@ -398,6 +403,7 @@
+     P4DisplayPerf::begin(p4DisplayPerf.ui,start);p4UpdateUi();
+     P4DisplayPerf::end(p4DisplayPerf.ui,micros()-start);
+   }
++  p4SavedTick();
+   const uint32_t start=micros();
+   const uint64_t previousFlush=p4DisplayPerf.flush.totalUs;
+   P4DisplayPerf::begin(p4DisplayPerf.handler,start);
+--- /dev/null
++++ b/firmware/t1n_obd/p4_saved_trend_job.h
+@@ -0,0 +1,65 @@
++// Staged main-loop adapter. Include after 36_history.ino.
++// This class is not shared between tasks. A mailbox must copy its view before
++// LVGL consumes it; callers must compare its generation with current selection.
++#pragma once
++struct P4SavedTrendJob {
++  enum class State : uint8_t { None, Reading, Empty, Ready, Unavailable,
++                                ClockRequired, Busy, Failed, Invalid };
++  enum class Range : uint8_t { Hour, Day, Week, Month, All };
++  struct Point { uint32_t epoch; float minimum, average, maximum; };
++  struct View {
++    uint32_t generation=0, start=0, end=0;
++    uint16_t count=0;
++    State state=State::None;
++    bool truncated=false;
++  };
++  View view{};
++  Point points[HISTORY_QUERY_LIMIT];
++  static constexpr auto owner=HistoryQuery::Owner::Handheld;
++  const char *id=nullptr, *range=nullptr;
++  uint32_t started=0;
++  // Match the existing LVGL metric order to keys already used by forEachSensor.
++  bool start(uint32_t generation,uint8_t metric,Range window,uint32_t tick){
++    static const char *const keys[]={"coolant","oilTemp","battery","rail",
++      "boost","lowFuel","railTarget","boostTarget","intake","fuelTemp","egtPre",
++      "egtPost","load","egr","boostDuty","fuelQty","rpm","speed"};
++    static const char *const ranges[]={"1h","24h","7d","30d","all"};
++    if(!generation||metric>=sizeof(keys)/sizeof(*keys)||
++       (unsigned)window>=sizeof(ranges)/sizeof(*ranges))return false;
++    cancel();
++    view.generation=generation;view.state=State::Reading;started=tick;
++    id=keys[metric];range=ranges[(unsigned)window];return true;
++  }
++  void cancel(){
++    if(view.state==State::Reading)hQueryState.finish(owner,view.generation);
++    view=View{};
++  }
++  void poll(uint32_t tick){
++    if(view.state!=State::Reading)return;
++    auto &q=hQueryState;
++    using Result=HistoryQuery::Result;
++    const auto status=q.request(owner,view.generation,0,id,range);
++    const bool timedOut=(uint32_t)(tick-started)>=45000UL;
++    switch(status){
++      case Result::Busy: if(timedOut)view.state=State::Busy;return;
++      case Result::Loading:
++        if(timedOut){view.state=State::Failed;q.finish(owner,view.generation);}
++        return;
++      case Result::Unavailable: view.state=State::Unavailable;break;
++      case Result::BadClock: view.state=State::ClockRequired;break;
++      case Result::InvalidRange: case Result::InvalidSensor: view.state=State::Invalid;break;
++      case Result::Failed: view.state=State::Failed;break;
++      case Result::Ready:
++        view.count=q.count;view.truncated=q.truncated;
++        view.start=q.after;view.end=q.now;
++        for(unsigned i=0;i<q.count;i++){
++          const auto &r=hQuery[q.count-1-i].record;
++          points[i]={r.epoch,r.minimum,r.average,r.maximum};
++        }
++        if(!view.start && view.count)view.start=points[0].epoch;
++        view.state=q.count?State::Ready:State::Empty;
++        break;
++    }
++    q.finish(owner,view.generation);
++  }
++};
+--- /dev/null
++++ b/firmware/t1n_obd/p4_saved_trend_mailbox.h
+@@ -0,0 +1,64 @@
++#pragma once
++#include <string.h>
++
++// Present exactly one request and one immutable result to the display task.
++// Use a nonblocking mutex, not an interrupt-masking spinlock, for record copies.
++// Lock must provide tryLock()/unlock(). Main and display never see job internals.
++template<class Job,class Lock> class P4SavedTrendMailbox {
++  using State=typename Job::State;
++public:
++  using Range=typename Job::Range;
++  using View=typename Job::View;
++  using Point=typename Job::Point;
++private:
++  struct Request { uint32_t token=0; uint8_t metric=0; Range range=Range::Hour; bool cancel=true; };
++  Lock &lock;
++  Request requested{};
++  uint32_t seen=0, published=0;
++  View result{};
++  Point records[HISTORY_QUERY_LIMIT];
++  Job job;
++public:
++  explicit P4SavedTrendMailbox(Lock &mutex):lock(mutex){}
++  // Zero means the lock was contended; UI defers rather than blocking.
++  uint32_t submit(uint8_t metric,Range range,bool cancel=false){
++    if(!lock.tryLock())return 0;
++    if(++requested.token==0)++requested.token;
++    requested.metric=metric;requested.range=range;requested.cancel=cancel;
++    auto resultToken=requested.token;
++    lock.unlock();return resultToken;
++  }
++  // Display task only. Never transfers an old selection or partial result.
++  bool read(uint32_t token,View &out,Point *dest,unsigned capacity){
++    if(!token||!lock.tryLock())return false;
++    const bool ready=requested.token==token&&published==token&&
++      result.count<=capacity&&(!result.count||dest);
++    if(ready){
++      out=result;
++      if(out.count)memcpy(dest,records,out.count*sizeof(Point));
++    }
++    lock.unlock();return ready;
++  }
++  // Main task only. No file work while holding the mailbox mutex.
++  void tick(uint32_t now){
++    if(!lock.tryLock())return;
++    Request next=requested;lock.unlock();
++    if(next.token==seen&&(next.cancel||next.token==published))return;
++    if(next.token!=seen){
++      seen=next.token;
++      if(next.cancel)job.cancel();
++      else if(!job.start(next.token,next.metric,next.range,now)){
++        job.cancel();job.view.state=State::Invalid;job.view.generation=next.token;
++      }
++    }
++    if(next.cancel)return;
++    job.poll(now);
++    if(job.view.state==State::Reading||!lock.tryLock())return;
++    if(requested.token==next.token){
++      result=job.view;
++      if(result.count)memcpy(records,job.points,result.count*sizeof(Point));
++      published=next.token;
++    }
++    lock.unlock();
++  }
++};
+--- /dev/null
++++ b/firmware/t1n_obd/p4_saved_trend_bridge.h
+@@ -0,0 +1,13 @@
++#pragma once
++#include <freertos/semphr.h>
++#include "p4_saved_trend_job.h"
++#include "p4_saved_trend_mailbox.h"
++struct P4HistoryMutex {
++  StaticSemaphore_t storage{};
++  SemaphoreHandle_t handle=nullptr;
++  void begin(){handle=xSemaphoreCreateMutexStatic(&storage);}
++  bool tryLock(){return handle&&xSemaphoreTake(handle,0)==pdTRUE;}
++  void unlock(){xSemaphoreGive(handle);}
++};
++static P4HistoryMutex p4HistoryMutex;
++static P4SavedTrendMailbox<P4SavedTrendJob,P4HistoryMutex> p4HistoryBridge(p4HistoryMutex);
+--- /dev/null
++++ b/firmware/t1n_obd/p4_saved_trend_page.h
+@@ -0,0 +1,188 @@
++#pragma once
++#include "p4_saved_trend.h"
++#include <time.h>
++
++static lv_obj_t *p4SavedOpen,*p4SavedPage,*p4SavedMetric,*p4SavedRange,*p4SavedPlot,
++  *p4SavedMessage,*p4SavedUpper,*p4SavedLower,*p4SavedStartLabel,*p4SavedEndLabel;
++static lv_obj_t *p4SavedChart,*p4SavedAlarm;
++static lv_chart_series_t *p4SavedAverage;
++static lv_coord_t p4SavedX[HISTORY_QUERY_LIMIT],p4SavedY[HISTORY_QUERY_LIMIT];
++static void p4SavedAvailability(){
++  if(p4Page==0&&p4ChartsMode)lv_obj_clear_flag(p4SavedOpen,LV_OBJ_FLAG_HIDDEN);
++  else lv_obj_add_flag(p4SavedOpen,LV_OBJ_FLAG_HIDDEN);
++}
++static p4_saved_trend::Mark p4SavedMarks[HISTORY_QUERY_LIMIT];
++static constexpr lv_coord_t P4_SAVED_SCALE=1000;
++static uint32_t p4SavedToken=0;
++static bool p4SavedDirty=false,p4SavedCancel=false;
++static uint8_t p4SavedMetricIndex=0;
++static P4SavedTrendJob::View p4SavedView{};
++static P4SavedTrendJob::Point p4SavedPoints[HISTORY_QUERY_LIMIT];
++static p4_saved_trend::Plot p4SavedAxes{};
++static const char *p4SavedRanges="Last hour\nLast 24 hours\nLast 7 days\nLast 30 days\nAll retained";
++
++static void p4SavedAlerts(const P4AlertsSnapshot &alerts){
++  if(!p4SavedPage)return;
++  bool active=false;
++  for(uint8_t i=0;i<alerts.count&&i<3;i++)active|=alerts.rows[i].active&&!alerts.rows[i].acknowledged;
++  p4AlertShow(p4SavedAlarm,active);
++}
++static void p4SavedAxisTime(lv_obj_t *label,uint32_t epoch){
++  const time_t raw=(time_t)epoch;struct tm utc{};char text[30]{};
++  if(gmtime_r(&raw,&utc))strftime(text,sizeof(text),"%b %d %H:%M UTC",&utc);
++  p4SetText(label,text);
++}
++static void p4SavedTick(){
++  using State=P4SavedTrendJob::State; using Range=P4SavedTrendJob::Range;
++  if(p4SavedCancel){
++    if(p4HistoryBridge.submit(0,Range::Hour,true))p4SavedCancel=false;
++    return;
++  }
++  if(!p4SavedPage)return;
++  if(p4SavedDirty){
++    p4SavedToken=p4HistoryBridge.submit(p4SavedMetricIndex,(Range)lv_dropdown_get_selected(p4SavedRange));
++    if(!p4SavedToken)return;
++    p4SavedDirty=false;
++  }
++  if(!p4SavedToken||!p4HistoryBridge.read(p4SavedToken,p4SavedView,p4SavedPoints,HISTORY_QUERY_LIMIT))return;
++  p4SavedToken=0;
++  const char *status=nullptr;
++  switch(p4SavedView.state){
++    case State::Ready: break;
++    case State::Empty: status="No saved records in this range.";break;
++    case State::Unavailable: status="No microSD history. Session charts still work.";break;
++    case State::ClockRequired: status="Clock not set. Select All retained.";break;
++    case State::Busy: status="History is busy. Change range or reopen to retry.";break;
++    default: status="Could not read saved history.";break;
++  }
++  lv_obj_invalidate(p4SavedPlot);
++  if(status){p4SetText(p4SavedMessage,status);return;}
++  char summary[85];
++  snprintf(summary,sizeof(summary),"%u saved records%s",p4SavedView.count,p4SavedView.truncated?"  |  Showing newest only":"");
++  p4SetText(p4SavedMessage,summary);
++  float low=INFINITY,high=-INFINITY;
++  for(unsigned i=0;i<p4SavedView.count;i++){
++    const auto &pt=p4SavedPoints[i];
++    float lo=p4American(p4SavedMetricIndex,pt.minimum),hi=p4American(p4SavedMetricIndex,pt.maximum);
++    if(lo<low)low=lo;
++    if(hi>high)high=hi;
++  }
++  if(!(low<high)){float pad=fmaxf(.1f,fabsf(low)*.02f);low-=pad;high+=pad;}
++  uint32_t start=p4SavedView.start,end=p4SavedView.end;
++  if(start==end&&start)start--;
++  p4SavedAxes={start,end,low,high,P4_SAVED_SCALE+1,P4_SAVED_SCALE+1};
++  lv_chart_set_point_count(p4SavedChart,p4SavedView.count);
++  for(unsigned i=0;i<p4SavedView.count;i++){
++    const auto &pt=p4SavedPoints[i];
++    HistoryRecord r{};r.epoch=pt.epoch;
++    r.minimum=p4American(p4SavedMetricIndex,pt.minimum);r.average=p4American(p4SavedMetricIndex,pt.average);
++    r.maximum=p4American(p4SavedMetricIndex,pt.maximum);
++    auto &mark=p4SavedMarks[i];
++    if(p4_saved_trend::project(p4SavedAxes,r,mark)){
++      p4SavedX[i]=mark.x;p4SavedY[i]=P4_SAVED_SCALE-mark.middle;
++    }else {p4SavedX[i]=0;p4SavedY[i]=LV_CHART_POINT_NONE;}
++  }
++  lv_obj_clear_flag(p4SavedChart,LV_OBJ_FLAG_HIDDEN);
++  lv_chart_refresh(p4SavedChart);
++  p4SavedAxisTime(p4SavedStartLabel,start);p4SavedAxisTime(p4SavedEndLabel,end);
++  char axis[36];p4Format(p4SavedMetricIndex,high,axis,sizeof(axis));p4SetText(p4SavedUpper,axis);
++  p4Format(p4SavedMetricIndex,low,axis,sizeof(axis));p4SetText(p4SavedLower,axis);
++}
++// LVGL owns the grid, time-positioned points, clipping, and rendering.
++// The draw hook adds only a small min/max mark behind each built-in dot.
++static void p4SavedDraw(lv_event_t *e){
++  auto *d=lv_event_get_draw_part_dsc(e);
++  if(!d||d->type!=LV_CHART_DRAW_PART_LINE_AND_POINT||d->sub_part_ptr!=p4SavedAverage||
++     !d->draw_area||d->value==LV_CHART_POINT_NONE||d->id>=p4SavedView.count)return;
++  lv_area_t content{};lv_obj_get_content_coords(p4SavedChart,&content);
++  const lv_coord_t x=(d->draw_area->x1+d->draw_area->x2)/2;
++  const lv_coord_t height=lv_area_get_height(&content);
++  const auto &m=p4SavedMarks[d->id];
++  lv_point_t top{x,(lv_coord_t)(content.y1+(int32_t)height*m.top/P4_SAVED_SCALE)};
++  lv_point_t bottom{x,(lv_coord_t)(content.y1+(int32_t)height*m.bottom/P4_SAVED_SCALE)};
++  lv_draw_line_dsc_t line;lv_draw_line_dsc_init(&line);
++  line.color=lv_color_hex(0x54a8b6);line.width=3;line.opa=LV_OPA_COVER;
++  lv_draw_line(d->draw_ctx,&line,&top,&bottom);
++}
++static void p4SavedChanged(lv_event_t *){
++  p4SavedMetricIndex=lv_dropdown_get_selected(p4SavedMetric);
++  p4SavedView={};p4SavedToken=0;p4SavedDirty=true;
++  lv_obj_add_flag(p4SavedChart,LV_OBJ_FLAG_HIDDEN);
++  p4SetText(p4SavedMessage,"Reading microSD…");
++  p4SetText(p4SavedUpper,"");p4SetText(p4SavedLower,"");
++  p4SetText(p4SavedStartLabel,"");p4SetText(p4SavedEndLabel,"");lv_obj_invalidate(p4SavedPlot);
++}
++static void p4SavedBack(lv_event_t *){
++  p4SavedCancel=true;p4SavedDirty=false;p4SavedToken=0;
++  if(p4SavedPage){lv_obj_del(p4SavedPage);p4SavedPage=nullptr;}
++}
++static void p4MakeSavedPage(lv_event_t *){
++  if(p4SavedPage||p4ChartOverlay||p4Page!=0||!p4ChartsMode)return;
++  p4SavedPage=p4Panel(lv_scr_act(),0,0,1024,600,0x0a1421);
++  lv_obj_set_style_radius(p4SavedPage,0,0);
++  lv_obj_add_flag(p4SavedPage,LV_OBJ_FLAG_CLICKABLE);
++  p4Label(p4SavedPage,"HISTORY  /  SAVED",28,22,&lv_font_montserrat_20,0x86ddd7);
++  p4SavedAlarm=p4Label(p4SavedPage,LV_SYMBOL_WARNING "  ACTIVE ALERT",793,21,&lv_font_montserrat_20,0xffb1a5);
++  p4SavedAlerts(p4ReadAlerts());
++  p4SavedMetric=lv_dropdown_create(p4SavedPage);lv_obj_set_pos(p4SavedMetric,28,58);
++  lv_obj_set_size(p4SavedMetric,570,56);
++  char options[485]{};size_t used=0;
++  for(unsigned i=0;i<P4_METRICS;i++){
++    int n=snprintf(options+used,sizeof(options)-used,"%s%s",i?"\n":"",p4Names[i]);
++    if(n<0||(size_t)n>=sizeof(options)-used)break;
++    used+=(size_t)n;
++  }
++  lv_dropdown_set_options(p4SavedMetric,options);
++  lv_dropdown_set_selected(p4SavedMetric,p4Choice[0]);
++  p4SavedRange=lv_dropdown_create(p4SavedPage);lv_dropdown_set_options_static(p4SavedRange,p4SavedRanges);
++  lv_obj_set_pos(p4SavedRange,742,58);lv_obj_set_size(p4SavedRange,250,56);
++  lv_obj_t *controls[]={p4SavedMetric,p4SavedRange};
++  for(auto *o:controls){
++    lv_obj_set_style_text_font(o,&lv_font_montserrat_20,0);
++    auto *list=lv_dropdown_get_list(o);
++    lv_obj_set_style_text_font(list,&lv_font_montserrat_20,0);
++    lv_obj_set_style_bg_color(o,lv_color_hex(0x192e3d),0);
++    lv_obj_set_style_text_color(o,lv_color_hex(0xeaf4fc),0);
++    lv_obj_set_style_border_color(o,lv_color_hex(0x3a5869),0);
++    lv_obj_set_style_bg_color(list,lv_color_hex(0x192e3d),0);
++    lv_obj_set_style_text_color(list,lv_color_hex(0xeaf4fc),0);
++    lv_obj_set_style_text_color(list,lv_color_hex(0xeaf4fc),LV_PART_SELECTED);
++    lv_obj_set_style_bg_color(list,lv_color_hex(0x204f5e),LV_PART_SELECTED);
++    lv_obj_set_style_border_color(list,lv_color_hex(0x3a5869),0);
++    lv_obj_add_event_cb(o,p4SavedChanged,LV_EVENT_VALUE_CHANGED,nullptr);
++  }
++  auto *sheet=p4Panel(p4SavedPage,28,131,968,354,0x131f2b);
++  p4SavedMessage=p4Label(sheet,"Reading microSD…",23,14,&lv_font_montserrat_20,0xeaf4fc);
++  p4SavedPlot=lv_obj_create(sheet);lv_obj_remove_style_all(p4SavedPlot);
++  lv_obj_set_pos(p4SavedPlot,20,60);lv_obj_set_size(p4SavedPlot,925,267);
++  p4SavedUpper=p4Label(p4SavedPlot,"",0,1,&lv_font_montserrat_20,0xb9ccd9);
++  p4SavedLower=p4Label(p4SavedPlot,"",0,212,&lv_font_montserrat_20,0xb9ccd9);
++  p4SavedStartLabel=p4Label(p4SavedPlot,"",111,237,&lv_font_montserrat_20,0xb9ccd9);
++  p4SavedEndLabel=p4Label(p4SavedPlot,"",701,237,&lv_font_montserrat_20,0xb9ccd9);
++  p4SavedChart=lv_chart_create(p4SavedPlot);
++  lv_obj_set_pos(p4SavedChart,105,5);lv_obj_set_size(p4SavedChart,807,223);
++  lv_obj_set_style_pad_all(p4SavedChart,6,0);lv_obj_set_style_border_width(p4SavedChart,0,0);
++  lv_obj_set_style_bg_opa(p4SavedChart,LV_OPA_TRANSP,0);
++  lv_obj_set_style_line_color(p4SavedChart,lv_color_hex(0x334757),0);
++  lv_obj_set_style_line_width(p4SavedChart,1,0);
++  lv_obj_set_style_line_width(p4SavedChart,0,LV_PART_ITEMS);
++  lv_obj_set_style_size(p4SavedChart,8,LV_PART_INDICATOR);
++  lv_obj_set_style_radius(p4SavedChart,LV_RADIUS_CIRCLE,LV_PART_INDICATOR);
++  lv_obj_clear_flag(p4SavedChart,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);
++  lv_chart_set_type(p4SavedChart,LV_CHART_TYPE_SCATTER);
++  lv_chart_set_div_line_count(p4SavedChart,5,0);
++  lv_chart_set_range(p4SavedChart,LV_CHART_AXIS_PRIMARY_X,0,P4_SAVED_SCALE);
++  lv_chart_set_range(p4SavedChart,LV_CHART_AXIS_PRIMARY_Y,0,P4_SAVED_SCALE);
++  p4SavedAverage=lv_chart_add_series(p4SavedChart,lv_color_hex(0xa9fff8),LV_CHART_AXIS_PRIMARY_Y);
++  if(!p4SavedAverage){p4SavedBack(nullptr);return;}
++  // LVGL 8.3 scatter does not free its built-in X buffer on deletion.
++  p4SavedAverage->x_ext_buf_assigned=false;
++  lv_chart_set_ext_x_array(p4SavedChart,p4SavedAverage,p4SavedX);
++  lv_chart_set_ext_y_array(p4SavedChart,p4SavedAverage,p4SavedY);
++  lv_obj_add_event_cb(p4SavedChart,p4SavedDraw,LV_EVENT_DRAW_PART_BEGIN,nullptr);
++  auto *back=p4Panel(p4SavedPage,28,512,148,60,0x192b39);
++  lv_obj_add_flag(back,LV_OBJ_FLAG_CLICKABLE);p4PressFeedback(back);lv_obj_add_event_cb(back,p4SavedBack,LV_EVENT_CLICKED,nullptr);
++  lv_obj_center(p4Label(back,LV_SYMBOL_LEFT "  Back",0,0,&lv_font_montserrat_20,0xf3f9fe));
++  p4Label(p4SavedPage,"Dot: average   |   Bar: recorded range",245,531,&lv_font_montserrat_20,0xb9ccd9);
++  p4SavedChanged(nullptr);
++}
+--- a/tests/history_storage.cpp
++++ b/tests/history_storage.cpp
+@@ -32,6 +32,8 @@
+ #define time fakeTime
+ #include "36_history.ino"
+ #undef time
++#include "p4_saved_trend_job.h"
++#include "p4_saved_trend_mailbox.h"
+
+ void query(uint8_t module,const String&id,const String&range){
+  historyDataSend(module,id,range);
+@@ -171,6 +173,97 @@
+  SD.files["/t1nlogs/hist_now.dat"].pop_back();query(0,"rpm","1h");assert(web.code==503);
+  resetRings();
+  query(1,"rpm","24h");assert(web.body.find("\"count\":0")!=String::npos);
++ // Both surfaces share one bounded reader, without consuming each other's results.
++ using Owner=HistoryQuery::Owner;
++ using Result=HistoryQuery::Result;
++ auto &q=hQueryState;
++ assert(q.request(Owner::Handheld,72,0,"rpm","1h")==Result::Loading);
++ const auto admittedAt=q.lastRequest;
++ ticks+=100;
++ historyDataSend(0,"rpm","1h");
++ assert(web.code==503&&web.body.find("HISTORY_QUERY_BUSY")!=String::npos);
++ assert(q.lastRequest==admittedAt);
++ assert(!q.finish(Owner::Web,0)&&!q.finish(Owner::Handheld,73));
++ assert(q.request(Owner::Handheld,73,0,"rpm","1h")==Result::Busy);
++ while(!q.ready)historyQueryTick();
++ assert(q.request(Owner::Handheld,72,0,"rpm","1h")==Result::Ready);
++ assert(q.finish(Owner::Handheld,72)&&!q.active);
++ historyDataSend(0,"rpm","1h");assert(web.code==202);
++ assert(q.request(Owner::Handheld,74,0,"rpm","1h")==Result::Busy);
++ ticks+=15001;
++ assert(q.request(Owner::Handheld,74,0,"rpm","1h")==Result::Loading);
++ assert(q.owner==Owner::Handheld&&q.generation==74);
++ assert(q.finish(Owner::Handheld,74));
++ // Handheld adapter: changing the selection drops the old response and owned read.
++ P4SavedTrendJob job;
++ using Window=P4SavedTrendJob::Range;
++ using UI=P4SavedTrendJob::State;
++ assert(!job.start(0,16,Window::Hour,ticks));
++ assert(!job.start(1,255,Window::Hour,ticks));
++ assert(job.start(1,16,Window::Hour,ticks));job.poll(ticks);
++ assert(job.view.state==UI::Reading&&q.generation==1);
++ assert(job.start(2,0,Window::Day,ticks));
++ assert(!q.active&&job.view.generation==2&&job.view.count==0);
++ job.poll(ticks);
++ while(!q.ready)historyQueryTick();
++ job.poll(ticks);assert(job.view.state==UI::Empty&&!q.active);
++ assert(job.start(3,16,Window::Hour,ticks)); q.request(Owner::Web,0,0,"rpm","1h");
++ job.poll(ticks);assert(job.view.state==UI::Reading&&q.owner==Owner::Web);
++ job.cancel();assert(q.active);assert(q.finish(Owner::Web,0));
++ auto recent=make(3,(uint32_t)testEpoch-40),older=make(2,(uint32_t)testEpoch-1500);
++ assert(historyWrite(hRings[0],0,recent,true));assert(historyWrite(hRings[0],1,older,true));
++ assert(job.start(4,16,Window::Hour,ticks));job.poll(ticks);
++ while(!q.ready)historyQueryTick();
++ job.poll(ticks);assert(job.view.state==UI::Ready&&job.view.count==2&&!q.active);
++ assert(job.points[0].epoch==older.epoch&&job.points[1].epoch==recent.epoch);
++ // Compare both callers against the exact same SD contents and time window.
++ query(0,"rpm","1h");
++ assert(web.code==200&&web.body.find("\"count\":2")!=String::npos);
++ auto body=web.body.find("\"points\":[");
++ assert(body!=String::npos);
++ for(unsigned i=0;i<job.view.count;i++){
++   const auto &row=job.points[i];
++   const auto t=web.body.find("\"t\":"+String(row.epoch),body);
++   assert(t!=String::npos);
++   auto end=web.body.find('}',t);assert(end!=String::npos);
++   auto value=web.body.substr(t,end-t);
++   assert(value.find("\"min\":"+String((unsigned)row.minimum))!=String::npos);
++   assert(value.find("\"max\":"+String((unsigned)row.maximum))!=String::npos);
++   assert(value.find("\"avg\":"+String((unsigned)row.average))!=String::npos);
++   body=end+1;
++ }
++
++ bool available=hReady;hReady=false;assert(job.start(5,16,Window::Hour,ticks));
++ job.poll(ticks);assert(job.view.state==UI::Unavailable&&job.view.count==0);
++ hReady=available;auto clock=testEpoch;testEpoch=0;
++ assert(job.start(6,16,Window::Hour,ticks));job.poll(ticks);assert(job.view.state==UI::ClockRequired);
++ testEpoch=clock;SD.failOpen=true;
++ assert(job.start(7,16,Window::Hour,ticks));job.poll(ticks);historyQueryTick();job.poll(ticks);
++ assert(job.view.state==UI::Failed&&!q.active);SD.failOpen=false;
++ assert(job.start(8,16,Window::Hour,ticks));job.poll(ticks);busy=true;
++ ticks+=45001;job.poll(ticks);assert(job.view.state==UI::Failed&&!q.active);busy=false;
++ // Model deterministic mutex contention and a newer selection before reading an old result.
++ struct Mutex {bool held=false;bool tryLock(){if(held)return false;return held=true;}
++   void unlock(){assert(held);held=false;}} mutex;
++ P4SavedTrendMailbox<P4SavedTrendJob,Mutex> mailbox(mutex);
++ P4SavedTrendJob::View out{};
++ P4SavedTrendJob::Point points[HISTORY_QUERY_LIMIT];
++ mutex.held=true;assert(!mailbox.submit(16,Window::Hour));mailbox.tick(ticks);
++ mutex.held=false;
++ auto token=mailbox.submit(16,Window::Hour);assert(token);
++ mailbox.tick(ticks);assert(q.active&&!mutex.held&&!mailbox.read(token,out,points,HISTORY_QUERY_LIMIT));
++ while(!q.ready)historyQueryTick();
++ mailbox.tick(ticks);
++ assert(!mailbox.read(token,out,points,1));
++ assert(mailbox.read(token,out,points,HISTORY_QUERY_LIMIT));
++ assert(out.count==2&&out.generation==token&&points[0].epoch==older.epoch);
++ auto changed=mailbox.submit(0,Window::Day);assert(changed!=token);
++ assert(!mailbox.read(token,out,points,HISTORY_QUERY_LIMIT));
++ mailbox.tick(ticks);assert(q.active);
++ auto cancelled=mailbox.submit(0,Window::Day,true);
++ mailbox.tick(ticks);assert(!q.active&&!mailbox.read(cancelled,out,points,HISTORY_QUERY_LIMIT));
++ auto invalid=mailbox.submit(255,Window::Day);mailbox.tick(ticks);
++ assert(mailbox.read(invalid,out,points,HISTORY_QUERY_LIMIT)&&out.state==UI::Invalid&&!out.count);
+  testEpoch=0;query(0,"rpm","1h");assert(web.code==503&&web.body.find("CLOCK_INVALID")!=String::npos);
+  query(0,"rpm","all");assert(web.code==200&&web.body.find("\"clockValid\":false")!=String::npos);
+  query(0,"rpm","invalid");assert(web.code==400);query(9,"rpm","all");assert(web.code==400);
+--- a/tests/native_p4/prepare.py
++++ b/tests/native_p4/prepare.py
+@@ -40,6 +40,28 @@
+ static session_csv::Mailbox<NativeCsvLock> p4SessionCsvMailbox(nativeCsvLock);
+ static unsigned csvKeys=0;
+ static void p4SessionCsvKey(char *out){snprintf(out,33,"%032x",++csvKeys);}
++
++
++constexpr unsigned HISTORY_QUERY_LIMIT=200;
++struct P4SavedTrendJob {
++ enum class State : uint8_t { None,Reading,Empty,Ready,Unavailable,ClockRequired,Busy,Failed,Invalid };
++ enum class Range : uint8_t { Hour,Day,Week,Month,All };
++ struct Point {uint32_t epoch; float minimum,average,maximum;};
++ struct View {uint32_t generation=0,start=0,end=0;uint16_t count=0;State state=State::None;bool truncated=false;};
++};
++struct FakeHistory {
++ unsigned serial=0,cancels=0;bool ready=false;uint8_t selected=255;
++ P4SavedTrendJob::State state=P4SavedTrendJob::State::Ready;
++ uint32_t submit(uint8_t metric,P4SavedTrendJob::Range,bool cancel=false){ready=false;selected=metric;if(cancel)cancels++;return ++serial;}
++ bool read(uint32_t token,P4SavedTrendJob::View &out,P4SavedTrendJob::Point *points,unsigned){
++   if(!ready||token!=serial)return false;
++   out={serial,1793300000,1793303600,0,state,false};
++   if(state==P4SavedTrendJob::State::Ready){out.count=3;
++    points[0]={1793300300,70,72,75};points[1]={1793301000,75,79,82};points[2]={1793303300,82,85,90};}
++   return true;
++ }
++}p4HistoryBridge;
++
+
+ struct OperatorDisplayView {int id=0,observation=0;uint32_t job=1,revision=1;bool pending=false,active=false,fresh=false,hasSample=false;optest::State state=optest::State::Idle;uint8_t sample[4]{};char message[240]="Choose a guide.",command[24]="not sent",cleanup[24]="not attempted";};
+ static OperatorDisplayView view;static int queued=0,lastAction=-1,lastId=-1;static uint32_t lastJob;
+@@ -242,6 +264,32 @@
+
+ }
+
++
++assert(p4Page==0&&p4ChartsMode);
++assert(!lv_obj_has_flag(p4SavedOpen,LV_OBJ_FLAG_HIDDEN));
++lv_event_send(p4SavedOpen,LV_EVENT_CLICKED,nullptr);
++assert(p4SavedPage&&!lv_obj_has_flag(p4SavedAlarm,LV_OBJ_FLAG_HIDDEN));p4SavedTick();assert(p4SavedToken&&p4HistoryBridge.selected==p4Choice[0]);
++assert(!strcmp(lv_label_get_text(p4SavedMessage),"Reading microSD…"));
++p4HistoryBridge.ready=true;p4SavedTick();assert(p4SavedView.count==3);
++assert(p4SavedAxes.width==1001&&p4SavedAxes.low>150&&p4SavedAxes.high>190);
++assert(lv_chart_get_type(p4SavedChart)==LV_CHART_TYPE_SCATTER);
++assert(lv_chart_get_point_count(p4SavedChart)==3);
++auto *xs=lv_chart_get_x_array(p4SavedChart,p4SavedAverage);
++assert(xs[0]==83&&xs[1]==278&&xs[2]==917);
++assert(!lv_obj_has_flag(p4SavedChart,LV_OBJ_FLAG_HIDDEN));
++render("/tmp/p4-test-saved-integrated.ppm");
++lv_dropdown_set_selected(p4SavedMetric,16);lv_event_send(p4SavedMetric,LV_EVENT_VALUE_CHANGED,nullptr);p4SavedTick();
++assert(p4SavedView.count==0&&p4HistoryBridge.selected==16&&lv_obj_has_flag(p4SavedChart,LV_OBJ_FLAG_HIDDEN));
++p4HistoryBridge.state=P4SavedTrendJob::State::Unavailable;
++p4HistoryBridge.ready=true;p4SavedTick();assert(strstr(lv_label_get_text(p4SavedMessage),"No microSD"));
++p4SavedBack(nullptr);p4SavedTick();assert(!p4SavedPage&&p4HistoryBridge.cancels==1&&p4ChartsMode);
++assert(!lv_obj_has_flag(p4CsvButton,LV_OBJ_FLAG_HIDDEN));
++lv_mem_monitor_t histMem;lv_mem_monitor(&histMem);auto histFree=histMem.free_size;
++for(int i=0;i<30;i++){p4MakeSavedPage(nullptr);p4SavedBack(nullptr);p4SavedTick();}
++lv_mem_monitor(&histMem);assert(histMem.free_size+1000>=histFree);
++puts("LVGL Saved history: timestamp spacing, no SD, navigation and bounded reopen PASS");
++
++
+ lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %u runnable output options, no browse commands, one-shot and recovery UI PASS; arena %zu / %zu bytes (max %zu)\\n",p4TestCount,memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);
+ size_t before=memory.free_size;for(int round=0;round<50;round++)for(const auto &g:OP_GUIDES){p4TestSelected=g.id;p4TestRevision=UINT32_MAX;p4TestRefresh();}lv_mem_monitor(&memory);assert(memory.free_size+5000>before);return 0;}
+ '''

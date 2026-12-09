@@ -1,0 +1,1 @@
+SD-only history: absent storage, failed reads/writes, backoff, checksum corruption, interrupted tails, rollover, dedup, bounded queries, ranges/gaps and invalid clock PASS
