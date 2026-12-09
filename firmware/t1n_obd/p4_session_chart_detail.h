@@ -1,16 +1,41 @@
 // Display-task only. The LVGL XY chart plots the same retained samples exported to CSV.
 static lv_obj_t *p4ChartOverlay,*p4ChartDetail,*p4ChartReading,*p4ChartTime,*p4ChartMin,*p4ChartMax,*p4ChartDuration,*p4ChartClose;
 static lv_chart_series_t *p4ChartDetailSeries;
-static lv_chart_cursor_t *p4ChartCursor;
+static lv_obj_t *p4ChartMarker;
 static lv_coord_t p4ChartX[P4_POINTS],p4ChartY[P4_POINTS];
 static int p4ChartMetric=-1,p4ChartPick=-1;
 static uint32_t p4ChartRevision,p4ChartGeneration,p4ChartTarget;
 static bool p4ChartInspecting;
 static constexpr int p4ChartScale=1000;
 
+// LVGL 8.3's chart cursor setters invalidate the entire chart. A plain
+// non-clickable widget lets LVGL move just the old/new two-pixel strips.
+static void p4ChartMoveMarker(int n) {
+  if(n<0||n>=p4HistoryCount||p4ChartY[n]==LV_CHART_POINT_NONE) {
+    if(!lv_obj_has_flag(p4ChartMarker,LV_OBJ_FLAG_HIDDEN))lv_obj_add_flag(p4ChartMarker,LV_OBJ_FLAG_HIDDEN);
+    return;
+  }
+  lv_obj_update_layout(p4ChartDetail);
+  lv_point_t point;
+  lv_chart_get_point_pos_by_id(p4ChartDetail,p4ChartDetailSeries,n,&point);
+  lv_area_t chart,plot,parent;
+  lv_obj_get_coords(p4ChartDetail,&chart);
+  lv_obj_get_content_coords(p4ChartDetail,&plot);
+  lv_obj_get_content_coords(p4ChartOverlay,&parent);
+  int x=chart.x1+point.x-1;
+  if(x<plot.x1)x=plot.x1;
+  if(x>=plot.x2)x=plot.x2-1;
+  const int y=plot.y1-parent.y1,h=plot.y2-plot.y1+1;
+  x-=parent.x1;
+  if(lv_obj_get_style_height(p4ChartMarker,LV_PART_MAIN)!=h)lv_obj_set_height(p4ChartMarker,h);
+  if(lv_obj_get_style_x(p4ChartMarker,LV_PART_MAIN)!=x||lv_obj_get_style_y(p4ChartMarker,LV_PART_MAIN)!=y)
+    lv_obj_set_pos(p4ChartMarker,x,y);
+  if(lv_obj_has_flag(p4ChartMarker,LV_OBJ_FLAG_HIDDEN))lv_obj_clear_flag(p4ChartMarker,LV_OBJ_FLAG_HIDDEN);
+}
 static void p4ChartSetReading() {
   char reading[44],time[56];
   const int n=p4ChartPick;
+  p4ChartMoveMarker(n);
   if(n<0 || n>=p4HistoryCount) {
     p4SetText(p4ChartReading,"No readings yet");
     p4SetText(p4ChartTime,"Connect to start a session");
@@ -22,7 +47,6 @@ static void p4ChartSetReading() {
   const unsigned long sec=p4HistoryElapsed[n]/1000u;
   snprintf(time,sizeof(time),"%02lu:%02lu:%02lu into session",sec/3600ul,(sec/60ul)%60ul,sec%60ul);
   p4SetText(p4ChartReading,reading);p4SetText(p4ChartTime,time);
-  if(isfinite(value))lv_chart_set_cursor_point(p4ChartDetail,p4ChartCursor,p4ChartDetailSeries,n);
 }
 static int p4ChartNearest(uint32_t target){
   uint32_t dist=UINT32_MAX;int best=-1;
@@ -57,8 +81,6 @@ static void p4ChartDetailRefresh(){
     y[n]=!isfinite(v)?LV_CHART_POINT_NONE:span<0.0001?500:30+int((double(v)-lo)*940/span);
   }
   p4ChartPick=p4ChartInspecting?p4ChartNearest(p4ChartTarget):int(p4HistoryCount)-1;
-  lv_point_t off={-100,-100};
-  lv_chart_set_cursor_pos(p4ChartDetail,p4ChartCursor,&off);
   p4ChartSetReading();
   lv_chart_refresh(p4ChartDetail);
 }
@@ -71,8 +93,6 @@ static void p4ChartSelect(unsigned fraction){
   p4ChartInspecting=true;p4ChartTarget=p4HistoryElapsed[best];
   if(best==p4ChartPick)return;
   p4ChartPick=best;
-  lv_point_t off={-100,-100};
-  lv_chart_set_cursor_pos(p4ChartDetail,p4ChartCursor,&off);
   p4ChartSetReading();
 }
 // The stock scatter widget draws line segments, but a lone valid reading
@@ -126,8 +146,6 @@ static void p4ChartDetailOpen(int metric){
   lv_obj_set_style_line_width(p4ChartDetail,1,LV_PART_MAIN);
   lv_obj_set_style_line_width(p4ChartDetail,3,LV_PART_ITEMS);
   lv_obj_set_style_size(p4ChartDetail,0,LV_PART_INDICATOR);
-  lv_obj_set_style_line_width(p4ChartDetail,2,LV_PART_CURSOR);
-  lv_obj_set_style_bg_opa(p4ChartDetail,LV_OPA_TRANSP,LV_PART_CURSOR);
   lv_chart_set_type(p4ChartDetail,LV_CHART_TYPE_SCATTER);
   lv_chart_set_point_count(p4ChartDetail,P4_POINTS);
   lv_chart_set_range(p4ChartDetail,LV_CHART_AXIS_PRIMARY_X,0,p4ChartScale);
@@ -140,8 +158,14 @@ static void p4ChartDetailOpen(int metric){
   p4ChartDetailSeries->x_ext_buf_assigned=false;
   lv_chart_set_ext_x_array(p4ChartDetail,p4ChartDetailSeries,p4ChartX);
   lv_chart_set_ext_y_array(p4ChartDetail,p4ChartDetailSeries,p4ChartY);
-  p4ChartCursor=lv_chart_add_cursor(p4ChartDetail,lv_color_hex(0xc4f0f5),lv_dir_t(LV_DIR_TOP|LV_DIR_BOTTOM));
-  if(!p4ChartCursor){p4ChartDetailClose(nullptr);return;}
+  p4ChartMarker=lv_obj_create(p4ChartOverlay);
+  if(!p4ChartMarker){p4ChartDetailClose(nullptr);return;}
+  lv_obj_remove_style_all(p4ChartMarker);
+  lv_obj_clear_flag(p4ChartMarker,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(p4ChartMarker,LV_OBJ_FLAG_HIDDEN|LV_OBJ_FLAG_IGNORE_LAYOUT);
+  lv_obj_set_width(p4ChartMarker,2);
+  lv_obj_set_style_bg_color(p4ChartMarker,lv_color_hex(0xc4f0f5),LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(p4ChartMarker,LV_OPA_COVER,LV_PART_MAIN);
   lv_obj_add_event_cb(p4ChartDetail,p4ChartTouch,LV_EVENT_PRESSING,nullptr);
   lv_obj_add_event_cb(p4ChartDetail,p4ChartTouch,LV_EVENT_PRESSED,nullptr);
   lv_obj_add_event_cb(p4ChartDetail,p4ChartDrawIsolated,LV_EVENT_DRAW_POST,nullptr);

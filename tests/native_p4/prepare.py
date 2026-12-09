@@ -269,12 +269,31 @@ puts("LVGL native: sound entry, full-scale controls, simulated failure recovery,
   lv_area_t plot;lv_obj_get_content_coords(p4ChartDetail,&plot);
   nativePoint={lv_coord_t(plot.x1+(plot.x2-plot.x1)*7/8),lv_coord_t((plot.y1+plot.y2)/2)};nativeTouch=true;
   lv_tick_inc(35);lv_timer_handler();
-  assert(p4ChartPick==2&&!strcmp(lv_label_get_text(p4ChartReading),"No reading"));
+  assert(p4ChartPick==2&&lv_obj_has_flag(p4ChartMarker,LV_OBJ_FLAG_HIDDEN)&&!strcmp(lv_label_get_text(p4ChartReading),"No reading"));
   nativePoint.x=plot.x1+(plot.x2-plot.x1)/8;
   lv_tick_inc(35);lv_timer_handler();
   assert(p4ChartPick==1&&!strcmp(lv_label_get_text(p4ChartTime),"00:00:05 into session"));
   nativeTouch=false;lv_tick_inc(35);lv_timer_handler();
   render("/tmp/p4-test-chart-detail.ppm");
+  // Moving the marker from one valid sample to another should repaint the
+  // old/new narrow strips and their labels, not the entire plot.
+  const auto markerColor=lv_color_hex(0xc4f0f5).full;
+  lv_area_t oldMarker;lv_obj_get_coords(p4ChartMarker,&oldMarker);
+  const auto oldIndex=(plot.y1+10)*1024+oldMarker.x1;
+  assert(frame[oldIndex].full==markerColor);
+  const auto beforeDrag=fixtureFlushPixels;
+  p4ChartSelect(1000);lv_refr_now(nullptr);
+  const auto dragPixels=fixtureFlushPixels-beforeDrag;
+  fprintf(stderr,"Chart cursor movement flushed %llu pixels\\n",(unsigned long long)dragPixels);
+  assert(p4ChartPick==3&&dragPixels>0&&dragPixels<24000);
+  lv_area_t newMarker;lv_obj_get_coords(p4ChartMarker,&newMarker);
+  const auto newIndex=(plot.y1+10)*1024+newMarker.x1;
+  assert(frame[oldIndex].full!=markerColor&&frame[newIndex].full==markerColor);
+  assert(newMarker.x2<=plot.x2&&newMarker.x1>oldMarker.x2);
+  const auto sameDrag=fixtureFlushPixels;
+  p4ChartSelect(1000);lv_refr_now(nullptr);assert(fixtureFlushPixels==sameDrag);
+  p4ChartSelect(125);lv_refr_now(nullptr);
+
   now+=5000;p4Snapshot.metric[0]={94.f,now,true};p4UpdateUi();
   assert(p4ChartPick==1);
   ++p4Snapshot.generation;p4Snapshot.metric[0].valid=false;p4UpdateUi();
