@@ -10,6 +10,19 @@ static audible::Settings p4SoundDraft;
 static uint32_t p4SoundRevision=0;
 static uint8_t p4SoundRule=0;
 static bool p4SoundLoading=false;
+static const char *p4SoundNotice=nullptr;
+static uint32_t p4SoundNoticeResponse=0;
+static bool p4SoundAwaitResponse=false;
+static void p4SoundShowNotice(const char *text,bool awaiting=false,uint32_t response=0){
+ p4SoundNotice=text;p4SoundAwaitResponse=awaiting;p4SoundNoticeResponse=response;
+ p4SetText(p4SoundMessage,text);
+}
+static void p4SoundSend(const audible::Request &request,const char *waiting,const char *busy){
+ // A queue admission is not a result. Keep the local notice until the shared state advances.
+ const auto response=audibleRead().response;
+ if(audibleEnqueue(request))p4SoundShowNotice(waiting,true,response);else p4SoundShowNotice(busy);
+}
+
 static lv_obj_t *p4SoundAction(lv_obj_t *parent,const char *text,int x,int y,int width,lv_event_cb_t callback,void *data=nullptr){
  auto*b=lv_btn_create(parent);lv_obj_set_pos(b,x,y);lv_obj_set_size(b,width,42);lv_obj_set_style_bg_color(b,lv_color_hex(0x23546a),0);p4PressFeedback(b);
  auto*l=p4Label(b,text,0,0,&lv_font_montserrat_14,0xffffff);lv_obj_center(l);
@@ -40,7 +53,7 @@ static void p4SoundRuleLoad(){
  p4SoundLoadDelay(r.debounceMs);
  if(r.enabled)lv_obj_add_state(p4SoundRuleEnabled,LV_STATE_CHECKED);else lv_obj_clear_state(p4SoundRuleEnabled,LV_STATE_CHECKED);
  const auto&i=audible::Sensors[(uint8_t)r.sensor];
- char hint[140];snprintf(hint,sizeof(hint),"Threshold and hysteresis in %s. Range %.3f to %.3f %s.\nFresh measurements only; rearm after hysteresis recovery.",i.unit,i.min,i.max,i.unit);p4SetText(p4SoundRange,hint);
+ char hint[140];snprintf(hint,sizeof(hint),"Range: %.3f to %.3f %s.\nReset margin: how far the reading must recover before the alert can sound again.",i.min,i.max,i.unit);p4SetText(p4SoundRange,hint);
  p4SoundLoading=false;
 }
 static bool p4SoundRuleStore(){
@@ -48,7 +61,7 @@ static bool p4SoundRuleStore(){
  r.enabled=lv_obj_has_state(p4SoundRuleEnabled,LV_STATE_CHECKED);
  r.debounceMs=p4SoundSelectedDelay(r.debounceMs);
  if(!audible::parseNumber(lv_textarea_get_text(p4SoundThreshold),r.threshold)||!audible::parseNumber(lv_textarea_get_text(p4SoundHysteresis),r.hysteresis)||!audible::validRule(r)){
-  p4SetText(p4SoundMessage,"Invalid rule: check range, positive hysteresis and recovery within range.");return false;
+  p4SoundShowNotice("Invalid rule: check the threshold and reset margin against the shown range.");return false;
  }
  p4SoundDraft.rules[p4SoundRule]=r;return true;
 }
@@ -90,28 +103,28 @@ static lv_obj_t *p4SoundDropdown(lv_obj_t *parent,int x,int y,int width,const ch
 static lv_obj_t *p4SoundSwitch(lv_obj_t *parent,const char *text,int x,int y){
  p4Label(parent,text,x,y+7,&lv_font_montserrat_14,0xeaf3f8);auto*s=lv_switch_create(parent);lv_obj_set_pos(s,x+360,y);return s;
 }
-static void p4SoundTab(lv_event_t *e){
- int tab=(intptr_t)lv_event_get_user_data(e);
+static void p4SoundSetTab(int tab){
  for(int i=0;i<3;i++)p4AlertShow(p4SoundContent[i],i==tab);
  if(p4SoundKeyboard){lv_obj_del(p4SoundKeyboard);p4SoundKeyboard=nullptr;}
 }
+static void p4SoundTab(lv_event_t *e){p4SoundSetTab((intptr_t)lv_event_get_user_data(e));}
 static void p4SoundSave(lv_event_t*){
- if(!p4SoundRuleStore())return;
+ if(!p4SoundRuleStore()){p4SoundSetTab(1);return;}
  p4SoundDraft.enabled=lv_obj_has_state(p4SoundEnabled,LV_STATE_CHECKED);
  p4SoundDraft.customMute=lv_obj_has_state(p4SoundMute,LV_STATE_CHECKED);
  p4SoundDraft.volume=lv_slider_get_value(p4SoundVolume);p4SoundDraft.tone=(audible::Tone)lv_dropdown_get_selected(p4SoundTone);
  audible::Request request;request.command=audible::Command::Save;request.settings=p4SoundDraft;request.revision=p4SoundRevision;
- if(audibleEnqueue(request))p4SetText(p4SoundMessage,"Applying settings...");else p4SetText(p4SoundMessage,"Controls busy; try Save again.");
+ p4SoundSend(request,"Applying settings...","Controls busy; try Save again.");
 }
 static void p4SoundTest(lv_event_t*){
  audible::Request r;r.command=audible::Command::Preview;
- if(audibleEnqueue(r))p4SetText(p4SoundMessage,"Play Test Sound requested (uses saved volume and tone).");else p4SetText(p4SoundMessage,"Controls busy; try again.");
+ p4SoundSend(r,"Requesting test sound at the saved volume...","Controls busy; try again.");
 }
 static void p4SoundAcknowledge(lv_event_t *e){
  uint8_t i=(uintptr_t)lv_event_get_user_data(e);if(i>=4)return;
  const auto&s=p4SoundView.custom[i];if(!s.active||s.acknowledged)return;
  audible::Request r;r.command=audible::Command::Acknowledge;r.rule=i;r.generation=s.generation;
- if(!audibleEnqueue(r))p4SetText(p4SoundMessage,"Controls busy; try acknowledge again.");
+ p4SoundSend(r,"Acknowledging alert...","Controls busy; try acknowledge again.");
 }
 static void p4AudibleRefresh(){
  if(!p4SoundButton)return;
@@ -131,7 +144,11 @@ static void p4AudibleRefresh(){
  }
  if(ready||lv_obj_has_state(p4SoundEnabled,LV_STATE_CHECKED))lv_obj_clear_state(p4SoundEnabled,LV_STATE_DISABLED);
  else lv_obj_add_state(p4SoundEnabled,LV_STATE_DISABLED);
- snprintf(text,sizeof(text),"%s%s",p4SoundView.message,p4SoundView.saveFailed?" Save failed; retry Save.":p4SoundView.saving?" Saving...":"");p4SetText(p4SoundMessage,text);
+ if(p4SoundAwaitResponse&&p4SoundNoticeResponse!=p4SoundView.response){p4SoundNotice=nullptr;p4SoundAwaitResponse=false;}
+ if(!p4SoundNotice){
+  snprintf(text,sizeof(text),"%s%s",p4SoundView.message,p4SoundView.saveFailed?" Save failed; retry Save.":p4SoundView.saving?" Saving...":"");
+  p4SetText(p4SoundMessage,text);
+ }
  for(uint8_t i=0;i<4;i++){
   const auto&s=p4SoundView.custom[i];const auto&r=p4SoundView.settings.rules[i];const auto&info=audible::Sensors[(uint8_t)r.sensor];
   if(s.active)snprintf(text,sizeof(text),"Rule %u: %s  %.1f %s\n%s%s",i+1,info.label,s.value,info.unit,s.acknowledged?"ACKNOWLEDGED":"ACTIVE",s.fresh?"":" / NO FRESH DATA - last reading");
@@ -141,6 +158,7 @@ static void p4AudibleRefresh(){
 }
 static void p4SoundOpen(lv_event_t*){
  if(p4SoundModal)return;
+ p4SoundNotice=nullptr;p4SoundAwaitResponse=false;
  p4SoundView=audibleRead();p4SoundDraft=p4SoundView.settings;p4SoundRevision=p4SoundView.revision;p4SoundRule=0;
  p4SoundOverlay=p4Panel(lv_scr_act(),0,0,1024,600,0x08131e);
  lv_obj_set_style_bg_opa(p4SoundOverlay,LV_OPA_60,0);lv_obj_set_style_border_width(p4SoundOverlay,0,0);
@@ -173,7 +191,7 @@ static void p4SoundOpen(lv_event_t*){
  p4SoundDirection=p4SoundDropdown(custom,490,24,200,"Above\nBelow");
  p4SoundRuleEnabled=p4SoundSwitch(custom,"Enabled",490,87);
  p4Label(custom,"Threshold (displayed units)",10,88,&lv_font_montserrat_14,0xeaf3f8);p4SoundThreshold=p4SoundNumber(custom,10,111);
- p4Label(custom,"Hysteresis (displayed units)",250,88,&lv_font_montserrat_14,0xeaf3f8);p4SoundHysteresis=p4SoundNumber(custom,250,111);
+ p4Label(custom,"Reset margin (displayed units)",250,88,&lv_font_montserrat_14,0xeaf3f8);p4SoundHysteresis=p4SoundNumber(custom,250,111);
  p4Label(custom,"Trigger delay",490,143,&lv_font_montserrat_14,0xeaf3f8);p4SoundDebounce=p4SoundDropdown(custom,490,168,330,P4SoundDelayOptions);
  p4SoundRange=p4Label(custom,"",10,219,&lv_font_montserrat_14,0xa4bac8);lv_obj_set_width(p4SoundRange,910);
  p4SoundRuleLoad();
