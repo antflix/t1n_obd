@@ -1,0 +1,18 @@
+30 catalog cases; 18 recipes; fixed KM20 gates and cleanup; dedicated Tempmatik, OM612 and heater fan outputs; cleanup/lost reply/rejection/stale/cancel/reboot/persist failure/job isolation/wraparound PASS
+Pinned manifest, 20 original source-reference IDs, all 13 generic paths/143 slots, TCM branch/error/partial rules, SLA masks/unknown codes and buzzer recovery reference PASS
+Production Tests HTTP: GET read-only, exact scope/reasons, setup, busy/job conflicts, no raw API, Stop and cleanup PASS
+Production adapter: HVAC/CR2/HBM/KM20 route isolation, wrong module/address and cross-recipe writes rejected, teardown PASS
+Production ABS exchange: fixed frame lengths/checksum, identity/session/tester gates, positive/negative/pending-final/pending-timeout/timeout, echo, bad checksum, compact/explicit replies and no retransmit PASS
+Production B0/F3 addressed C1/fast init, pin15 compensated TX/RX, exact source frames, checksum/address/tester/service/truncation/no-response/pending/rejection and no retransmission PASS
+Shared Tests DOM contract: full shared catalog including heater fan; no browse/reload commands; per-guide setup; real runner start/cleanup; physical observation and explicit recovery PASS
+LVGL native: sound entry, full-scale controls, simulated failure recovery, and critical visual alert unchanged PASS
+LVGL native: 17 runnable output options, no browse commands, one-shot and recovery UI PASS; arena 55432 / 131072 bytes (max 25966)
+LVGL native: sound entry, full-scale controls, simulated failure recovery, and critical visual alert unchanged PASS
+LVGL native: 17 runnable output options, no browse commands, one-shot and recovery UI PASS; arena 55432 / 131072 bytes (max 25966)
+Dashboard memory unavailable; scanner remains online
+Dashboard memory exhaustion: no lv_init or crash PASS
+Software framebuffer screenshots saved; no physical-display verification implied.
+Production Tests HTTP: GET read-only, exact scope/reasons, setup, busy/job conflicts, no raw API, Stop and cleanup PASS
+Production adapter: HVAC/CR2/HBM/KM20 route isolation, wrong module/address and cross-recipe writes rejected, teardown PASS
+Production ABS exchange: fixed frame lengths/checksum, identity/session/tester gates, positive/negative/pending-final/pending-timeout/timeout, echo, bad checksum, compact/explicit replies and no retransmit PASS
+Shared Tests DOM contract: full shared catalog including the KM20 outputs and heater fan; no browse/reload commands; per-guide setup; real runner start/cleanup; physical observation and explicit recovery PASS
