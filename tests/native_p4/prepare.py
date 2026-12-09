@@ -192,7 +192,7 @@ p4UpdateUi();render("/tmp/p4-test-alerts.ppm");
 assert(p4AlertQueueAck(alert.id,13)&&!p4AlertQueueAck(alert.id,14));
 assert(p4AlertAckRequest.generation==13&&p4AlertsShared.rows[0].active);
 assert(!lv_obj_has_flag(p4SoundButton,LV_OBJ_FLAG_HIDDEN));
-fixtureView.hardware=audible::HardwareStatus::Ready;fixtureView.settings.volume=40;
+fixtureView.hardware=audible::HardwareStatus::Ready;fixtureView.settings.volume=40;fixtureView.settings.rules[0].debounceMs=3751;
 const int operatorCount=queued;
 lv_event_send(p4SoundButton,LV_EVENT_CLICKED,nullptr);assert(p4SoundOverlay&&p4SoundModal);
 lv_obj_update_layout(lv_scr_act());assert(lv_obj_get_width(p4SoundOverlay)==1024&&lv_obj_get_height(p4SoundOverlay)==600);
@@ -203,6 +203,25 @@ lv_slider_set_value(p4SoundVolume,100,LV_ANIM_OFF);p4SoundVolumeChanged(nullptr)
 lv_event_send(p4SoundPreview,LV_EVENT_CLICKED,nullptr);
 assert(fixtureRequests==1&&fixtureRequest.command==audible::Command::Preview);
 p4SoundSave(nullptr);assert(fixtureRequests==2&&fixtureRequest.command==audible::Command::Save&&fixtureRequest.settings.volume==100);
+assert(fixtureRequest.settings.rules[0].debounceMs==3751);
+lv_event_send(lv_obj_get_child(p4SoundModal,3),LV_EVENT_CLICKED,nullptr);
+assert(!lv_obj_has_flag(p4SoundContent[1],LV_OBJ_FLAG_HIDDEN));
+char selectedDelay[48];lv_dropdown_get_selected_str(p4SoundDebounce,selectedDelay,sizeof(selectedDelay));
+assert(strcmp(selectedDelay,"3.751 seconds (saved)")==0);
+render("/tmp/p4-test-custom-delay.ppm");
+lv_dropdown_open(p4SoundDebounce);
+render("/tmp/p4-test-custom-delay-open.ppm");
+lv_dropdown_close(p4SoundDebounce);
+lv_dropdown_set_selected(p4SoundDirection,1);
+lv_obj_add_state(p4SoundRuleEnabled,LV_STATE_CHECKED);
+lv_dropdown_set_selected(p4SoundDebounce,1);
+lv_dropdown_set_selected(p4SoundSensor,(uint16_t)audible::Sensor::Battery);
+lv_event_send(p4SoundSensor,LV_EVENT_VALUE_CHANGED,nullptr);
+assert(lv_dropdown_get_selected(p4SoundDirection)==1);
+assert(lv_obj_has_state(p4SoundRuleEnabled,LV_STATE_CHECKED));
+assert(lv_dropdown_get_selected(p4SoundDebounce)==1);
+p4SoundSave(nullptr);
+assert(fixtureRequests==3&&fixtureRequest.settings.rules[0].debounceMs==5000&&fixtureRequest.settings.rules[0].sensor==audible::Sensor::Battery);
 render("/tmp/p4-test-sound.ppm");
 fixtureView.hardware=audible::HardwareStatus::Failed;p4AudibleRefresh();
 assert(lv_obj_has_state(p4SoundPreview,LV_STATE_DISABLED));
@@ -213,7 +232,7 @@ p4SoundClose(nullptr);assert(!p4SoundOverlay&&!p4SoundModal);
 lv_mem_monitor_t sm;lv_mem_monitor(&sm);const size_t soundFree=sm.free_size;
 for(int i=0;i<30;++i){p4SoundOpen(nullptr);p4SoundClose(nullptr);}
 lv_mem_monitor(&sm);assert(sm.free_size+1000>=soundFree);
-puts("LVGL native: sound entry, full-scale controls, simulated failure recovery, and critical visual alert unchanged PASS");
+puts("LVGL native: sound entry, full-scale controls, shared delay round-trip, sensor changes, simulated failure recovery, and critical visual alert unchanged PASS");
 
 
 {

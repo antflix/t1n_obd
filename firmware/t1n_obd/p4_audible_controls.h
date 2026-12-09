@@ -17,22 +17,36 @@ static lv_obj_t *p4SoundAction(lv_obj_t *parent,const char *text,int x,int y,int
 }
 static void p4SoundClose(lv_event_t*){if(p4SoundModal){lv_obj_del(p4SoundOverlay);p4SoundOverlay=nullptr;p4SoundModal=nullptr;p4SoundKeyboard=nullptr;}}
 static void p4SoundVolumeChanged(lv_event_t*){char text[80];snprintf(text,sizeof(text),"Volume: %d%%",lv_slider_get_value(p4SoundVolume));p4SetText(p4SoundVolumeText,text);}
+static constexpr uint32_t P4SoundDelays[]={2000,5000,10000,30000};
+static constexpr uint16_t P4SoundDelayCount=sizeof(P4SoundDelays)/sizeof(*P4SoundDelays);
+static constexpr char P4SoundDelayOptions[]="2 seconds\n5 seconds\n10 seconds\n30 seconds";
+static uint32_t p4SoundSelectedDelay(uint32_t saved){
+ const auto selected=lv_dropdown_get_selected(p4SoundDebounce);
+ return selected<P4SoundDelayCount?P4SoundDelays[selected]:saved;
+}
+static void p4SoundLoadDelay(uint32_t saved){
+ uint16_t i=0;while(i<P4SoundDelayCount&&P4SoundDelays[i]!=saved)++i;
+ if(i==P4SoundDelayCount){
+  char options[96];snprintf(options,sizeof(options),"%s\n%.3f seconds (saved)",P4SoundDelayOptions,saved/1000.0);
+  lv_dropdown_set_options(p4SoundDebounce,options);
+ }else lv_dropdown_set_options_static(p4SoundDebounce,P4SoundDelayOptions);
+ lv_dropdown_set_selected(p4SoundDebounce,i);
+}
 static void p4SoundRuleLoad(){
  p4SoundLoading=true;const auto&r=p4SoundDraft.rules[p4SoundRule];
  lv_dropdown_set_selected(p4SoundSensor,(uint8_t)r.sensor);lv_dropdown_set_selected(p4SoundDirection,(uint8_t)r.direction);
  char text[32];snprintf(text,sizeof(text),"%.3f",r.threshold);lv_textarea_set_text(p4SoundThreshold,text);
  snprintf(text,sizeof(text),"%.3f",r.hysteresis);lv_textarea_set_text(p4SoundHysteresis,text);
- lv_dropdown_set_selected(p4SoundDebounce,r.debounceMs==2000?0:r.debounceMs==5000?1:r.debounceMs==10000?2:3);
+ p4SoundLoadDelay(r.debounceMs);
  if(r.enabled)lv_obj_add_state(p4SoundRuleEnabled,LV_STATE_CHECKED);else lv_obj_clear_state(p4SoundRuleEnabled,LV_STATE_CHECKED);
  const auto&i=audible::Sensors[(uint8_t)r.sensor];
- snprintf(text,sizeof(text),"%s",i.unit);
  char hint[140];snprintf(hint,sizeof(hint),"Threshold and hysteresis in %s. Range %.3f to %.3f %s.\nFresh measurements only; rearm after hysteresis recovery.",i.unit,i.min,i.max,i.unit);p4SetText(p4SoundRange,hint);
  p4SoundLoading=false;
 }
 static bool p4SoundRuleStore(){
  auto r=p4SoundDraft.rules[p4SoundRule];r.sensor=(audible::Sensor)lv_dropdown_get_selected(p4SoundSensor);r.direction=(audible::Direction)lv_dropdown_get_selected(p4SoundDirection);
  r.enabled=lv_obj_has_state(p4SoundRuleEnabled,LV_STATE_CHECKED);
- const uint32_t times[]={2000,5000,10000,30000};r.debounceMs=times[lv_dropdown_get_selected(p4SoundDebounce)];
+ r.debounceMs=p4SoundSelectedDelay(r.debounceMs);
  if(!audible::parseNumber(lv_textarea_get_text(p4SoundThreshold),r.threshold)||!audible::parseNumber(lv_textarea_get_text(p4SoundHysteresis),r.hysteresis)||!audible::validRule(r)){
   p4SetText(p4SoundMessage,"Invalid rule: check range, positive hysteresis and recovery within range.");return false;
  }
@@ -47,6 +61,9 @@ static void p4SoundSlotChanged(lv_event_t*){
 static void p4SoundSensorChanged(lv_event_t*){
  if(p4SoundLoading)return;
  auto&r=p4SoundDraft.rules[p4SoundRule];r.sensor=(audible::Sensor)lv_dropdown_get_selected(p4SoundSensor);
+ r.direction=(audible::Direction)lv_dropdown_get_selected(p4SoundDirection);
+ r.enabled=lv_obj_has_state(p4SoundRuleEnabled,LV_STATE_CHECKED);
+ r.debounceMs=p4SoundSelectedDelay(r.debounceMs);
  const auto&i=audible::Sensors[(uint8_t)r.sensor];r.threshold=(i.min+i.max)/2;r.hysteresis=i.hysteresis;p4SoundRuleLoad();
 }
 static void p4SoundKeyboardEvent(lv_event_t*e){
@@ -157,7 +174,7 @@ static void p4SoundOpen(lv_event_t*){
  p4SoundRuleEnabled=p4SoundSwitch(custom,"Enabled",490,87);
  p4Label(custom,"Threshold (displayed units)",10,88,&lv_font_montserrat_14,0xeaf3f8);p4SoundThreshold=p4SoundNumber(custom,10,111);
  p4Label(custom,"Hysteresis (displayed units)",250,88,&lv_font_montserrat_14,0xeaf3f8);p4SoundHysteresis=p4SoundNumber(custom,250,111);
- p4Label(custom,"Debounce",490,143,&lv_font_montserrat_14,0xeaf3f8);p4SoundDebounce=p4SoundDropdown(custom,490,168,200,"2 seconds\n5 seconds\n10 seconds\n30 seconds");
+ p4Label(custom,"Trigger delay",490,143,&lv_font_montserrat_14,0xeaf3f8);p4SoundDebounce=p4SoundDropdown(custom,490,168,330,P4SoundDelayOptions);
  p4SoundRange=p4Label(custom,"",10,219,&lv_font_montserrat_14,0xa4bac8);lv_obj_set_width(p4SoundRange,910);
  p4SoundRuleLoad();
  auto*alerts=p4SoundContent[2];
