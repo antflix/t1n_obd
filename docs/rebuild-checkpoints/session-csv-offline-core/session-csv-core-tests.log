@@ -1,0 +1,1 @@
+CSV fixtures/transfer: schema, escaping CRLF/quotes/comma, exact gaps/zero, immutable ownership, malformed bounds, 96 rows/extreme floats, expiry/wrap, contention, 2 slots, short writes/EAGAIN/deadline/revocation PASS

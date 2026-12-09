@@ -1,0 +1,322 @@
+--- a/firmware/t1n_obd/p4_lvgl_dashboard.h
++++ b/firmware/t1n_obd/p4_lvgl_dashboard.h
+@@ -8,6 +8,7 @@
+ #include "p4_lvgl_memory.h"
+ #include "p4_press_feedback.h"
+ #include "p4_display_perf.h"
++#include "session_csv.h"
+
+ // The diagnostic loop publishes plain numeric values; LVGL owns all its objects
+ // on the display task and never opens ECU sessions or accesses browser history.
+@@ -32,6 +33,7 @@
+ static uint8_t p4Choice[6]={0,1,2,3,4,5};
+ static float p4History[P4_POINTS][P4_METRICS];
+ static uint16_t p4HistoryCount=0;
++static uint32_t p4HistoryElapsed[P4_POINTS];
+ static uint32_t p4SamplePeriod=5000,p4LastSample=0,p4SessionStarted=0,p4HistoryRevision=0,p4DrawnRevision=UINT32_MAX;
+ static bool p4WasConnected=false,p4ChartsMode=false;
+ static int p4Page=0,p4PickerSlot=-1;
+@@ -257,14 +259,31 @@
+   p4WasConnected=s.connected;
+   if(!s.connected || (uint32_t)(now-p4LastSample)<p4SamplePeriod) return;
+   if(p4HistoryCount==P4_POINTS) {
+-    for(int i=0;i<P4_POINTS/2;i++) memcpy(p4History[i],p4History[i*2],sizeof(p4History[i]));
++    for(int i=0;i<P4_POINTS/2;i++){
++      memcpy(p4History[i],p4History[i*2],sizeof(p4History[i]));
++      p4HistoryElapsed[i]=p4HistoryElapsed[i*2];
++    }
+     p4HistoryCount=P4_POINTS/2; if(p4SamplePeriod<86400000UL) p4SamplePeriod*=2;
+   }
+   for(int i=0;i<P4_METRICS;i++) {
+     const P4Metric &m=s.metric[i];
+     p4History[p4HistoryCount][i]=(p4Fresh(m,now)&&(int32_t)(m.updated-p4SessionStarted)>=0)?p4American(i,m.value):NAN;
+   }
++  p4HistoryElapsed[p4HistoryCount]=now-p4SessionStarted;
+   p4HistoryCount++; p4LastSample=now; p4HistoryRevision++;
++}
++// Display-task copy of the same retained points the user sees in Health.
++static bool p4SessionCsvBuildSnapshot(int metric,uint32_t owner,uint32_t now,const char *key,session_csv::Snapshot &out){
++  static_assert(P4_POINTS==session_csv::capacity,"session CSV must hold all retained samples");
++  if(metric<0||metric>=P4_METRICS||!owner||!p4HistoryCount||!session_csv::validKey(key))return false;
++  out=session_csv::Snapshot{};out.owner=owner;out.created=now;out.count=p4HistoryCount;
++  memcpy(out.key,key,sizeof(out.key));
++  snprintf(out.name,sizeof(out.name),"%s",p4Names[metric]);
++  snprintf(out.unit,sizeof(out.unit),"%s",p4Units[metric]);
++  for(unsigned i=0;i<out.count;i++){
++    out.elapsed[i]=p4HistoryElapsed[i];out.value[i]=p4History[i][metric];
++  }
++  return session_csv::hasData(out);
+ }
+ static void p4DrawHistory(int slot,int metric) {
+   float lo=INFINITY,hi=-INFINITY;
+--- /dev/null
++++ b/firmware/t1n_obd/session_csv.h
+@@ -0,0 +1,98 @@
++#pragma once
++#include <stdint.h>
++#include <stddef.h>
++#include <stdio.h>
++#include <string.h>
++#include <math.h>
++#include <initializer_list>
++
++namespace session_csv {
++constexpr unsigned capacity=96;
++constexpr uint32_t lifetimeMs=300000;
++struct Snapshot {
++ uint32_t owner=0,created=0;
++ unsigned count=0;
++ char key[33]{},name[48]{},unit[12]{};
++ uint32_t elapsed[capacity]{};
++ float value[capacity]{};
++};
++enum class Access { Ready, Unavailable, Busy };
++inline bool validKey(const char *key){
++ if(!key||strnlen(key,33)!=32)return false;
++ for(unsigned i=0;i<32;i++)if(!((key[i]>='0'&&key[i]<='9')||(key[i]>='a'&&key[i]<='f')))return false;
++ return true;
++}
++inline bool hasData(const Snapshot &s){
++ if(!s.owner||!s.count||s.count>capacity||!validKey(s.key)||!s.name[0]||!s.unit[0]||
++    !memchr(s.name,0,sizeof(s.name))||!memchr(s.unit,0,sizeof(s.unit)))return false;
++ bool data=false;
++ for(unsigned i=0;i<s.count;i++){
++  if(i&&s.elapsed[i]<=s.elapsed[i-1])return false;
++  data|=isfinite(s.value[i]);
++ }
++ return data;
++}
++// One immutable selection. Copies are bounded and protected with a try-lock;
++// serialization, sockets, and GUI calls never execute under this mutex.
++template<class Lock> class Mailbox {
++ Lock &lock;
++ Snapshot snapshot{};
++ char address[80]{};
++public:
++ explicit Mailbox(Lock &l):lock(l){}
++ bool publish(const Snapshot &s){
++  if(!hasData(s)||!lock.tryLock())return false;
++  snapshot=s;lock.unlock();return true;
++ }
++ Access read(const char *key,uint32_t owner,uint32_t now,Snapshot *out=nullptr){
++  if(!lock.tryLock())return Access::Busy;
++  const bool ready=owner&&snapshot.owner==owner&&validKey(key)&&
++    !strcmp(key,snapshot.key)&&uint32_t(now-snapshot.created)<lifetimeMs;
++  if(ready&&out)*out=snapshot;
++  lock.unlock();return ready?Access::Ready:Access::Unavailable;
++ }
++ bool setAddress(const char *text){
++  if(!lock.tryLock())return false;
++  snprintf(address,sizeof(address),"%s",text);lock.unlock();return true;
++ }
++ bool getAddress(char *text,size_t size){
++  if(!lock.tryLock())return false;
++  snprintf(text,size,"%s",address);lock.unlock();return true;
++ }
++};
++// Always quote text, including commas, quotes, CR/LF. A bad bound fails closed.
++class Line {
++ char *out;size_t size,used=0;bool good=true;
++ void put(char c){if(used+1>=size){good=false;return;}out[used++]=c;}
++public:
++ Line(char *p,size_t n):out(p),size(n){}
++ void field(const char *s){
++  if(used)put(',');
++  put('"');
++  for(;*s;s++){if(*s=='"')put('"');put(*s);}put('"');
++ }
++ size_t finish(){put('\r');put('\n');if(!good)return 0;out[used]=0;return used;}
++};
++inline size_t line(const Snapshot &s,unsigned index,char *out,size_t size){
++ Line l(out,size);
++ if(!index){
++  for(auto h:{"schema","session_id","source","metric","unit","time_basis","elapsed_seconds","value"})l.field(h);
++ }else {
++  if(index>s.count)return 0;
++  const unsigned row=index-1;char owner[16],seconds[24],value[24]="";
++  snprintf(owner,sizeof(owner),"%lu",(unsigned long)s.owner);
++  snprintf(seconds,sizeof(seconds),"%lu.%03lu",(unsigned long)(s.elapsed[row]/1000),(unsigned long)(s.elapsed[row]%1000));
++  if(isfinite(s.value[row]))snprintf(value,sizeof(value),"%.9g",(double)s.value[row]);
++  l.field("p4_session_csv_v1");l.field(owner);l.field("Retained cache; may be thinned; not a raw log");
++  l.field(s.name);l.field(s.unit);l.field("Elapsed seconds; no UTC");l.field(seconds);l.field(value);
++ }
++ return l.finish();
++}
++constexpr size_t lineCapacity=384;
++inline size_t length(const Snapshot &s){
++ if(!hasData(s))return 0;
++ char buffer[lineCapacity];size_t total=0;
++ for(unsigned i=0;i<=s.count;i++){const size_t n=line(s,i,buffer,sizeof(buffer));if(!n)return 0;total+=n;}
++ return total;
++}
++} // namespace session_csv
+--- /dev/null
++++ b/firmware/t1n_obd/session_csv_transfer.h
+@@ -0,0 +1,69 @@
++#pragma once
++#include "session_csv.h"
++
++namespace session_csv {
++// Client owns a socket; IO::write is exactly one nonblocking send, at most 256
++// bytes. At most two clients and 512 bytes per main-loop turn. No retry loop.
++template<class Client,class IO,class Box> class Transfers {
++ struct Slot {
++  Client client;
++  bool active=false,csv=false;
++  uint32_t started=0;
++  Snapshot snapshot{};
++  char header[640]{},row[lineCapacity]{};
++  const char *text=nullptr;
++  size_t headerSize=0,offset=0,rowSize=0;
++  unsigned index=0,phase=0;
++ } slots[2];
++ Box &box;
++ void close(Slot &s){s.client.stop();s.active=false;}
++public:
++ explicit Transfers(Box &b):box(b){}
++ // Request handler only admits a copy. No bytes are sent while copying it.
++ bool start(Client client,int status,const char *type,const char *text,uint32_t now,const Snapshot *snapshot=nullptr){
++  Slot *free=nullptr;for(auto &s:slots)if(!s.active){free=&s;break;}
++  if(!free)return false;
++  auto &s=*free;s.client=client;s.csv=snapshot;s.started=now;s.offset=0;s.index=0;s.phase=0;s.rowSize=0;s.text=text;
++  if(snapshot)s.snapshot=*snapshot;
++  const size_t bytes=s.csv?length(s.snapshot):strlen(text);
++  if(!bytes){s.client.stop();return true;}
++  const char *reason=status==200?"OK":status==400?"Bad Request":status==405?"Method Not Allowed":status==503?"Service Unavailable":"Gone";
++  const int n=snprintf(s.header,sizeof(s.header),
++   "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %lu\r\nConnection: close\r\n"
++   "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\n"
++   "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'\r\n%s\r\n",
++   status,reason,type,(unsigned long)bytes,s.csv?"Content-Disposition: attachment; filename=p4-session-snapshot.csv\r\n":"");
++  if(n<0||(size_t)n>=sizeof(s.header)){s.client.stop();return true;}
++  s.headerSize=n;s.active=true;return true;
++ }
++ void tick(uint32_t owner,uint32_t now){
++  for(auto &s:slots){
++   if(!s.active)continue;
++   if(uint32_t(now-s.started)>=5000){close(s);continue;}
++   if(s.csv){
++    const auto access=box.read(s.snapshot.key,owner,now);
++    if(access==Access::Busy)continue;
++    if(access!=Access::Ready){close(s);continue;}
++   }
++   const char *data;size_t size;
++   if(!s.phase){data=s.header;size=s.headerSize;}
++   else if(!s.csv){data=s.text;size=strlen(s.text);}
++   else {
++    if(!s.rowSize){s.rowSize=line(s.snapshot,s.index,s.row,sizeof(s.row));if(!s.rowSize){close(s);continue;}}
++    data=s.row;size=s.rowSize;
++   }
++   const size_t remaining=size-s.offset;
++   const size_t attempt=remaining>256?256:remaining;
++   const int sent=IO::write(s.client,data+s.offset,attempt);
++   if(sent<0){if(!IO::wouldBlock())close(s);continue;}
++   if((size_t)sent>attempt){close(s);continue;}
++   s.offset+=(size_t)sent;
++   if(s.offset!=size)continue;
++   s.offset=0;
++   if(!s.phase)s.phase=1;
++   else if(!s.csv||++s.index>s.snapshot.count)close(s);
++   else s.rowSize=0;
++  }
++ }
++};
++} // namespace session_csv
+--- /dev/null
++++ b/tests/session_csv.cpp
+@@ -0,0 +1,54 @@
++#include <cassert>
++#include <string>
++#include <vector>
++#include <memory>
++#include <limits>
++#include <algorithm>
++#include "session_csv_transfer.h"
++using namespace session_csv;
++struct Lock {bool held=false;bool tryLock(){if(held)return false;held=true;return true;}void unlock(){assert(held);held=false;}};
++static Lock mutex;
++static Snapshot fixture(){
++ Snapshot s;s.owner=7;s.created=100;s.count=4;
++ strcpy(s.key,"0123456789abcdef0123456789abcdef");strcpy(s.name,"Fuel, \"rail\"\r\npressure");strcpy(s.unit,"psi");
++ uint32_t t[]={0,5001,25000,70000};float v[]={0,NAN,-2.5f,130.125f};
++ for(unsigned i=0;i<s.count;i++){s.elapsed[i]=t[i];s.value[i]=v[i];}return s;
++}
++struct Connection {std::string bytes;bool closed=false;};
++struct Client {std::shared_ptr<Connection> p=std::make_shared<Connection>();void stop(){p->closed=true;}};
++struct IO {
++ static inline int limit=256;static inline bool blocked=false;static inline unsigned calls=0,maxBytes=0;
++ static int write(Client &c,const char *s,size_t size){assert(!mutex.held&&size<=256);calls++;maxBytes=std::max(maxBytes,(unsigned)size);if(blocked)return -1;c.p->bytes.append(s,std::min(size,(size_t)limit));return std::min(size,(size_t)limit);}
++ static bool wouldBlock(){return true;}
++};
++int main(){
++ Mailbox<Lock> box(mutex);auto s=fixture();assert(hasData(s)&&box.publish(s));Snapshot out;
++ assert(box.read(s.key,7,100,&out)==Access::Ready&&!memcmp(&out,&s,sizeof(s)));
++ assert(box.read(s.key,8,100)==Access::Unavailable);assert(box.read("",7,100)==Access::Unavailable);
++ assert(box.read(s.key,7,s.created+lifetimeMs)==Access::Unavailable);
++ mutex.held=true;assert(!box.publish(s)&&box.read(s.key,7,100)==Access::Busy);mutex.held=false;
++ for(const char *bad:{"", "1", "0123456789ABCDEF0123456789abcdef","0123456789abcdef0123456789abcdef0","0123456789abcdef0123456789abcdef\n"})assert(!validKey(bad));
++ auto bad=s;bad.count=97;assert(!box.publish(bad)&&!length(bad));bad=s;bad.count=0;assert(!box.publish(bad)&&!length(bad));
++ bad=s;for(auto &v:bad.value)v=NAN;assert(!box.publish(bad));bad=s;bad.elapsed[1]=0;assert(!box.publish(bad));
++ bad=s;memset(bad.name,'x',sizeof(bad.name));assert(!box.publish(bad));bad=s;memset(bad.key,'x',sizeof(bad.key));assert(!box.publish(bad));
++ char b[lineCapacity];std::string csv;
++ for(unsigned i=0;i<=s.count;i++){auto n=line(s,i,b,sizeof(b));assert(n);csv.append(b,n);}
++ assert(csv.size()==length(s));assert(csv.find("\"Fuel, \"\"rail\"\"\r\npressure\"")!=std::string::npos);
++ assert(csv.find("\"0.000\",\"0\"\r\n")!=std::string::npos&&csv.find("\"5.001\",\"\"\r\n")!=std::string::npos);
++ assert(!line(s,1,b,10));
++ // 96 rows, extreme float bounds, round-trip precision and millis wrap.
++ auto full=s;full.count=capacity;full.created=UINT32_MAX-100;
++ for(unsigned i=0;i<capacity;i++){full.elapsed[i]=i*5001;full.value[i]=i%2?std::numeric_limits<float>::max():-std::numeric_limits<float>::denorm_min();}
++ assert(box.publish(full)&&box.read(full.key,7,50)==Access::Ready);assert(length(full)>0);
++ assert(box.publish(s));Transfers<Client,IO,decltype(box)> transfers(box);Client a,c,d;
++ assert(transfers.start(a,200,"text/csv","",100,&s));assert(transfers.start(c,200,"text/csv","",100,&s));assert(!transfers.start(d,200,"text/csv","",100,&s));
++ // Single-attempt short writes and EAGAIN never consume bytes or hold the lock.
++ IO::limit=7;IO::blocked=true;transfers.tick(7,101);assert(a.p->bytes.empty()&&IO::calls==2);
++ IO::blocked=false;for(unsigned i=0;i<1000&&!a.p->closed;i++)transfers.tick(7,102);
++ assert(a.p->closed&&c.p->closed);const auto body=a.p->bytes.substr(a.p->bytes.find("\r\n\r\n")+4);assert(body==csv);
++ assert(a.p->bytes==c.p->bytes&&IO::maxBytes<=256);
++ Client slow;assert(transfers.start(slow,200,"text/csv","",100,&s));IO::blocked=true;transfers.tick(7,5100);assert(slow.p->closed&&slow.p->bytes.empty());IO::blocked=false;
++ Client revoked;assert(transfers.start(revoked,200,"text/csv","",100,&s));transfers.tick(8,101);assert(revoked.p->closed&&revoked.p->bytes.empty());
++ Client replaced;assert(transfers.start(replaced,200,"text/csv","",100,&s));bad=s;bad.key[0]='f';assert(box.publish(bad));transfers.tick(7,101);assert(replaced.p->closed&&replaced.p->bytes.empty());
++ puts("CSV fixtures/transfer: schema, escaping CRLF/quotes/comma, exact gaps/zero, immutable ownership, malformed bounds, 96 rows/extreme floats, expiry/wrap, contention, 2 slots, short writes/EAGAIN/deadline/revocation PASS");
++}
+--- a/tests/native_p4/prepare.py
++++ b/tests/native_p4/prepare.py
+@@ -18,6 +18,7 @@
+ #include "p4_lvgl_memory.h"
+ #include "p4_press_feedback.h"
+ #include "p4_display_perf.h"
++#include "session_csv.h"
+ #include "operator_runner.h"
+ #include "audible_bridge.h"
+ static audible::View fixtureView;
+@@ -140,6 +141,30 @@
+ lv_mem_monitor(&sm);assert(sm.free_size+1000>=soundFree);
+ puts("LVGL native: sound entry, full-scale controls, simulated failure recovery, and critical visual alert unchanged PASS");
+
++
++{
++ const char key[]="0123456789abcdef0123456789abcdef";
++ session_csv::Snapshot snap;
++ assert(!p4SessionCsvBuildSnapshot(0,1,0,key,snap));
++ const uint32_t start=UINT32_MAX-10000;
++ P4Snapshot p{};p.connected=true;
++ p4Capture(p,start);assert(!p4SessionCsvBuildSnapshot(0,1,start,key,snap));
++ for(uint32_t i=1;i<=96;i++){
++   auto at=start+5000*i+3*i;
++   p.metric[0]={i==2?0.0f:float(i),at,(i&1)==0};p4Capture(p,at);
++ }
++ assert(p4SessionCsvBuildSnapshot(0,1,start+500300,key,snap));
++ assert(snap.count==49&&snap.elapsed[0]==0&&snap.elapsed[1]==10006&&snap.elapsed[48]==480288);
++ assert(isnan(snap.value[0])&&snap.value[1]==32.f&&!strcmp(snap.unit,"F")&&!strcmp(snap.name,"Coolant"));
++ assert(!p4SessionCsvBuildSnapshot(1,1,start+500300,key,snap));
++ assert(!p4SessionCsvBuildSnapshot(-1,1,start+500300,key,snap));
++ p.connected=false;p4Capture(p,start+505000);
++ assert(p4SessionCsvBuildSnapshot(0,1,start+505000,key,snap)&&snap.count==49);
++ p.connected=true;p.metric[0].valid=false;p4Capture(p,start+510000);
++ assert(!p4SessionCsvBuildSnapshot(0,2,start+510000,key,snap)&&snap.count==1);
++ puts("Session CSV snapshot: retained timestamps and thinning, wrap, gaps, displayed units and fresh session boundary PASS");
++}
++
+ lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %u runnable output options, no browse commands, one-shot and recovery UI PASS; arena %zu / %zu bytes (max %zu)\\n",p4TestCount,memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);
+ size_t before=memory.free_size;for(int round=0;round<50;round++)for(const auto &g:OP_GUIDES){p4TestSelected=g.id;p4TestRevision=UINT32_MAX;p4TestRefresh();}lv_mem_monitor(&memory);assert(memory.free_size+5000>before);return 0;}
+ '''
