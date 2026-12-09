@@ -136,9 +136,10 @@ assert(!queued);
 lv_obj_add_state(p4Nav[2],LV_STATE_DISABLED);
 assert(lv_obj_get_style_outline_opa(p4Nav[2],LV_PART_MAIN)==LV_OPA_TRANSP);
 lv_obj_clear_state(p4Nav[2], LV_STATE_PRESSED|LV_STATE_DISABLED);assert(t1n_lvgl_pool_location()==(getenv("P4_NATIVE_NO_PSRAM")?2:1));lv_event_send(p4Nav[2],LV_EVENT_CLICKED,nullptr);render("/tmp/p4-test-catalog.ppm");
-unsigned option=0,needle=0,lcd=0;
+unsigned option=0,needle=0,lcd=0,shifter=0,outputs=0;
 for(const auto &g:OP_GUIDES){
- if(!g.enabled||strcmp(g.kind,"Output test"))continue;
+ if(!g.enabled||(strcmp(g.kind,"Output test")&&g.id!=29))continue;
+ if(g.id==29)shifter=option;else ++outputs;
  assert(p4TestIds[option]==g.id);
  if(g.id==10)needle=option;
  if(g.id==12)lcd=option;
@@ -147,7 +148,7 @@ for(const auto &g:OP_GUIDES){
  assert(p4TestSelected==g.id&&!queued);
  lv_obj_update_layout(p4TestContent);
  assert(lv_obj_get_width(p4TestText)<lv_obj_get_width(p4TestContent));
- assert(strstr(lv_label_get_text(p4TestText),"WHAT TO EXPECT"));
+ assert(strstr(lv_label_get_text(p4TestText),g.id==29?"READ SHIFTER VALUES":"WHAT TO EXPECT"));
  assert(!strstr(lv_label_get_text(p4TestText),"Stop"));
  if(g.id==8){
   assert(strstr(lv_label_get_text(p4TestText),"Blower high"));
@@ -156,7 +157,7 @@ for(const auto &g:OP_GUIDES){
   render("/tmp/p4-test-tempmatik.ppm");
  }
 }
-assert(p4TestCount==option&&lv_dropdown_get_option_cnt(p4TestPicker)==option);
+assert(outputs==17&&p4TestCount==option&&option==outputs+1&&lv_dropdown_get_option_cnt(p4TestPicker)==option);
 lv_dropdown_set_selected(p4TestPicker,0);lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
 lv_dropdown_open(p4TestPicker);render("/tmp/p4-test-picker.ppm");lv_dropdown_close(p4TestPicker);
 p4UpdateUi();render("/tmp/p4-test-blower-ready.ppm");
@@ -179,6 +180,35 @@ view.id=12;view.pending=true;view.state=optest::State::Ready;view.revision++;p4T
 assert(!lv_obj_has_flag(p4TestNext,LV_OBJ_FLAG_HIDDEN));
 lv_event_send(p4TestNext,LV_EVENT_CLICKED,nullptr);
 assert(queued==4&&lastAction==2&&lastId==12&&lastJob==63);
+view.pending=false;view.active=false;view.state=optest::State::Stopped;view.revision++;p4TestRefresh();
+lv_dropdown_set_selected(p4TestPicker,shifter);lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
+assert(queued==4&&p4TestSelected==29);
+assert(!strcmp(lv_label_get_text(lv_obj_get_child(p4TestRun,0)),"Start Read"));
+assert(lv_obj_has_flag(p4TestEndRead,LV_OBJ_FLAG_HIDDEN));
+lv_event_send(p4TestRun,LV_EVENT_CLICKED,nullptr);
+assert(queued==5&&lastAction==0&&lastId==29);
+view.id=29;view.job=64;view.pending=true;view.active=true;view.state=optest::State::Running;view.revision++;
+p4TestRefresh();
+assert(strstr(lv_label_get_text(p4TestText),"Waiting for a fresh shifter reply"));
+view.fresh=true;view.hasSample=true;view.sample[0]=253;view.sample[1]=200;view.sample[2]=6;view.revision++;
+p4TestRefresh();
+assert(!lv_obj_has_flag(p4TestEndRead,LV_OBJ_FLAG_HIDDEN));
+assert(lv_obj_has_flag(p4TestRun,LV_OBJ_FLAG_HIDDEN));
+assert(strstr(lv_label_get_text(p4TestText),"13.84 V")&&strstr(lv_label_get_text(p4TestText),"253 (raw)"));
+assert(strstr(lv_label_get_text(p4TestText),"Plus input: set"));
+p4UpdateUi();assert(strstr(lv_label_get_text(p4Footer),"Read only"));
+render("/tmp/p4-test-shifter-read.ppm");
+view.fresh=false;p4TestRefresh(); // May expire without a new protocol revision.
+assert(strstr(lv_label_get_text(p4TestText),"not live"));
+lv_event_send(p4TestEndRead,LV_EVENT_CLICKED,nullptr);
+lv_event_send(p4TestEndRead,LV_EVENT_CLICKED,nullptr);
+assert(queued==6&&lastAction==5&&lastId==29&&lastJob==64);
+view.pending=false;view.active=false;view.state=optest::State::Stopped;view.revision++;p4TestRefresh();
+assert(lv_obj_has_flag(p4TestEndRead,LV_OBJ_FLAG_HIDDEN));
+lv_dropdown_set_selected(p4TestPicker,needle);lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
+assert(!strstr(lv_label_get_text(p4TestText),"13.84 V")&&queued==6);
+puts("LVGL Shifter Values: browse sends nothing, literal reads, freshness expiry and read-only cancellation PASS");
+
 {
  const auto requests=fixtureRequests;
  fixtureView.settings.customMute=true;fixtureView.hardware=audible::HardwareStatus::Failed;
@@ -447,7 +477,7 @@ puts("LVGL Saved history: timestamp spacing, no SD, navigation and bounded reope
   puts("LVGL chart overview: same shape and empty samples redraw nothing; new points and gaps redraw PASS");
 }
 
-lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %u runnable output options, no browse commands, one-shot and recovery UI PASS; arena %zu / %zu bytes (max %zu)\\n",p4TestCount,memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);
+lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %u runnable Tests options, no browse commands, one-shot and recovery UI PASS; arena %zu / %zu bytes (max %zu)\\n",p4TestCount,memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);
 size_t before=memory.free_size;for(int round=0;round<50;round++)for(const auto &g:OP_GUIDES){p4TestSelected=g.id;p4TestRevision=UINT32_MAX;p4TestRefresh();}lv_mem_monitor(&memory);assert(memory.free_size+5000>before);return 0;}
 '''
 output=Path(os.environ.get('P4_NATIVE_WORK_DIR','/tmp')).resolve()

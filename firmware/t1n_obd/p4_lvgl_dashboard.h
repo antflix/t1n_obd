@@ -404,7 +404,7 @@ static void p4UpdateUi() {
   if(p4ChartsMode&&p4DrawnRevision!=p4HistoryRevision) { for(int slot=0;slot<6;slot++) p4DrawHistory(slot,p4Choice[slot]); p4DrawnRevision=p4HistoryRevision; }
   if(p4Page==0)p4SetText(p4Footer,p4ChartsMode?"Session charts  |  Tap a tile to inspect":"Tap a tile to change its measurement");
   else if(p4Page==1)p4SetText(p4Footer,"Current engine measurements");
-  else if(p4Page==2)p4SetText(p4Footer,"Finish setup, then tap Start Test");
+  else if(p4Page==2)p4SetText(p4Footer,p4TestReadGuide(operatorGuide(p4TestSelected))?"Read only. No outputs are activated.":"Finish setup, then tap Start Test");
   else p4SetText(p4Footer,"Acknowledged alerts stay visible until readings recover");
   p4AlertNavRefresh(alerts,audibleRead());
 }
