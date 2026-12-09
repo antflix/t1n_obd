@@ -333,6 +333,40 @@ lv_mem_monitor(&histMem);assert(histMem.free_size+1000>=histFree);
 puts("LVGL Saved history: timestamp spacing, no SD, navigation and bounded reopen PASS");
 
 
+{
+  lv_event_send(p4Nav[0],LV_EVENT_CLICKED,nullptr);
+  assert(p4ChartsMode);
+  // Ensure the chart has a stable two-sample shape before measuring dirtied pixels.
+  p4HistoryCount=2;
+  p4History[0][0]=30.f;p4History[1][0]=40.f;
+  p4DrawHistory(0,0);lv_refr_now(nullptr);
+  auto stablePixels=fixtureFlushPixels;
+  p4DrawHistory(0,0);lv_refr_now(nullptr);
+  assert(fixtureFlushPixels==stablePixels);
+  p4History[0][0]=35.f;p4History[1][0]=45.f; // Same displayed curve, different units label.
+  p4DrawHistory(0,0);lv_refr_now(nullptr);
+  assert(fixtureFlushPixels==stablePixels);
+  p4HistoryCount=3;p4History[2][0]=NAN;
+  p4DrawHistory(0,0);lv_refr_now(nullptr);
+  auto *points=lv_chart_get_y_array(p4Charts[0],p4Series[0]);
+  assert(lv_chart_get_point_count(p4Charts[0])==3&&points[0]==0&&points[1]==1000&&points[2]==LV_CHART_POINT_NONE);
+  assert(fixtureFlushPixels>stablePixels);
+  p4History[0][0]=NAN;p4History[1][0]=NAN;
+  p4DrawHistory(0,0);lv_refr_now(nullptr);
+  assert(lv_chart_get_y_array(p4Charts[0],p4Series[0])[0]==LV_CHART_POINT_NONE);
+  stablePixels=fixtureFlushPixels;
+  p4HistoryCount=4;p4History[3][0]=NAN;
+  p4DrawHistory(0,0);lv_refr_now(nullptr);
+  assert(fixtureFlushPixels==stablePixels);
+  // A new reading must still appear after skipping any number of empty updates.
+  p4History[3][0]=42.f;
+  p4DrawHistory(0,0);lv_refr_now(nullptr);
+  points=lv_chart_get_y_array(p4Charts[0],p4Series[0]);
+  assert(lv_chart_get_point_count(p4Charts[0])==4&&points[0]==LV_CHART_POINT_NONE&&points[3]==500);
+  assert(fixtureFlushPixels>stablePixels);
+  puts("LVGL chart overview: same shape and empty samples redraw nothing; new points and gaps redraw PASS");
+}
+
 lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %u runnable output options, no browse commands, one-shot and recovery UI PASS; arena %zu / %zu bytes (max %zu)\\n",p4TestCount,memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);
 size_t before=memory.free_size;for(int round=0;round<50;round++)for(const auto &g:OP_GUIDES){p4TestSelected=g.id;p4TestRevision=UINT32_MAX;p4TestRefresh();}lv_mem_monitor(&memory);assert(memory.free_size+5000>before);return 0;}
 '''

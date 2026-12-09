@@ -30,6 +30,8 @@ static lv_indev_drv_t p4InputDriver;
 static lv_obj_t *p4Status,*p4StatusDot,*p4PageTitle,*p4Subtitle,*p4Footer,*p4Pages[4],*p4Nav[4],*p4ModeButton,*p4ModeLabel,*p4Picker;
 static lv_obj_t *p4Values[2][6],*p4Details[2][6],*p4Titles[2][6],*p4Charts[6];
 static lv_chart_series_t *p4Series[6];
+static lv_coord_t p4OverviewY[6][P4_POINTS];
+static bool p4OverviewHasData[6];
 static uint8_t p4Choice[6]={0,1,2,3,4,5};
 static float p4History[P4_POINTS][P4_METRICS];
 static uint16_t p4HistoryCount=0;
@@ -230,10 +232,12 @@ static void p4MakeTile(lv_obj_t *parent,int page,int slot,int x,int y) {
   p4Details[page][slot]=p4Label(card,"Waiting for data",16,122,&lv_font_montserrat_14,0x8da7b9);
   if(page==0) {
     lv_obj_t *chart=lv_chart_create(card); p4Charts[slot]=chart; lv_obj_set_pos(chart,16,80); lv_obj_set_size(chart,280,40);
-    lv_chart_set_type(chart,LV_CHART_TYPE_LINE); lv_chart_set_point_count(chart,P4_POINTS); lv_chart_set_range(chart,LV_CHART_AXIS_PRIMARY_Y,0,1000);
+    lv_chart_set_type(chart,LV_CHART_TYPE_LINE); lv_chart_set_point_count(chart,2); lv_chart_set_range(chart,LV_CHART_AXIS_PRIMARY_Y,0,1000);
     lv_chart_set_div_line_count(chart,0,0); lv_obj_set_style_bg_opa(chart,LV_OPA_TRANSP,0); lv_obj_set_style_border_width(chart,0,0);
     lv_obj_set_style_line_width(chart,2,LV_PART_ITEMS); lv_obj_set_style_size(chart,0,LV_PART_INDICATOR); lv_obj_set_style_pad_all(chart,0,0);
     lv_obj_clear_flag(chart,LV_OBJ_FLAG_CLICKABLE); p4Series[slot]=lv_chart_add_series(chart,lv_color_hex(0x42c3df),LV_CHART_AXIS_PRIMARY_Y);
+    p4OverviewY[slot][0]=p4OverviewY[slot][1]=LV_CHART_POINT_NONE;
+    if(p4Series[slot])lv_chart_set_ext_y_array(chart,p4Series[slot],p4OverviewY[slot]);
     lv_obj_add_flag(chart,LV_OBJ_FLAG_HIDDEN);
   }
 }
@@ -297,17 +301,30 @@ static bool p4SessionCsvBuildSnapshot(int metric,uint32_t owner,uint32_t now,con
 #include "p4_session_chart_detail.h"
 #include "p4_saved_trend_page.h"
 static void p4DrawHistory(int slot,int metric) {
+  if(!p4Series[slot])return;
   float lo=INFINITY,hi=-INFINITY;
-  for(int n=0;n<p4HistoryCount;n++) { float v=p4History[n][metric]; if(isfinite(v)) { if(v<lo)lo=v; if(v>hi)hi=v; } }
-  if(isfinite(lo)&&hi-lo<0.01f) { lo-=0.5f; hi+=0.5f; }
-  uint16_t count=p4HistoryCount<2?2:p4HistoryCount;
-  if(lv_chart_get_point_count(p4Charts[slot])!=count) lv_chart_set_point_count(p4Charts[slot],count);
-  lv_chart_set_all_value(p4Charts[slot],p4Series[slot],LV_CHART_POINT_NONE);
-  int start=0;
   for(int n=0;n<p4HistoryCount;n++) {
-    float v=p4History[n][metric];
-    lv_chart_set_value_by_id(p4Charts[slot],p4Series[slot],start+n,isfinite(v)?(lv_coord_t)((v-lo)*1000.0f/(hi-lo)):LV_CHART_POINT_NONE);
+    const float v=p4History[n][metric];
+    if(isfinite(v)) { if(v<lo)lo=v; if(v>hi)hi=v; }
   }
+  const bool hasData=isfinite(lo);
+  if(!hasData&&!p4OverviewHasData[slot])return;
+  p4OverviewHasData[slot]=hasData;
+  const double span=double(hi)-double(lo);
+  const uint16_t count=hasData&&p4HistoryCount>2?p4HistoryCount:2;
+  lv_obj_t *chart=p4Charts[slot];
+  const bool resized=lv_chart_get_point_count(chart)!=count;
+  bool changed=false;
+  // LVGL still draws the chart; use its external-array API so sample-count
+  // changes do not allocate, and invalidate once only if pixels may differ.
+  for(uint16_t n=0;n<count;n++) {
+    const float v=hasData&&n<p4HistoryCount?p4History[n][metric]:NAN;
+    const lv_coord_t y=!isfinite(v)?LV_CHART_POINT_NONE:
+      span<0.01?500:lv_coord_t((double(v)-lo)*1000.0/span);
+    if(p4OverviewY[slot][n]!=y) {p4OverviewY[slot][n]=y;changed=true;}
+  }
+  if(resized)lv_chart_set_point_count(chart,count);
+  else if(changed)lv_chart_refresh(chart);
 }
 static void p4UpdateUi() {
   if(p4Page==2)p4TestRefresh();
