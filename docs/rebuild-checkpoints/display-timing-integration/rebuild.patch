@@ -1,0 +1,190 @@
+--- a/firmware/t1n_obd/p4_lvgl_dashboard.h
++++ b/firmware/t1n_obd/p4_lvgl_dashboard.h
+@@ -7,6 +7,7 @@
+ #include <freertos/semphr.h>
+ #include "p4_lvgl_memory.h"
+ #include "p4_press_feedback.h"
++#include "p4_display_perf.h"
+
+ // The diagnostic loop publishes plain numeric values; LVGL owns all its objects
+ // on the display task and never opens ECU sessions or accesses browser history.
+@@ -37,6 +38,8 @@
+ static uint32_t p4LastTick=0,p4LastUi=0;
+ static volatile int p4UiStage=0;
+ static bool p4UiReady=false;
++// Display-task owned; do not read from web or diagnostic tasks.
++static P4DisplayPerf p4DisplayPerf;
+ // Initialize the LT7381 with the existing register sequence first, then give
+ // its 8080 bus to the P4 peripheral for DMA-backed pixel transfers.
+ static bool IRAM_ATTR p4TransferComplete(esp_lcd_panel_io_handle_t, esp_lcd_panel_io_event_data_t *, void *) {
+@@ -69,20 +72,34 @@
+   return p4WriteReg(reg,(uint8_t)value) && p4WriteReg(reg+1,(uint8_t)(value>>8));
+ }
+ static void p4Flush(lv_disp_drv_t *driver,const lv_area_t *area,lv_color_t *pixels) {
++  const uint32_t start=micros();
++  p4DisplayPerf.flushBegin(start);
+   const int w=area->x2-area->x1+1, h=area->y2-area->y1+1;
+   bool ok=p4Write16(0x56,area->x1) && p4Write16(0x58,area->y1) &&
+     p4Write16(0x5a,w) && p4Write16(0x5c,h) &&
+     p4Write16(0x5f,area->x1) && p4Write16(0x61,area->y1);
+-  if(ok && esp_lcd_panel_io_tx_color(p4Io,0x04,pixels,w*h*sizeof(lv_color_t))==ESP_OK) {
+-    xSemaphoreTake(p4TransferDone,portMAX_DELAY);
+-  } else Serial.println("LT7381 display transfer failed");
++  const uint32_t transfer=micros();
++  if(ok) {
++    ok=esp_lcd_panel_io_tx_color(p4Io,0x04,pixels,w*h*sizeof(lv_color_t))==ESP_OK;
++    if(ok)xSemaphoreTake(p4TransferDone,portMAX_DELAY);
++  }
++  const uint32_t completed=micros();
++  p4DisplayPerf.flushEnd(completed-start,transfer-start,completed-transfer,uint32_t(w*h),ok);
++  if(!ok && p4DisplayPerf.flushErrors==1)Serial.println("LT7381 display transfer failed");
++  // LVGL can reuse this buffer only after its one pending DMA completes.
+   lv_disp_flush_ready(driver);
+ }
+ static void p4TouchRead(lv_indev_drv_t *,lv_indev_data_t *data) {
++  const uint32_t start=micros();
++  P4DisplayPerf::begin(p4DisplayPerf.input,start,1000u*LV_INDEV_DEF_READ_PERIOD);
+   GslTouch points[5]; uint8_t count=0;
+   if(touchReady && touch.readTouch(points,5,count) && count && points[0].x<1024 && points[0].y<600) {
+     data->point.x=points[0].x; data->point.y=points[0].y; data->state=LV_INDEV_STATE_PRESSED;
+   } else data->state=LV_INDEV_STATE_RELEASED;
++  P4DisplayPerf::end(p4DisplayPerf.input,micros()-start);
++}
++static void p4RefreshMonitor(lv_disp_drv_t *,uint32_t,uint32_t pixels){
++  p4DisplayPerf.refreshed(micros(),pixels);
+ }
+ static lv_obj_t *p4Label(lv_obj_t *parent,const char *text,int x,int y,const lv_font_t *font,uint32_t color) {
+   lv_obj_t *label=lv_label_create(parent); lv_label_set_text(label,text); lv_obj_set_pos(label,x,y);
+@@ -313,7 +330,7 @@
+   p4UiStage=2;
+   lv_init(); lv_disp_draw_buf_init(&p4DrawBuffer,p4Pixels,nullptr,1024*8);
+   lv_disp_drv_init(&p4DisplayDriver); p4DisplayDriver.hor_res=1024; p4DisplayDriver.ver_res=600;
+-  p4DisplayDriver.flush_cb=p4Flush; p4DisplayDriver.draw_buf=&p4DrawBuffer; lv_disp_drv_register(&p4DisplayDriver);
++  p4DisplayDriver.flush_cb=p4Flush; p4DisplayDriver.monitor_cb=p4RefreshMonitor; p4DisplayDriver.draw_buf=&p4DrawBuffer; lv_disp_drv_register(&p4DisplayDriver);
+   lv_indev_drv_init(&p4InputDriver); p4InputDriver.type=LV_INDEV_TYPE_POINTER; p4InputDriver.read_cb=p4TouchRead; lv_indev_drv_register(&p4InputDriver);
+   lv_obj_t *screen=lv_scr_act(); lv_obj_set_style_bg_color(screen,lv_color_hex(0x08131e),0); lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+   p4Label(screen,"T1N",25,19,&lv_font_montserrat_28,0xf1f7fb);
+@@ -349,6 +366,14 @@
+ }
+ static void p4DashboardTick() {
+   uint32_t now=millis(); lv_tick_inc(now-p4LastTick); p4LastTick=now;
+-  if(now-p4LastUi>=1000) { p4LastUi=now; p4UpdateUi(); }
++  if(now-p4LastUi>=1000) {
++    p4LastUi=now;const uint32_t start=micros();
++    P4DisplayPerf::begin(p4DisplayPerf.ui,start);p4UpdateUi();
++    P4DisplayPerf::end(p4DisplayPerf.ui,micros()-start);
++  }
++  const uint32_t start=micros();
++  const uint64_t previousFlush=p4DisplayPerf.flush.totalUs;
++  P4DisplayPerf::begin(p4DisplayPerf.handler,start);
+   lv_timer_handler();
+-}
++  p4DisplayPerf.handled(micros()-start,p4DisplayPerf.flush.totalUs-previousFlush,1000u*LV_DISP_DEF_REFR_PERIOD);
++}
+--- /dev/null
++++ b/tests/display_transport.py
+@@ -0,0 +1,104 @@
++#!/usr/bin/env python3
++"""Run actual production flush/input/callback code with inert host HALs.
++No device, serial port, bus, speaker or network is opened.
++"""
++from pathlib import Path
++import subprocess
++import tempfile
++r=Path(__file__).resolve().parents[1]
++s=(r/'firmware/t1n_obd/p4_lvgl_dashboard.h').read_text()
++callback=s[s.index('static bool IRAM_ATTR p4TransferComplete'):s.index('static bool p4BeginBus')]
++transport=s[s.index('static bool p4WriteReg'):s.index('static lv_obj_t *p4Label')]
++tick=s[s.index('static void p4DashboardTick()'):];assert tick.rstrip().endswith('}')
++tmp=tempfile.TemporaryDirectory(prefix='display-transport-');out=Path(tmp.name)
++pre=r'''
++#include "p4_display_perf.h"
++#include <cassert>
++#include <cstdio>
++#include <vector>
++#include <utility>
++#define IRAM_ATTR
++#define LV_INDEV_DEF_READ_PERIOD 30
++#define LV_DISP_DEF_REFR_PERIOD 30
++using BaseType_t=int;
++static constexpr int pdFALSE=0,pdTRUE=1,ESP_OK=0,portMAX_DELAY=-1;
++using esp_lcd_panel_io_handle_t=void*;
++struct esp_lcd_panel_io_event_data_t{};
++struct lv_disp_drv_t{};struct lv_indev_drv_t{};
++struct lv_area_t{int x1,y1,x2,y2;};struct lv_color_t{uint16_t full;};
++struct lv_indev_data_t{struct {int x,y;}point;int state;};
++static constexpr int LV_INDEV_STATE_PRESSED=1,LV_INDEV_STATE_RELEASED=0;
++static uint32_t clockUs=0;
++static uint32_t micros(){return clockUs;}
++static P4DisplayPerf p4DisplayPerf;
++static void *p4Io=nullptr,*p4TransferDone=nullptr;
++static bool outstanding=false,inIsr=false;
++static int signalCount=0,ready=0,failReg=0,regCount=0;
++static bool failColor=false;
++static std::vector<std::pair<int,int>> registers;
++static void xSemaphoreGiveFromISR(void*,int *wake){assert(inIsr&&outstanding);signalCount++;*wake=pdTRUE;}
++static int xSemaphoreTake(void*,int);
++static void lv_disp_flush_ready(lv_disp_drv_t*){assert(!outstanding);ready++;}
++struct Log{int messages=0;void println(const char*){messages++;}}Serial;
++static int esp_lcd_panel_io_tx_param(void*,int reg,const void *data,int bytes){
++ assert(!outstanding&&bytes==1);registers.emplace_back(reg,*(const uint8_t*)data);clockUs+=10;
++ return ++regCount==failReg?-1:ESP_OK;
++}
++static int esp_lcd_panel_io_tx_color(void*,int reg,const void*,int bytes){
++ assert(!outstanding&&reg==4&&bytes>0&&bytes<=16384);clockUs+=5;
++ if(failColor)return -1;outstanding=true;return ESP_OK;
++}
++struct GslTouch{unsigned x,y;};
++static bool touchReady=true;
++struct Touch{bool down=true;unsigned x=250,y=150;bool readTouch(GslTouch *p,int n,uint8_t &count){assert(n==5);clockUs+=300;count=down?1:0;p[0]={x,y};return true;}}touch;
++'''
++tick_hal=r'''
++static uint32_t p4LastUi=0,p4LastTick=0;
++static unsigned updates=0,ticks=0;
++static uint32_t millis(){return clockUs/1000;}
++static void lv_tick_inc(uint32_t delta){ticks+=delta;}
++static void p4UpdateUi(){++updates;clockUs+=100;}
++static void lv_timer_handler(){
++ clockUs+=90;
++ lv_area_t a{0,0,9,9};lv_disp_drv_t driver;lv_color_t buf[100]{};
++ p4Flush(&driver,&a,buf);clockUs+=20;
++}
++'''
++post=r'''
++static int xSemaphoreTake(void*,int timeout){
++ assert(outstanding&&timeout==portMAX_DELAY&&signalCount==0);
++ clockUs+=200;inIsr=true;assert(p4TransferComplete(nullptr,nullptr,nullptr));inIsr=false;
++ assert(signalCount==1);signalCount--;outstanding=false;return pdTRUE;
++}
++static void resetTransfer(){regCount=0;failReg=0;failColor=false;registers.clear();}
++int main(){
++ lv_disp_drv_t driver;lv_color_t pixels[8192]{};lv_area_t a{23,101,278,108};
++ p4Flush(&driver,&a,pixels);
++ const std::vector<std::pair<int,int>> expected={{0x56,23},{0x57,0},{0x58,101},{0x59,0},{0x5a,0},{0x5b,1},{0x5c,8},{0x5d,0},{0x5f,23},{0x60,0},{0x61,101},{0x62,0}};
++ assert(registers==expected&&ready==1&&!p4DisplayPerf.flushActive);
++ assert(p4DisplayPerf.flush.lastUs==325&&p4DisplayPerf.windowUs==120&&p4DisplayPerf.transferWaitUs==205&&p4DisplayPerf.pixels==2048);
++ // Every window failure and color-enqueue failure releases LVGL exactly once,
++ // never overlaps DMA with a window write, and permits the next flush to work.
++ for(int fault=1;fault<=13;fault++){
++  resetTransfer();const int before=ready;const auto successful=p4DisplayPerf.pixels;
++  if(fault<=12)failReg=fault;else failColor=true;
++  p4Flush(&driver,&a,pixels);assert(ready==before+1&&!outstanding&&p4DisplayPerf.pixels==successful);
++  resetTransfer();p4Flush(&driver,&a,pixels);assert(ready==before+2&&p4DisplayPerf.pixels==successful+2048);
++ }
++ assert(p4DisplayPerf.flushErrors==13&&Serial.messages==1);
++ lv_indev_data_t data{};p4TouchRead(nullptr,&data);assert(data.state==LV_INDEV_STATE_PRESSED&&data.point.x==250);
++ clockUs+=90000;touch.down=false;p4TouchRead(nullptr,&data);assert(data.state==LV_INDEV_STATE_RELEASED);
++ touch.down=true;touch.x=1024;p4TouchRead(nullptr,&data);assert(data.state==LV_INDEV_STATE_RELEASED);
++ assert(p4DisplayPerf.input.count==3&&p4DisplayPerf.input.maxUs==300&&p4DisplayPerf.input.skippedSlots==2);
++ p4RefreshMonitor(nullptr,0,2048);assert(p4DisplayPerf.refresh.count==1&&p4DisplayPerf.refresh.lastStartUs==clockUs&&p4DisplayPerf.lastRefreshPixels==2048);
++ assert(p4DisplayPerf.handler.count==0&&p4DisplayPerf.ui.count==0);
++ clockUs=1100000;resetTransfer();p4DashboardTick();
++ assert(updates==1&&ticks==1100&&p4DisplayPerf.ui.lastUs==100);
++ assert(p4DisplayPerf.handler.lastUs==435&&p4DisplayPerf.handlerOtherUs==110);
++ p4DashboardTick();assert(updates==1&&p4DisplayPerf.handler.count==2&&p4DisplayPerf.handlerOtherUs==220);
++ puts("Production flush/input: LT7381 register order, single outstanding DMA, ISR semaphore, completion ownership, all 13 enqueue failures/retry, one error log, input bounds and timing counters PASS (inert HAL)");
++}
++'''
++source=out/'transport.cpp';source.write_text(pre+callback+transport+tick_hal+tick+post)
++subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-fsanitize=undefined','-fno-sanitize-recover=all','-I'+str(r/'firmware/t1n_obd'),str(source),'-o',str(out/'test')],check=True)
++subprocess.run([str(out/'test')],check=True)

@@ -1,0 +1,2 @@
+Production flush/input: LT7381 register order, single outstanding DMA, ISR semaphore, completion ownership, all 13 enqueue failures/retry, one error log, input bounds and timing counters PASS (inert HAL)
+Display counters: clock wrap, flush success/error ownership, cadence/late/skipped slots, idle refresh, render remainder and saturation PASS; 304 bytes fixed state
