@@ -43,10 +43,9 @@ def checkpoint(allow_upload):
         raise RuntimeError("Unexpected GitHub destination.")
     lockpath = Path(git("rev-parse", "--path-format=absolute", "--git-common-dir")) / "turn-release.lock"
     with lockpath.open("a") as lock:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except BlockingIOError:
-            return "Checkpoint already running."
+        # The hook launches a detached worker. Wait for Git work briefly rather
+        # than losing an overlapping turn. Builds never hold this lock.
+        fcntl.flock(lock, fcntl.LOCK_EX)
         paths = [p for p in staged_paths() if p]
         if paths:
             if not all(safe_path(p) for p in paths):
@@ -66,7 +65,7 @@ def checkpoint(allow_upload):
                 return bool(actual and actual[0] == commit)
             published = is_published()
             if not published:
-                run("git", "push", "origin", "HEAD:" + ref, timeout=90, env=env)
+                run("git", "push", "origin", commit + ":" + ref, timeout=90, env=env)
                 published = is_published()
         except subprocess.SubprocessError:
             pass
@@ -84,6 +83,10 @@ def checkpoint(allow_upload):
             print("GitHub push queued: " + commit, flush=True)
         if branch.startswith("tooling/"):
             return "Tooling branch: no firmware build."
+    # Compile and install in a separate lane. Another Stop can commit and push
+    # while this lane is occupied, even if compile or the ESP is unavailable.
+    with (lockpath.parent / "turn-build.lock").open("a") as build_lock:
+        fcntl.flock(build_lock, fcntl.LOCK_EX)
         release_dir = Path.home() / "sprinter-turn-releases" / commit
         release_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         app, bundle = build(commit, release_dir)
@@ -94,6 +97,8 @@ def checkpoint(allow_upload):
         proof = release_dir / "approved.json"
         if not proof.is_file():
             return "Build preserved; not yet qualified for automatic installation."
+        if git("symbolic-ref", "--short", "HEAD") != branch or git("rev-parse", ref) != commit:
+            return "Build preserved; a newer checkout superseded installation."
         return deploy(app, bundle, json.loads(proof.read_text()), release_dir)
 
 

@@ -3,6 +3,8 @@ import json
 from pathlib import Path
 import subprocess
 import sys
+import threading
+from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -28,6 +30,63 @@ class ReleaseTests(unittest.TestCase):
             with patch.object(release, "git", git), patch.object(release,"run",run), patch.object(release,"staged_paths",return_value=[]), patch.object(release,"build",build), patch.object(Path,"home",return_value=Path(d)):
                 with self.assertRaisesRegex(RuntimeError,"compile failed"):
                     release.checkpoint(True)
+
+    def test_overlapping_stops_push_new_commit_during_slow_build(self):
+        with tempfile.TemporaryDirectory() as d:
+            first_build = threading.Event()
+            second_push = threading.Event()
+            release_build = threading.Event()
+            state = {"head": "before", "remote": "before", "staged": ["firmware/t1n_obd/test.h"]}
+            commits, pushes, builds = [], [], []
+            def git(*args):
+                if args[0] == "symbolic-ref":
+                    return "recovery/p4-test"
+                if args[0] == "remote":
+                    return release.ORIGIN
+                if args[-1] == "--git-common-dir":
+                    return d
+                if args in [("rev-parse", "HEAD"), ("rev-parse", "refs/heads/recovery/p4-test")]:
+                    return state["head"]
+                raise AssertionError(args)
+            def run(*args, **kwargs):
+                if args[:2] == ("git", "commit"):
+                    state["head"] = "a" if not commits else "b"
+                    commits.append(state["head"])
+                    state["staged"] = []
+                elif args[:2] == ("git", "push"):
+                    state["remote"] = args[3].split(":", 1)[0]
+                    pushes.append(state["remote"])
+                    if state["remote"] == "b":
+                        second_push.set()
+                elif args[:2] == ("git", "ls-remote"):
+                    return subprocess.CompletedProcess(args, 0, state["remote"] + " refs/heads/recovery/p4-test")
+                else:
+                    assert args[:2] == ("git", "diff"), args
+                return subprocess.CompletedProcess(args, 0, "")
+            def build(commit, out):
+                builds.append(commit)
+                if commit == "a":
+                    (out / "approved.json").write_text("{}")
+                    first_build.set()
+                    self.assertTrue(release_build.wait(5))
+                return out / "app", out / "web"
+            with patch.object(release, "git", git), patch.object(release, "run", run), patch.object(release, "staged_paths", side_effect=lambda: state["staged"]), patch.object(release, "build", build), patch.object(release, "deploy") as deploy, patch.object(Path, "home", return_value=Path(d)), ThreadPoolExecutor(max_workers=2) as pool:
+                first = pool.submit(release.checkpoint, True)
+                try:
+                    self.assertTrue(first_build.wait(5))
+                    state["staged"] = ["firmware/t1n_obd/test.h"]
+                    second = pool.submit(release.checkpoint, False)
+                    self.assertTrue(second_push.wait(5), "Second checkpoint did not push while first build held its lock")
+                    self.assertEqual(commits, ["a", "b"])
+                    self.assertEqual(builds, ["a"])
+                    self.assertEqual(state["remote"], "b")
+                finally:
+                    release_build.set()
+                self.assertIn("superseded", first.result(timeout=5))
+                self.assertIn("no deployment", second.result(timeout=5))
+                deploy.assert_not_called()
+                self.assertEqual(pushes, ["a", "b"])
+                self.assertEqual(builds, ["a", "b"])
 
     def test_offline_never_attempts_upload(self):
         with tempfile.TemporaryDirectory() as d:

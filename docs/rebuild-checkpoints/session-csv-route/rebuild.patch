@@ -8,6 +8,14 @@
  #define SD SD_MMC
  #else
  #include <SD.h>
+@@ -78,6 +79,7 @@
+ bool monitorDtcSelfTest(String &report);
+ String monitorStatusJson();
+ String historyClockJson();
++void sessionCsvNewConnection();
+
+ // ---------------- Hardware ----------------
+ int TX_PIN = 27; // default channel 2: engine OBD7
 --- a/firmware/t1n_obd/30_modules.ino
 +++ b/firmware/t1n_obd/30_modules.ino
 @@ -28,7 +28,7 @@
