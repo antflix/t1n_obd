@@ -58,6 +58,7 @@ static unsigned updates=0,ticks=0;
 static uint32_t millis(){return clockUs/1000;}
 static void lv_tick_inc(uint32_t delta){ticks+=delta;}
 static void p4UpdateUi(){++updates;clockUs+=100;}
+static void p4SavedTick(){}
 static void lv_timer_handler(){
  clockUs+=90;
  lv_area_t a{0,0,9,9};lv_disp_drv_t driver;lv_color_t buf[100]{};
@@ -92,6 +93,11 @@ int main(){
  assert(p4DisplayPerf.input.count==3&&p4DisplayPerf.input.maxUs==300&&p4DisplayPerf.input.skippedSlots==2);
  p4RefreshMonitor(nullptr,0,2048);assert(p4DisplayPerf.refresh.count==1&&p4DisplayPerf.refresh.lastStartUs==clockUs&&p4DisplayPerf.lastRefreshPixels==2048);
  assert(p4DisplayPerf.handler.count==0&&p4DisplayPerf.ui.count==0);
+ // Backlight duty is clamped to 30..100 and written to both PWM compare registers.
+ resetTransfer();registers.clear();failReg=0;
+ assert(p4SetBacklight(10)&&(registers==std::vector<std::pair<int,int>>{{0x88,30},{0x8c,30}}));
+ registers.clear();assert(p4SetBacklight(250)&&(registers==std::vector<std::pair<int,int>>{{0x88,100},{0x8c,100}}));
+ registers.clear();assert(p4SetBacklight(55)&&(registers==std::vector<std::pair<int,int>>{{0x88,55},{0x8c,55}}));
  clockUs=1100000;resetTransfer();p4DashboardTick();
  assert(updates==1&&ticks==1100&&p4DisplayPerf.ui.lastUs==100);
  assert(p4DisplayPerf.handler.lastUs==435&&p4DisplayPerf.handlerOtherUs==110);

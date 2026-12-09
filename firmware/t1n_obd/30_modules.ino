@@ -325,12 +325,14 @@ String engineExpected(const char*id){
   if(k.startsWith("fuelReq"))return"ECU-requested fuel quantity · operating/control-state dependent";
   return"";
 }
+#include "health_limits.h"
 String engineHealth(const char*id,const ValueState&v,uint32_t snapshotMs){
   if(!v.valid||(uint32_t)(snapshotMs-v.updatedMs)>24000)return"stale";
   String k=id;
-  if(k=="coolant"){if(v.value>115)return"bad";if(v.value>105)return"warn";return"neutral";}
-  if(k=="oilTemp"){if(v.value>130)return"bad";if(v.value>120)return"warn";return"neutral";}
-  if(k=="battery"&&engRpm.valid&&engRpm.value>400){if(v.value<12.5||v.value>15.2)return"bad";if(v.value<13.2||v.value>14.7)return"warn";return"ok";}
+  // Limits live in health_limits.h so the touchscreen uses the same colors.
+  if(k=="coolant")return health::name(health::coolant(v.value));
+  if(k=="oilTemp")return health::name(health::oilTemp(v.value));
+  if(k=="battery"&&health::engineRunning(engRpm.valid,engRpm.value))return health::name(health::battery(v.value,true));
   if(k=="lowFuel"&&engLowFuelMin.valid){if(v.value<engLowFuelMin.value)return"bad";return"ok";}
   return"neutral";
 }

@@ -9,6 +9,8 @@
 #include "p4_press_feedback.h"
 #include "p4_display_perf.h"
 #include "session_csv.h"
+#include "health_limits.h"
+#include "p4_trip.h"
 
 // The diagnostic loop publishes plain numeric values; LVGL owns all its objects
 // on the display task and never opens ECU sessions or accesses browser history.
@@ -27,25 +29,42 @@ static esp_lcd_panel_io_handle_t p4Io;
 static SemaphoreHandle_t p4TransferDone;
 static lv_disp_drv_t p4DisplayDriver;
 static lv_indev_drv_t p4InputDriver;
-static lv_obj_t *p4Status,*p4StatusDot,*p4PageTitle,*p4Subtitle,*p4Footer,*p4Pages[4],*p4Nav[4],*p4ModeButton,*p4ModeLabel,*p4Picker;
+static lv_obj_t *p4Status,*p4StatusDot,*p4EngineState,*p4SessionClock,*p4AlertChip,*p4AlertChipText,*p4DriveLock;
+static lv_obj_t *p4MuteButton,*p4MuteText,*p4NightButton,*p4NightText,*p4Footer,*p4Picker,*p4Toast,*p4TestLock;
+static constexpr int P4_PAGES=6;
+enum : int { P4_DRIVE=0,P4_SENSORS=1,P4_TESTS=2,P4_ALERTS=3,P4_TRIP=4,P4_MORE=5 };
+// Left-to-right nav order. Swipes skip Tests so a brush never opens output tests.
+static constexpr int p4NavOrder[P4_PAGES]={P4_DRIVE,P4_SENSORS,P4_TRIP,P4_ALERTS,P4_TESTS,P4_MORE};
+static constexpr int p4SwipeOrder[]={P4_DRIVE,P4_SENSORS,P4_TRIP,P4_ALERTS,P4_MORE};
+static lv_obj_t *p4Pages[P4_PAGES],*p4Nav[P4_PAGES];
 static lv_obj_t *p4AlertNavBadge,*p4AlertNavCount;
-// Reuse the six existing tiles; group navigation doesn't create sensor jobs.
+// Group navigation only changes which readings are shown; it starts no sensor jobs.
 static constexpr unsigned P4_SENSOR_GROUPS=P4_METRICS/6;
 static_assert(P4_METRICS%6==0,"Sensor groups must cover every metric");
 static lv_obj_t *p4SensorTabs[P4_SENSOR_GROUPS];
 static unsigned p4SensorGroup=0;
-static lv_obj_t *p4Values[2][6],*p4Details[2][6],*p4Titles[2][6],*p4Charts[6];
-static lv_chart_series_t *p4Series[6];
-static lv_coord_t p4OverviewY[6][P4_POINTS];
-static bool p4OverviewHasData[6];
-static uint8_t p4Choice[6]={0,1,2,3,4,5};
+enum class P4Kind : uint8_t { Gauge,Bar,Compact,Sensor };
+struct P4Tile { lv_obj_t *card,*title,*value,*unit,*detail,*arc,*zoneWarn,*zoneBad,*bar,*marker; P4Kind kind; };
+static constexpr int P4_DRIVE_SLOTS=8;
+static P4Tile p4Drive[P4_DRIVE_SLOTS],p4Sensor[6];
+// Drive slots: two arc gauges, two target bars, four compact readings.
+static constexpr uint8_t P4_DEFAULT_DRIVE[P4_DRIVE_SLOTS]={0,1,4,3,2,16,17,8};
+static uint8_t p4Choice[P4_DRIVE_SLOTS]={0,1,4,3,2,16,17,8};
 static float p4History[P4_POINTS][P4_METRICS];
 static uint16_t p4HistoryCount=0;
 static uint32_t p4HistoryElapsed[P4_POINTS],p4HistoryGeneration=0,p4SessionAdmittedAt=0;
-static uint32_t p4SamplePeriod=5000,p4LastSample=0,p4SessionStarted=0,p4HistoryRevision=0,p4DrawnRevision=UINT32_MAX;
-static bool p4WasConnected=false,p4ChartsMode=false;
-static int p4Page=0,p4PickerSlot=-1;
-static uint32_t p4LastTick=0,p4LastUi=0;
+static uint32_t p4SamplePeriod=5000,p4LastSample=0,p4SessionStarted=0,p4HistoryRevision=0;
+static bool p4WasConnected=false,p4Running=false;
+// Last fresh value of each metric in this session, kept so a dropout dims the
+// reading with its age instead of blanking it. Cleared on every new session.
+struct P4Last { float value; uint32_t at; bool has; };
+static P4Last p4Last[P4_METRICS];
+static float p4PeakHigh[P4_METRICS],p4PeakLow[P4_METRICS];
+static P4Trip p4Trip;
+static int p4Page=P4_DRIVE,p4PickerSlot=-1;
+static uint32_t p4LastTick=0,p4LastUi=0,p4MovingUntil=0,p4ToastUntil=0,p4TripArmedUntil=0,p4LayoutArmedUntil=0;
+static bool p4Night=false;
+static uint8_t p4DayBright=100,p4NightBright=40;
 static volatile int p4UiStage=0;
 static bool p4UiReady=false;
 // Display-task owned; do not read from web or diagnostic tasks.
@@ -81,6 +100,14 @@ static bool p4WriteReg(uint8_t reg,uint8_t value) {
 static bool p4Write16(uint8_t reg,uint16_t value) {
   return p4WriteReg(reg,(uint8_t)value) && p4WriteReg(reg+1,(uint8_t)(value>>8));
 }
+// Backlight duty through the LT7381 PWM0/PWM1 compare registers, against the
+// period of 100 counts the init sequence programs. Not yet verified on the
+// panel; the floor keeps a wrong polarity or wiring from blacking out the dash.
+static bool p4SetBacklight(uint8_t percent) {
+  if(percent<30)percent=30;
+  if(percent>100)percent=100;
+  return p4WriteReg(0x88,percent)&&p4WriteReg(0x8c,percent);
+}
 static void p4Flush(lv_disp_drv_t *driver,const lv_area_t *area,lv_color_t *pixels) {
   const uint32_t start=micros();
   p4DisplayPerf.flushBegin(start);
@@ -111,11 +138,74 @@ static void p4TouchRead(lv_indev_drv_t *,lv_indev_data_t *data) {
 static void p4RefreshMonitor(lv_disp_drv_t *,uint32_t,uint32_t pixels){
   p4DisplayPerf.refreshed(micros(),pixels);
 }
+// Sub-pages (tests, CSV, saved history, sound) keep their fixed dark colors.
 static lv_obj_t *p4Label(lv_obj_t *parent,const char *text,int x,int y,const lv_font_t *font,uint32_t color) {
   lv_obj_t *label=lv_label_create(parent); lv_label_set_text(label,text); lv_obj_set_pos(label,x,y);
   lv_obj_set_style_text_color(label,lv_color_hex(color),0); lv_obj_set_style_text_font(label,font,0); return label;
 }
+// ---------------------------------------------------------------------------
+// Palette and shared styles. Dashboard objects use these shared styles, so a
+// night/day switch is one style update instead of touching every widget.
+struct P4Palette { uint32_t screen,card,raised,border,text,muted,dim,accent,select,ok,warn,bad,alarm; };
+static constexpr P4Palette P4_DAY={0x08131e,0x111f2d,0x1a2e3e,0x293e55,0xf0f6fb,0x9db4c5,0x566b7c,0x42c3df,0x185269,0x5fd39a,0xffc15a,0xff6b63,0x3a0d10};
+static constexpr P4Palette P4_NIGHT={0x000000,0x0a0e12,0x121a21,0x1c262f,0xb3bec6,0x6f7d88,0x3a444d,0x2a8597,0x0d2f3d,0x3c9467,0xc28b2e,0xc9483f,0x240608};
+static const P4Palette &p4Pal(){ return p4Night?P4_NIGHT:P4_DAY; }
+static lv_style_t p4StyleScreen,p4StyleCard,p4StyleRaised,p4StyleText,p4StyleMuted,p4StyleSelected,p4StyleDisabled;
+static void p4ApplyPalette(){
+  static bool ready=false;
+  const P4Palette &p=p4Pal();
+  if(!ready){
+    for(lv_style_t *s:{&p4StyleScreen,&p4StyleCard,&p4StyleRaised,&p4StyleText,&p4StyleMuted,&p4StyleSelected,&p4StyleDisabled})lv_style_init(s);
+    for(lv_style_t *s:{&p4StyleScreen,&p4StyleCard,&p4StyleRaised}){
+      lv_style_set_bg_opa(s,LV_OPA_COVER);lv_style_set_pad_all(s,0);lv_style_set_shadow_width(s,0);
+    }
+    lv_style_set_border_width(&p4StyleScreen,0);lv_style_set_radius(&p4StyleScreen,0);
+    lv_style_set_border_width(&p4StyleCard,1);lv_style_set_radius(&p4StyleCard,14);
+    lv_style_set_border_width(&p4StyleRaised,1);lv_style_set_radius(&p4StyleRaised,12);
+    lv_style_set_border_width(&p4StyleSelected,2);
+    lv_style_set_opa(&p4StyleDisabled,LV_OPA_40);
+  }
+  lv_style_set_bg_color(&p4StyleScreen,lv_color_hex(p.screen));
+  lv_style_set_bg_color(&p4StyleCard,lv_color_hex(p.card));lv_style_set_border_color(&p4StyleCard,lv_color_hex(p.border));
+  lv_style_set_bg_color(&p4StyleRaised,lv_color_hex(p.raised));lv_style_set_border_color(&p4StyleRaised,lv_color_hex(p.border));
+  lv_style_set_text_color(&p4StyleText,lv_color_hex(p.text));
+  lv_style_set_text_color(&p4StyleMuted,lv_color_hex(p.muted));
+  lv_style_set_bg_color(&p4StyleSelected,lv_color_hex(p.select));lv_style_set_border_color(&p4StyleSelected,lv_color_hex(p.accent));
+  if(ready)lv_obj_report_style_change(nullptr);
+  ready=true;
+}
 static void p4SetText(lv_obj_t *label,const char *text) { if(strcmp(lv_label_get_text(label),text)) lv_label_set_text(label,text); }
+// Hidden-flag changes invalidate even when unchanged, so only touch real changes.
+static void p4Show(lv_obj_t *o,bool show) {
+  if(!o||show!=lv_obj_has_flag(o,LV_OBJ_FLAG_HIDDEN))return;
+  if(show)lv_obj_clear_flag(o,LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN);
+}
+static void p4Tint(lv_obj_t *o,uint32_t color) {
+  const lv_color_t c=lv_color_hex(color);
+  if(lv_obj_get_style_text_color(o,0).full!=c.full)lv_obj_set_style_text_color(o,c,0);
+}
+static void p4Fill(lv_obj_t *o,uint32_t color) {
+  const lv_color_t c=lv_color_hex(color);
+  if(lv_obj_get_style_bg_color(o,0).full!=c.full)lv_obj_set_style_bg_color(o,c,0);
+}
+static void p4Outline(lv_obj_t *o,uint32_t color) {
+  const lv_color_t c=lv_color_hex(color);
+  if(lv_obj_get_style_border_color(o,0).full!=c.full)lv_obj_set_style_border_color(o,c,0);
+}
+static void p4ArcTint(lv_obj_t *o,uint32_t color,lv_part_t part) {
+  const lv_color_t c=lv_color_hex(color);
+  if(lv_obj_get_style_arc_color(o,part).full!=c.full)lv_obj_set_style_arc_color(o,c,part);
+}
+// lv_arc_set_bg_angles invalidates even when unchanged.
+static void p4ArcAngles(lv_obj_t *o,uint16_t start,uint16_t end) {
+  if(lv_arc_get_bg_angle_start(o)!=start||lv_arc_get_bg_angle_end(o)!=end)lv_arc_set_bg_angles(o,start,end);
+}
+static void p4Enable(lv_obj_t *o,bool enabled) {
+  if(enabled)lv_obj_clear_state(o,LV_STATE_DISABLED); else lv_obj_add_state(o,LV_STATE_DISABLED);
+}
+static void p4Check(lv_obj_t *o,bool checked) {
+  if(checked)lv_obj_add_state(o,LV_STATE_CHECKED); else lv_obj_clear_state(o,LV_STATE_CHECKED);
+}
 static bool p4Fresh(const P4Metric &m,uint32_t now) { return m.valid && (uint32_t)(now-m.updated)<24000; }
 static bool p4Current(const P4Metric &m,uint32_t now) {
   // Admission precedes the first display tick. Accept measurements that already
@@ -129,9 +219,52 @@ static float p4American(int i,float v) {
   if(i==17) return v*0.621371f;
   return v;
 }
+static int p4Decimals(int i) { return (i==2||i==4||i==5||i==7||i==15)?1:0; }
+// Digits only: the large dashboard fonts contain just 0-9 . - + : % and space.
+static void p4Number(int i,float v,char *out,size_t n) { snprintf(out,n,p4Decimals(i)?"%.1f":"%.0f",(double)v); }
 static void p4Format(int i,float v,char *out,size_t n) {
-  int decimals=(i==2||i==4||i==5||i==7||i==15)?1:0;
-  snprintf(out,n,decimals?"%.1f %s":"%.0f %s",(double)v,p4Units[i]);
+  char number[24];p4Number(i,v,number,sizeof(number));snprintf(out,n,"%s %s",number,p4Units[i]);
+}
+// Display scale for gauges and bars, in displayed (US) units.
+static constexpr float p4ScaleLow[P4_METRICS]={100,100,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0};
+static constexpr float p4ScaleHigh[P4_METRICS]={260,300,16,23000,45,100,23000,45,200,200,1600,1600,100,100,100,80,5000,100};
+static int16_t p4ScalePos(int i,float shown) {
+  if(!isfinite(shown))return 0;
+  float f=(shown-p4ScaleLow[i])/(p4ScaleHigh[i]-p4ScaleLow[i]);
+  if(f<0)f=0; if(f>1)f=1;
+  return int16_t(f*1000.0f+0.5f);
+}
+// The single source of reading colors, shared with the web API's engineHealth.
+static health::Level p4Level(int i,float raw,bool running) {
+  if(i==0)return health::coolant(raw);
+  if(i==1)return health::oilTemp(raw);
+  if(i==2)return health::battery(raw,running);
+  return health::Level::Neutral;
+}
+static uint32_t p4LevelColor(health::Level level,uint32_t neutral) {
+  const P4Palette &p=p4Pal();
+  return level==health::Level::Bad?p.bad:level==health::Level::Warn?p.warn:level==health::Level::Ok?p.ok:neutral;
+}
+// High-side warning bands in displayed units; only where a limit is defined.
+static bool p4Zone(int i,float &warn,float &bad) {
+  if(i==0){warn=p4American(0,health::CoolantWarnC);bad=p4American(0,health::CoolantBadC);return true;}
+  if(i==1){warn=p4American(1,health::OilWarnC);bad=p4American(1,health::OilBadC);return true;}
+  return false;
+}
+static int p4TargetOf(int i) { return i==3?6:i==4?7:-1; }
+enum class P4Read : uint8_t { Live,Stale,Waiting,Missing,Offline };
+struct P4Reading { P4Read state; float shown; uint32_t age; };
+static P4Reading p4Resolve(const P4Snapshot &s,int i,uint32_t now) {
+  const P4Metric &m=s.metric[i];
+  if(s.connected&&p4Current(m,now))return {P4Read::Live,p4American(i,m.value),0};
+  if(p4Last[i].has&&uint32_t(now-p4Last[i].at)<600000u)return {P4Read::Stale,p4American(i,p4Last[i].value),uint32_t(now-p4Last[i].at)};
+  if(!s.connected)return {P4Read::Offline,NAN,0};
+  if(p4SessionStarted&&uint32_t(now-p4SessionStarted)>=10000u)return {P4Read::Missing,NAN,0};
+  return {P4Read::Waiting,NAN,0};
+}
+static void p4Age(uint32_t ms,char *out,size_t n) {
+  const unsigned long s=ms/1000u;
+  if(s<120)snprintf(out,n,"%lu s",s); else snprintf(out,n,"%lu min",s/60u);
 }
 static lv_obj_t *p4Panel(lv_obj_t *parent,int x,int y,int w,int h,uint32_t color) {
   lv_obj_t *o=lv_obj_create(parent); lv_obj_set_pos(o,x,y); lv_obj_set_size(o,w,h);
@@ -140,6 +273,30 @@ static lv_obj_t *p4Panel(lv_obj_t *parent,int x,int y,int w,int h,uint32_t color
   lv_obj_set_style_border_color(o,lv_color_hex(0x293e55),0); lv_obj_set_style_border_width(o,1,0);
   lv_obj_set_style_radius(o,16,0); return o;
 }
+static lv_obj_t *p4Card(lv_obj_t *parent,int x,int y,int w,int h,lv_style_t *style=&p4StyleCard) {
+  lv_obj_t *o=lv_obj_create(parent); lv_obj_set_pos(o,x,y); lv_obj_set_size(o,w,h);
+  lv_obj_clear_flag(o,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE); lv_obj_add_style(o,style,0); return o;
+}
+static lv_obj_t *p4Text(lv_obj_t *parent,const char *text,int x,int y,const lv_font_t *font,lv_style_t *style=&p4StyleText) {
+  lv_obj_t *l=lv_label_create(parent); lv_label_set_text(l,text); lv_obj_set_pos(l,x,y);
+  lv_obj_add_style(l,style,0); lv_obj_set_style_text_font(l,font,0); return l;
+}
+static lv_obj_t *p4Button(lv_obj_t *parent,const char *text,int x,int y,int w,int h,lv_event_cb_t cb,void *data=nullptr,const lv_font_t *font=&lv_font_montserrat_20) {
+  lv_obj_t *b=p4Card(parent,x,y,w,h,&p4StyleRaised);
+  lv_obj_add_style(b,&p4StyleSelected,LV_STATE_CHECKED);lv_obj_add_style(b,&p4StyleDisabled,LV_STATE_DISABLED);
+  lv_obj_add_flag(b,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(b);
+  if(cb)lv_obj_add_event_cb(b,cb,LV_EVENT_CLICKED,data);
+  lv_obj_center(p4Text(b,text,0,0,font)); return b;
+}
+// Movement lock: a fresh vehicle speed above 3 mph holds the lock for 10 s.
+static bool p4Driving() { return p4MovingUntil&&int32_t(p4MovingUntil-millis())>0; }
+static void p4ShowToast(const char *text) {
+  if(!p4Toast)return;
+  p4SetText(lv_obj_get_child(p4Toast,0),text);p4Show(p4Toast,true);
+  p4ToastUntil=millis()+2500;if(!p4ToastUntil)p4ToastUntil=1;
+}
+// Gestures send CLICKED on release as well; a swiped press is not a tap.
+static bool p4Swiping() { lv_indev_t *indev=lv_indev_get_act(); return indev&&lv_indev_get_gesture_dir(indev)!=LV_DIR_NONE; }
 #include "p4_operator_tests.h"
 #include "p4_alerts_page.h"
 #include "p4_audible_controls.h"
@@ -198,117 +355,64 @@ static void p4PublishReadings() {
   portEXIT_CRITICAL(&p4SnapshotLock);
 }
 #endif
-static void p4ClosePicker(lv_event_t *) { if(p4Picker) { lv_obj_del(p4Picker); p4Picker=nullptr; } }
-static void p4ChooseMetric(lv_event_t *event) {
-  int metric=(int)(intptr_t)lv_event_get_user_data(event);
-  if(p4PickerSlot>=0 && p4PickerSlot<6 && metric>=0 && metric<P4_METRICS) {
-    p4Choice[p4PickerSlot]=metric;
-    Preferences pref; if(pref.begin("p4dashboard",false)) { pref.putBytes("tiles",p4Choice,sizeof(p4Choice)); pref.end(); }
-    p4DrawnRevision=UINT32_MAX; p4LastUi=0;
-  }
-  p4ClosePicker(nullptr);
+static P4Snapshot p4ReadSnapshot() {
+  P4Snapshot s; portENTER_CRITICAL(&p4SnapshotLock); s=p4Snapshot; portEXIT_CRITICAL(&p4SnapshotLock); return s;
 }
+// ---------------------------------------------------------------------------
+// Drive tile picker. Opened by a long press, never by a tap, and only parked.
+static void p4UpdateUi();
 static void p4ChartDetailOpen(int metric);
-static void p4CardTapped(lv_event_t *event) {
-  if(p4Page!=0 || p4Picker) return;
-  p4PickerSlot=(int)(intptr_t)lv_event_get_user_data(event);
-  if(p4ChartsMode){p4ChartDetailOpen(p4Choice[p4PickerSlot]);return;}
-  p4Picker=p4Panel(lv_scr_act(),190,55,644,490,0x101f2d);
-  lv_obj_set_style_border_color(p4Picker,lv_color_hex(0x4389a0),0);
-  p4Label(p4Picker,"Choose a measurement",24,19,&lv_font_montserrat_24,0xeaf3f8);
-  lv_obj_t *close=p4Panel(p4Picker,550,12,70,48,0x263c4c);
-  lv_obj_add_flag(close,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(close); lv_obj_add_event_cb(close,p4ClosePicker,LV_EVENT_CLICKED,nullptr);
-  lv_obj_t *x=p4Label(close,"X",0,0,&lv_font_montserrat_20,0xeaf3f8); lv_obj_center(x);
-  lv_obj_t *list=lv_obj_create(p4Picker); lv_obj_set_pos(list,18,77); lv_obj_set_size(list,608,392);
-  lv_obj_set_style_bg_opa(list,LV_OPA_TRANSP,0); lv_obj_set_style_border_width(list,0,0); lv_obj_set_style_pad_all(list,0,0);
-  lv_obj_set_scroll_dir(list,LV_DIR_VER);
-  P4Snapshot available; portENTER_CRITICAL(&p4SnapshotLock); available=p4Snapshot; portEXIT_CRITICAL(&p4SnapshotLock);
+static void p4ClosePicker(lv_event_t *) { if(p4Picker) { lv_obj_del(p4Picker); p4Picker=nullptr; } }
+static void p4SaveLayout() {
+  Preferences pref; if(pref.begin("p4dashboard",false)) { pref.putBytes("drive",p4Choice,sizeof(p4Choice)); pref.end(); }
+}
+static void p4ChooseMetric(lv_event_t *event) {
+  const int metric=(int)(intptr_t)lv_event_get_user_data(event);
+  if(p4PickerSlot>=0 && p4PickerSlot<P4_DRIVE_SLOTS && metric>=0 && metric<P4_METRICS && !p4Driving()) {
+    p4Choice[p4PickerSlot]=metric; p4SaveLayout();
+  }
+  p4ClosePicker(nullptr); p4UpdateUi();
+}
+static void p4OpenPicker(int slot) {
+  if(p4Picker||slot<0||slot>=P4_DRIVE_SLOTS)return;
+  p4PickerSlot=slot;
+  p4Picker=p4Card(lv_scr_act(),0,0,1024,600,&p4StyleScreen);
+  lv_obj_set_style_bg_opa(p4Picker,LV_OPA_80,0); lv_obj_add_flag(p4Picker,LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_t *panel=p4Card(p4Picker,172,24,680,552,&p4StyleRaised); lv_obj_add_flag(panel,LV_OBJ_FLAG_CLICKABLE);
+  char title[64]; snprintf(title,sizeof(title),"Replace %s with",p4Names[p4Choice[slot]]);
+  p4Text(panel,title,24,22,&lv_font_montserrat_24);
+  p4Button(panel,"Cancel",516,12,148,52,p4ClosePicker);
+  lv_obj_t *list=lv_obj_create(panel); lv_obj_remove_style_all(list);
+  lv_obj_set_pos(list,16,78); lv_obj_set_size(list,648,458); lv_obj_set_scroll_dir(list,LV_DIR_VER);
+  const P4Snapshot available=p4ReadSnapshot();
   int row=0;
   for(int i=0;i<P4_METRICS;i++) {
     if((i==10||i==11||i==13||i==14)&&!available.metric[i].valid)continue;
-    lv_obj_t *item=p4Panel(list,0,row++*57,590,51,0x192e3d); lv_obj_set_style_radius(item,8,0);
-    lv_obj_add_flag(item,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(item); lv_obj_add_event_cb(item,p4ChooseMetric,LV_EVENT_CLICKED,(void *)(intptr_t)i);
-    p4Label(item,p4Names[i],16,15,&lv_font_montserrat_20,0xe2f0f6);
-    p4Label(item,p4Units[i],520,17,&lv_font_montserrat_14,0x8faabd);
+    lv_obj_t *item=p4Button(list,p4Names[i],0,row++*62,632,56,p4ChooseMetric,(void *)(intptr_t)i);
+    lv_obj_t *label=lv_obj_get_child(item,0); lv_obj_align(label,LV_ALIGN_LEFT_MID,18,0);
+    lv_obj_align(p4Text(item,p4Units[i],0,0,&lv_font_montserrat_20,&p4StyleMuted),LV_ALIGN_RIGHT_MID,-18,0);
+    p4Check(item,i==p4Choice[slot]);
   }
 }
-static void p4MakeTile(lv_obj_t *parent,int page,int slot,int x,int y) {
-  lv_obj_t *card=p4Panel(parent,x,y,314,162,0x111f2d);
-  if(page==0) { lv_obj_add_flag(card,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(card); lv_obj_add_event_cb(card,p4CardTapped,LV_EVENT_CLICKED,(void *)(intptr_t)slot); }
-  p4Titles[page][slot]=p4Label(card,"",16,13,&lv_font_montserrat_14,0xa4bacb);
-  p4Values[page][slot]=p4Label(card,"--",16,40,&lv_font_montserrat_28,0xf0f6fb);
-  p4Details[page][slot]=p4Label(card,"Waiting for data",16,122,&lv_font_montserrat_14,0x8da7b9);
-  if(page==0) {
-    lv_obj_t *chart=lv_chart_create(card); p4Charts[slot]=chart; lv_obj_set_pos(chart,16,80); lv_obj_set_size(chart,280,40);
-    lv_chart_set_type(chart,LV_CHART_TYPE_LINE); lv_chart_set_point_count(chart,2); lv_chart_set_range(chart,LV_CHART_AXIS_PRIMARY_Y,0,1000);
-    lv_chart_set_div_line_count(chart,0,0); lv_obj_set_style_bg_opa(chart,LV_OPA_TRANSP,0); lv_obj_set_style_border_width(chart,0,0);
-    lv_obj_set_style_line_width(chart,2,LV_PART_ITEMS); lv_obj_set_style_size(chart,0,LV_PART_INDICATOR); lv_obj_set_style_pad_all(chart,0,0);
-    lv_obj_clear_flag(chart,LV_OBJ_FLAG_CLICKABLE); p4Series[slot]=lv_chart_add_series(chart,lv_color_hex(0x42c3df),LV_CHART_AXIS_PRIMARY_Y);
-    p4OverviewY[slot][0]=p4OverviewY[slot][1]=LV_CHART_POINT_NONE;
-    if(p4Series[slot])lv_chart_set_ext_y_array(chart,p4Series[slot],p4OverviewY[slot]);
-    lv_obj_add_flag(chart,LV_OBJ_FLAG_HIDDEN);
-  }
+static void p4TileTap(lv_event_t *event) {
+  if(p4Page!=P4_DRIVE||p4Picker||p4Swiping())return;
+  const int slot=(int)(intptr_t)lv_event_get_user_data(event);
+  if(slot>=0&&slot<P4_DRIVE_SLOTS)p4ChartDetailOpen(p4Choice[slot]);
 }
-static void p4CsvRefresh();
-static void p4SavedAvailability();
-static void p4AlertNavRefresh(const P4AlertsSnapshot &alerts,const audible::View &sound) {
-  unsigned critical=0,custom=0;
-  for(uint8_t i=0;i<alerts.count&&i<3;i++)critical+=alerts.rows[i].active&&!alerts.rows[i].acknowledged;
-  for(const auto &state:sound.custom)custom+=state.active&&!state.acknowledged;
-  const unsigned count=critical+custom;
-  const bool visible=count!=0;
-  if(visible==lv_obj_has_flag(p4AlertNavBadge,LV_OBJ_FLAG_HIDDEN))
-    p4AlertShow(p4AlertNavBadge,visible);
-  if(visible){
-    char label[4];snprintf(label,sizeof(label),"%u",count);
-    p4SetText(p4AlertNavCount,label);
-    const lv_color_t fill=lv_color_hex(critical?0xff856f:0xffc15a);
-    if(lv_obj_get_style_bg_color(p4AlertNavBadge,0).full!=fill.full)
-      lv_obj_set_style_bg_color(p4AlertNavBadge,fill,0);
-  }
-  const lv_color_t border=lv_color_hex(critical?0xff856f:custom?0xffc15a:p4Page==3?0x3eafc9:0x263b4b);
-  if(lv_obj_get_style_border_color(p4Nav[3],0).full!=border.full)
-    lv_obj_set_style_border_color(p4Nav[3],border,0);
+static void p4TileLongPress(lv_event_t *event) {
+  if(p4Page!=P4_DRIVE||p4Picker||p4Swiping())return;
+  if(p4Driving()){p4ShowToast("Stop the vehicle to change Drive tiles");return;}
+  p4OpenPicker((int)(intptr_t)lv_event_get_user_data(event));
 }
-static void p4UpdateUi();
-static void p4SensorTabStyle(){
-  for(unsigned i=0;i<P4_SENSOR_GROUPS;i++){
-    lv_obj_set_style_bg_color(p4SensorTabs[i],lv_color_hex(i==p4SensorGroup?0x185269:0x101f2c),0);
-    lv_obj_set_style_border_color(p4SensorTabs[i],lv_color_hex(i==p4SensorGroup?0x3eafc9:0x293e55),0);
-  }
-}
-static void p4SensorTabClicked(lv_event_t *event){
-  const auto next=(uintptr_t)lv_event_get_user_data(event);
-  if(p4Page!=1||next>=P4_SENSOR_GROUPS||next==p4SensorGroup)return;
-  p4SensorGroup=next;p4SensorTabStyle();p4UpdateUi();
-}
-static void p4ChangePage(lv_event_t *event) {
-  int nextPage=(int)(intptr_t)lv_event_get_user_data(event);
-  if(p4Page==2&&nextPage!=2)p4TestLeave();
-  p4Page=nextPage;
-  for(int i=0;i<4;i++) { if(i==p4Page) lv_obj_clear_flag(p4Pages[i],LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(p4Pages[i],LV_OBJ_FLAG_HIDDEN);
-    lv_obj_set_style_bg_color(p4Nav[i],lv_color_hex(i==p4Page?0x185269:0x101f2c),0);
-    if(i!=3)lv_obj_set_style_border_color(p4Nav[i],lv_color_hex(i==p4Page?0x3eafc9:0x263b4b),0); }
-  p4AlertNavRefresh(p4ReadAlerts(),audibleRead());
-  lv_label_set_text(p4PageTitle,p4Page==0?"Engine health":p4Page==1?"Sensor readings":p4Page==2?"Diagnostic tests":"Critical alerts");
-  if(p4Page==0) lv_obj_clear_flag(p4ModeButton,LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(p4ModeButton,LV_OBJ_FLAG_HIDDEN);
-  p4SetText(p4Subtitle,p4Page==2?"GUIDED DIAGNOSTICS":p4Page==3?"VEHICLE MONITOR":"LIVE VEHICLE DATA");
-  if(p4Page==2)p4TestRefresh();
-  p4AlertShow(p4SoundButton,p4Page==3);
-  for(auto *tab:p4SensorTabs)p4AlertShow(tab,p4Page==1);
-  if(p4Page==3){p4AlertsRefresh(p4ReadAlerts());p4AudibleRefresh();}
-  p4LastUi=0;p4CsvRefresh();p4SavedAvailability();
-}
-static void p4ChangeMode(lv_event_t *) {
-  p4ChartsMode=!p4ChartsMode;
-  p4SetText(p4ModeLabel,p4ChartsMode?"VALUES":"CHARTS");
-  for(int i=0;i<6;i++) { if(p4ChartsMode) lv_obj_clear_flag(p4Charts[i],LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(p4Charts[i],LV_OBJ_FLAG_HIDDEN); }
-  p4DrawnRevision=UINT32_MAX; p4LastUi=0;p4CsvRefresh();p4SavedAvailability();
-}
-// Fixed-size cache covers the whole connected session; successive compression
-// halves older points and doubles the interval instead of dropping trip start.
+// ---------------------------------------------------------------------------
+// Session history: fixed-size cache over the whole connected session. Successive
+// compression halves older points and doubles the interval instead of dropping trip start.
 static void p4Capture(const P4Snapshot &s,uint32_t now) {
-  if(s.connected&&(!p4WasConnected||s.generation!=p4HistoryGeneration||s.admittedAt!=p4SessionAdmittedAt)) { p4HistoryGeneration=s.generation; p4SessionAdmittedAt=s.admittedAt; p4HistoryCount=0; p4SamplePeriod=5000; p4LastSample=now-5000; p4SessionStarted=now; p4HistoryRevision++; }
+  if(s.connected&&(!p4WasConnected||s.generation!=p4HistoryGeneration||s.admittedAt!=p4SessionAdmittedAt)) {
+    p4HistoryGeneration=s.generation; p4SessionAdmittedAt=s.admittedAt; p4HistoryCount=0; p4SamplePeriod=5000;
+    p4LastSample=now-5000; p4SessionStarted=now; p4HistoryRevision++;
+    for(int i=0;i<P4_METRICS;i++){p4Last[i]={0,0,false};p4PeakHigh[i]=-INFINITY;p4PeakLow[i]=INFINITY;}
+  }
   p4WasConnected=s.connected;
   if(!s.connected || (uint32_t)(now-p4LastSample)<p4SamplePeriod) return;
   if(p4HistoryCount==P4_POINTS) {
@@ -325,7 +429,26 @@ static void p4Capture(const P4Snapshot &s,uint32_t now) {
   p4HistoryElapsed[p4HistoryCount]=now-p4SessionStarted;
   p4HistoryCount++; p4LastSample=now; p4HistoryRevision++;
 }
-// Display-task copy of the same retained points the user sees in Health.
+// Peaks, last-known values, trip totals and the movement lock from live readings.
+static void p4Observe(const P4Snapshot &s,uint32_t now) {
+  for(int i=0;i<P4_METRICS;i++) {
+    const P4Metric &m=s.metric[i];
+    if(!s.connected||!p4Current(m,now)||!isfinite(m.value))continue;
+    p4Last[i]={m.value,m.updated,true};
+    const float shown=p4American(i,m.value);
+    if(shown>p4PeakHigh[i])p4PeakHigh[i]=shown;
+    if(shown<p4PeakLow[i])p4PeakLow[i]=shown;
+    p4Trip.sample(i,shown);
+  }
+  const P4Metric &speed=s.metric[17],&rpm=s.metric[16];
+  const bool speedLive=s.connected&&p4Current(speed,now)&&isfinite(speed.value);
+  if(speedLive){
+    p4Trip.speed(speed.value,speed.updated);
+    if(speed.value>4.8f){p4MovingUntil=now+10000;if(!p4MovingUntil)p4MovingUntil=1;}
+  } else p4Trip.gap();
+  p4Running=s.connected&&p4Current(rpm,now)&&health::engineRunning(rpm.valid,rpm.value);
+}
+// Display-task copy of the same retained points the user sees in the trend view.
 static bool p4SessionCsvBuildSnapshot(int metric,uint32_t owner,uint32_t now,const char *key,session_csv::Snapshot &out){
   static_assert(P4_POINTS==session_csv::capacity,"session CSV must hold all retained samples");
   if(metric<0||metric>=P4_METRICS||!owner||owner!=p4HistoryGeneration||!p4HistoryCount||!session_csv::validKey(key))return false;
@@ -341,74 +464,495 @@ static bool p4SessionCsvBuildSnapshot(int metric,uint32_t owner,uint32_t now,con
 #include "p4_session_csv_page.h"
 #include "p4_session_chart_detail.h"
 #include "p4_saved_trend_page.h"
-static void p4DrawHistory(int slot,int metric) {
-  if(!p4Series[slot])return;
-  float lo=INFINITY,hi=-INFINITY;
-  for(int n=0;n<p4HistoryCount;n++) {
-    const float v=p4History[n][metric];
-    if(isfinite(v)) { if(v<lo)lo=v; if(v>hi)hi=v; }
-  }
-  const bool hasData=isfinite(lo);
-  if(!hasData&&!p4OverviewHasData[slot])return;
-  p4OverviewHasData[slot]=hasData;
-  const double span=double(hi)-double(lo);
-  const uint16_t count=hasData&&p4HistoryCount>2?p4HistoryCount:2;
-  lv_obj_t *chart=p4Charts[slot];
-  const bool resized=lv_chart_get_point_count(chart)!=count;
-  bool changed=false;
-  // LVGL still draws the chart; use its external-array API so sample-count
-  // changes do not allocate, and invalidate once only if pixels may differ.
-  for(uint16_t n=0;n<count;n++) {
-    const float v=hasData&&n<p4HistoryCount?p4History[n][metric]:NAN;
-    const lv_coord_t y=!isfinite(v)?LV_CHART_POINT_NONE:
-      span<0.01?500:lv_coord_t((double(v)-lo)*1000.0/span);
-    if(p4OverviewY[slot][n]!=y) {p4OverviewY[slot][n]=y;changed=true;}
-  }
-  if(resized)lv_chart_set_point_count(chart,count);
-  else if(changed)lv_chart_refresh(chart);
+// ---------------------------------------------------------------------------
+// Reading tiles.
+static lv_obj_t *p4ValueRow(lv_obj_t *parent,int x,int y,const lv_font_t *font,P4Tile &t) {
+  lv_obj_t *row=lv_obj_create(parent); lv_obj_remove_style_all(row);
+  lv_obj_set_pos(row,x,y); lv_obj_set_size(row,LV_SIZE_CONTENT,LV_SIZE_CONTENT);
+  lv_obj_clear_flag(row,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_flex_flow(row,LV_FLEX_FLOW_ROW);
+  lv_obj_set_flex_align(row,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_END,LV_FLEX_ALIGN_END);
+  lv_obj_set_style_pad_column(row,8,0);
+  t.value=p4Text(row,"--",0,0,font);
+  t.unit=p4Text(row,"",0,0,&lv_font_montserrat_20,&p4StyleMuted); lv_obj_set_style_pad_bottom(t.unit,4,0);
+  return row;
 }
-static void p4UpdateUi() {
-  if(p4Page==2)p4TestRefresh();
-  const P4AlertsSnapshot alerts=p4ReadAlerts();
-  p4SavedAlerts(alerts);
-  if(p4Page==3){p4AlertsRefresh(alerts);p4AudibleRefresh();}
-  P4Snapshot s; portENTER_CRITICAL(&p4SnapshotLock); s=p4Snapshot; portEXIT_CRITICAL(&p4SnapshotLock);
-  uint32_t now=millis(); char value[48],detail[80]; p4Capture(s,now);p4CsvRefresh();p4ChartDetailRefresh();
-  const P4Metric &coolant=s.metric[0];
-  bool hot=s.connected&&p4Current(coolant,now)&&coolant.value>105;
-  bool critical=hot&&coolant.value>115;
-  int status=critical?3:hot?2:s.connected?1:0;
-  p4SetText(p4Status,critical?"ENGINE HOT":hot?"COOLANT HIGH":s.connected?"ENGINE ONLINE":"ENGINE OFFLINE");
-  static int previousStatus=-1;
-  if(previousStatus!=status) { previousStatus=status; uint32_t color=status==1?0x81d4bc:status==2?0xffc15a:0xff9b94; lv_obj_set_style_text_color(p4Status,lv_color_hex(color),0); lv_obj_set_style_bg_color(p4StatusDot,lv_color_hex(color),0); }
-  for(int page=0;page<2;page++) for(int slot=0;slot<6;slot++) {
-    int i=page==0?p4Choice[slot]:int(p4SensorGroup*6+slot); const P4Metric &m=s.metric[i]; bool fresh=s.connected&&p4Current(m,now);
-    p4SetText(p4Titles[page][slot],p4Names[i]);
-    if(fresh) p4Format(i,p4American(i,m.value),value,sizeof(value)); else snprintf(value,sizeof(value),"--");
-    p4SetText(p4Values[page][slot],value);
-    if(!fresh) snprintf(detail,sizeof(detail),m.valid?"Reading unavailable":"Waiting for data");
-    else if(i==0&&m.value>115) snprintf(detail,sizeof(detail),"CRITICAL - ENGINE HOT");
-    else if(i==0&&m.value>105) snprintf(detail,sizeof(detail),"HIGH TEMPERATURE");
-    else if(page==0&&p4ChartsMode) {
-      float lo=INFINITY,hi=-INFINITY;
-      for(int n=0;n<p4HistoryCount;n++) { float v=p4History[n][i]; if(isfinite(v)) { if(v<lo)lo=v; if(v>hi)hi=v; } }
-      if(isfinite(lo)) { char low[24],high[24]; p4Format(i,lo,low,sizeof(low)); p4Format(i,hi,high,sizeof(high)); snprintf(detail,sizeof(detail),"%s - %s",low,high); }
-      else snprintf(detail,sizeof(detail),"Collecting history...");
-    }
-    else if(i==3&&p4Current(s.metric[6],now)) snprintf(detail,sizeof(detail),"Target %.0f psi",p4American(6,s.metric[6].value));
-    else if(i==4&&p4Current(s.metric[7],now)) snprintf(detail,sizeof(detail),"Target %.1f psi",p4American(7,s.metric[7].value));
-    else snprintf(detail,sizeof(detail),"LIVE READING");
-    p4SetText(p4Details[page][slot],detail);
-    uint32_t color=fresh&&i==0&&m.value>115?0xff6868:fresh&&i==0&&m.value>105?0xffc15a:0xe2efff;
-    lv_color_t desired=lv_color_hex(color);
-    if(lv_obj_get_style_text_color(p4Values[page][slot],0).full!=desired.full) lv_obj_set_style_text_color(p4Values[page][slot],desired,0);
+static lv_obj_t *p4MakeArc(lv_obj_t *parent,int x,int y,int size,int width) {
+  lv_obj_t *arc=lv_arc_create(parent); lv_obj_set_pos(arc,x,y); lv_obj_set_size(arc,size,size);
+  lv_obj_remove_style(arc,nullptr,LV_PART_KNOB); lv_obj_clear_flag(arc,LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_style_pad_all(arc,0,LV_PART_MAIN); lv_obj_set_style_pad_all(arc,0,LV_PART_INDICATOR);
+  lv_obj_set_style_arc_width(arc,width,LV_PART_MAIN); lv_obj_set_style_arc_width(arc,width,LV_PART_INDICATOR);
+  lv_obj_set_style_arc_rounded(arc,false,LV_PART_MAIN); lv_obj_set_style_arc_rounded(arc,false,LV_PART_INDICATOR);
+  lv_arc_set_bg_angles(arc,135,45); lv_arc_set_range(arc,0,1000); lv_arc_set_value(arc,0);
+  return arc;
+}
+static lv_obj_t *p4MakeZone(lv_obj_t *parent) {
+  lv_obj_t *zone=p4MakeArc(parent,21,18,256,6);
+  lv_obj_set_style_arc_opa(zone,LV_OPA_TRANSP,LV_PART_INDICATOR); lv_obj_add_flag(zone,LV_OBJ_FLAG_HIDDEN);
+  return zone;
+}
+static void p4BuildTile(P4Tile &t,lv_obj_t *parent,P4Kind kind,int x,int y,int w,int h,int slot) {
+  t={}; t.kind=kind;
+  t.card=p4Card(parent,x,y,w,h);
+  if(slot>=0) {
+    lv_obj_add_flag(t.card,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(t.card);
+    lv_obj_add_event_cb(t.card,p4TileTap,LV_EVENT_SHORT_CLICKED,(void *)(intptr_t)slot);
+    lv_obj_add_event_cb(t.card,p4TileLongPress,LV_EVENT_LONG_PRESSED,(void *)(intptr_t)slot);
   }
-  if(p4ChartsMode&&p4DrawnRevision!=p4HistoryRevision) { for(int slot=0;slot<6;slot++) p4DrawHistory(slot,p4Choice[slot]); p4DrawnRevision=p4HistoryRevision; }
-  if(p4Page==0)p4SetText(p4Footer,p4ChartsMode?"Session charts  |  Tap a tile to inspect":"Tap a tile to change its measurement");
-  else if(p4Page==1)p4SetText(p4Footer,"Current engine measurements");
-  else if(p4Page==2)p4SetText(p4Footer,p4TestReadGuide(operatorGuide(p4TestSelected))?"Read only. No outputs are activated.":"Finish setup, then tap Start Test");
-  else p4SetText(p4Footer,"Acknowledged alerts stay visible until readings recover");
-  p4AlertNavRefresh(alerts,audibleRead());
+  if(kind==P4Kind::Gauge) {
+    t.zoneWarn=p4MakeZone(t.card); t.zoneBad=p4MakeZone(t.card);
+    t.arc=p4MakeArc(t.card,31,28,236,18);
+    t.value=p4Text(t.card,"--",0,0,&p4_font_dash_72); lv_obj_align(t.value,LV_ALIGN_TOP_MID,0,96);
+    t.unit=p4Text(t.card,"",0,0,&lv_font_montserrat_20,&p4StyleMuted); lv_obj_align(t.unit,LV_ALIGN_TOP_MID,0,156);
+    t.title=p4Text(t.card,"",0,0,&lv_font_montserrat_20,&p4StyleMuted); lv_obj_align(t.title,LV_ALIGN_TOP_MID,0,216);
+    t.detail=p4Text(t.card,"",0,0,&lv_font_montserrat_14,&p4StyleMuted); lv_obj_align(t.detail,LV_ALIGN_TOP_MID,0,244);
+    return;
+  }
+  t.title=p4Text(t.card,"",16,10,&lv_font_montserrat_20,&p4StyleMuted);
+  if(kind==P4Kind::Bar) {
+    p4ValueRow(t.card,16,40,&p4_font_dash_44,t);
+    t.detail=p4Text(t.card,"",0,0,&lv_font_montserrat_20,&p4StyleMuted); lv_obj_align(t.detail,LV_ALIGN_TOP_RIGHT,-16,10);
+    t.bar=lv_bar_create(t.card); lv_obj_set_pos(t.bar,16,98); lv_obj_set_size(t.bar,w-34,14);
+    lv_obj_clear_flag(t.bar,LV_OBJ_FLAG_CLICKABLE); lv_bar_set_range(t.bar,0,1000);
+    lv_obj_set_style_bg_opa(t.bar,LV_OPA_COVER,LV_PART_MAIN);
+    lv_obj_set_style_radius(t.bar,4,LV_PART_MAIN); lv_obj_set_style_radius(t.bar,4,LV_PART_INDICATOR);
+    t.marker=p4Card(t.card,16,90,4,30); lv_obj_set_style_radius(t.marker,2,0); lv_obj_set_style_border_width(t.marker,0,0);
+    lv_obj_add_flag(t.marker,LV_OBJ_FLAG_HIDDEN);
+  } else if(kind==P4Kind::Compact) {
+    p4ValueRow(t.card,16,44,&p4_font_dash_44,t);
+    t.detail=p4Text(t.card,"",16,122,&lv_font_montserrat_14,&p4StyleMuted);
+  } else {
+    p4ValueRow(t.card,18,58,&p4_font_dash_44,t);
+    t.detail=p4Text(t.card,"",18,140,&lv_font_montserrat_20,&p4StyleMuted);
+  }
+}
+static void p4TileRefresh(P4Tile &t,int i,const P4Snapshot &s,uint32_t now) {
+  const P4Palette &p=p4Pal();
+  const P4Reading r=p4Resolve(s,i,now);
+  const bool live=r.state==P4Read::Live;
+  char value[24]="--",detail[64]="",number[24];
+  if(isfinite(r.shown))p4Number(i,r.shown,value,sizeof(value));
+  p4SetText(t.title,p4Names[i]); p4SetText(t.value,value); p4SetText(t.unit,p4Units[i]);
+  const health::Level level=live?p4Level(i,s.metric[i].value,p4Running):health::Level::Neutral;
+  p4Tint(t.value,live?p4LevelColor(level,p.text):p.dim);
+  p4Tint(t.unit,live?p.muted:p.dim);
+  p4Outline(t.card,level==health::Level::Bad?p.bad:level==health::Level::Warn?p.warn:p.border);
+  const int target=p4TargetOf(i);
+  const bool targetLive=target>=0&&s.connected&&p4Current(s.metric[target],now);
+  const float targetShown=targetLive?p4American(target,s.metric[target].value):NAN;
+  if(r.state==P4Read::Stale){char age[16];p4Age(r.age,age,sizeof(age));snprintf(detail,sizeof(detail),t.kind==P4Kind::Bar?"STALE  %s":"NO FRESH DATA  %s",age);}
+  else if(r.state==P4Read::Waiting)snprintf(detail,sizeof(detail),"Waiting for data");
+  else if(r.state==P4Read::Missing)snprintf(detail,sizeof(detail),"Not reported by ECU");
+  else if(r.state==P4Read::Offline)snprintf(detail,sizeof(detail),"No ECU link");
+  else if(level==health::Level::Bad)snprintf(detail,sizeof(detail),i==2?"OUT OF RANGE":"CRITICAL");
+  else if(level==health::Level::Warn)snprintf(detail,sizeof(detail),i==2?"CHECK CHARGING":"HIGH");
+  else if(targetLive){p4Number(target,targetShown,number,sizeof(number));snprintf(detail,sizeof(detail),"TARGET %s",number);}
+  else if(isfinite(p4PeakHigh[i])){p4Number(i,p4PeakHigh[i],number,sizeof(number));snprintf(detail,sizeof(detail),"MAX %s",number);}
+  p4SetText(t.detail,detail);
+  if(t.arc) {
+    lv_arc_set_value(t.arc,p4ScalePos(i,r.shown));
+    p4ArcTint(t.arc,p.border,LV_PART_MAIN);
+    p4ArcTint(t.arc,live?p4LevelColor(level,p.accent):p.dim,LV_PART_INDICATOR);
+    float warn,bad;const bool zones=p4Zone(i,warn,bad);
+    p4Show(t.zoneWarn,zones);p4Show(t.zoneBad,zones);
+    if(zones) {
+      const int a=(135+p4ScalePos(i,warn)*270/1000)%360,b=(135+p4ScalePos(i,bad)*270/1000)%360;
+      p4ArcAngles(t.zoneWarn,a,b); p4ArcAngles(t.zoneBad,b,45);
+      p4ArcTint(t.zoneWarn,p.warn,LV_PART_MAIN); p4ArcTint(t.zoneBad,p.bad,LV_PART_MAIN);
+    }
+  }
+  if(t.bar) {
+    lv_bar_set_value(t.bar,p4ScalePos(i,r.shown),LV_ANIM_OFF);
+    const lv_color_t track=lv_color_hex(p.border),fill=lv_color_hex(live?p.accent:p.dim);
+    if(lv_obj_get_style_bg_color(t.bar,LV_PART_MAIN).full!=track.full)lv_obj_set_style_bg_color(t.bar,track,LV_PART_MAIN);
+    if(lv_obj_get_style_bg_color(t.bar,LV_PART_INDICATOR).full!=fill.full)lv_obj_set_style_bg_color(t.bar,fill,LV_PART_INDICATOR);
+    p4Show(t.marker,targetLive);
+    if(targetLive) {
+      const lv_coord_t x=lv_coord_t(16+p4ScalePos(target,targetShown)*(lv_obj_get_style_width(t.bar,0)-4)/1000);
+      if(lv_obj_get_style_x(t.marker,0)!=x)lv_obj_set_x(t.marker,x);
+      p4Fill(t.marker,p.text);
+    }
+  }
+}
+// ---------------------------------------------------------------------------
+// Status bar, alert chip and nav badge.
+static lv_obj_t *p4TripValue[4],*p4TripPeak[9],*p4TripReset,*p4BrightValue,*p4BrightLabel,*p4VolumeValue,*p4NightMode,*p4ToolLock,*p4LayoutReset,*p4SoundRules;
+static constexpr uint8_t p4TripPeakMetric[9]={0,1,4,3,10,8,2,16,17};
+static void p4GoTo(int page);
+static void p4AlertNavRefresh(const P4AlertsSnapshot &alerts,const audible::View &sound) {
+  const P4Palette &p=p4Pal();
+  unsigned critical=0,custom=0;
+  for(uint8_t i=0;i<alerts.count&&i<3;i++)critical+=alerts.rows[i].active&&!alerts.rows[i].acknowledged;
+  for(const auto &state:sound.custom)custom+=state.active&&!state.acknowledged;
+  const unsigned count=critical+custom;
+  const bool visible=count!=0;
+  p4Show(p4AlertNavBadge,visible); p4Show(p4AlertChip,visible);
+  if(visible){
+    char label[24];snprintf(label,sizeof(label),"%u",count);
+    p4SetText(p4AlertNavCount,label);
+    snprintf(label,sizeof(label),LV_SYMBOL_WARNING "  %u ALERT%s",count,count==1?"":"S");
+    p4SetText(p4AlertChipText,label);
+    const uint32_t fill=critical?p.bad:p.warn;
+    p4Fill(p4AlertNavBadge,fill); p4Fill(p4AlertChip,fill);
+    p4Tint(p4AlertNavCount,p.screen); p4Tint(p4AlertChipText,p.screen);
+  }
+}
+static void p4StatusRefresh(const P4Snapshot &s,uint32_t now,const audible::View &sound) {
+  const P4Palette &p=p4Pal();
+  p4SetText(p4Status,s.connected?"ECU LINK":"NO ECU LINK");
+  p4Tint(p4Status,s.connected?p.text:p.muted);
+  p4Fill(p4StatusDot,s.connected?p.ok:p.dim);
+  const bool rpmLive=s.connected&&p4Current(s.metric[16],now);
+  p4SetText(p4EngineState,p4Running?"ENGINE RUNNING":rpmLive?"ENGINE OFF":"ENGINE --");
+  p4Tint(p4EngineState,p4Running?p.ok:p.muted);
+  char clock[40];
+  if(s.connected&&p4SessionStarted){
+    const unsigned long t=(now-p4SessionStarted)/1000u;
+    snprintf(clock,sizeof(clock),"SESSION %02lu:%02lu:%02lu",t/3600ul,(t/60ul)%60ul,t%60ul);
+  } else snprintf(clock,sizeof(clock),"NO SESSION");
+  p4SetText(p4SessionClock,clock);
+  p4Show(p4DriveLock,p4Driving());
+  p4SetText(p4MuteText,sound.settings.customMute?LV_SYMBOL_MUTE:LV_SYMBOL_VOLUME_MAX);
+  p4Tint(p4MuteText,sound.settings.customMute?p.warn:sound.settings.enabled?p.text:p.muted);
+  p4SetText(p4NightText,p4Night?"DAY":"NIGHT");
+}
+// ---------------------------------------------------------------------------
+// Critical-alert takeover on the top layer: the one thing the driver must see.
+static lv_obj_t *p4Takeover,*p4TakeoverTitle,*p4TakeoverValue,*p4TakeoverUnit,*p4TakeoverAction,*p4TakeoverLimit,*p4TakeoverStatus,*p4TakeoverAck;
+static int p4TakeoverRow=-1;
+static uint32_t p4TakeoverDismissed[3]{};
+static bool p4TakeoverQueued(int i,const P4AlertRow &r) {
+  return p4AlertQueuedIndex==i&&p4AlertQueuedGeneration==r.generation&&
+    (uint32_t)(lv_tick_get()-p4AlertQueuedAt)<3000;
+}
+static int p4TakeoverWanted(const P4AlertsSnapshot &alerts) {
+  for(int i=0;i<alerts.count&&i<3;i++){
+    const P4AlertRow &r=alerts.rows[i];
+    if(!r.active||r.acknowledged||!r.generation||p4TakeoverDismissed[i]==r.generation)continue;
+    if(p4TakeoverQueued(i,r)&&!p4AlertQueueBusy)continue;
+    return i;
+  }
+  return -1;
+}
+static void p4TakeoverRefresh(const P4AlertsSnapshot &alerts) {
+  if(!p4Takeover)return;
+  const int row=p4TakeoverWanted(alerts);
+  p4TakeoverRow=row;
+  p4Show(p4Takeover,row>=0);
+  if(row<0)return;
+  p4Fill(p4Takeover,p4Pal().alarm); p4Outline(p4Takeover,p4Pal().bad);
+  const P4AlertRow &r=alerts.rows[row];
+  p4SetText(p4TakeoverTitle,p4AlertTextOr(r.label,"Critical reading"));
+  char value[24]="--",unit[12]="";
+  if(r.hasSample&&std::isfinite(r.value)){
+    const bool celsius=r.unit&&(!strcmp(r.unit,"C")||!strcmp(r.unit,"°C"));
+    snprintf(value,sizeof(value),celsius?"%.0f":"%.1f",celsius?(double)r.value*1.8+32.0:(double)r.value);
+    snprintf(unit,sizeof(unit),"%s",celsius?"F":p4AlertTextOr(r.unit,""));
+  }
+  p4SetText(p4TakeoverValue,value); p4SetText(p4TakeoverUnit,unit);
+  p4SetText(p4TakeoverAction,p4AlertTextOr(r.action,"Stop safely and check the vehicle."));
+  char limit[105];p4AlertLimit(r,limit,sizeof(limit));
+  if(!p4AlertFresh(r))snprintf(limit+strlen(limit),sizeof(limit)-strlen(limit),"  /  last reading");
+  p4SetText(p4TakeoverLimit,limit);
+  p4SetText(p4TakeoverStatus,p4TakeoverQueued(row,r)&&p4AlertQueueBusy?"Scanner busy. Try again.":"");
+}
+static void p4TakeoverAckClicked(lv_event_t *) {
+  const P4AlertsSnapshot alerts=p4ReadAlerts();
+  const int row=p4TakeoverRow;
+  if(row<0||row>=alerts.count)return;
+  const P4AlertRow &r=alerts.rows[row];
+  if(!r.active||r.acknowledged||!r.id||!r.generation)return;
+  if(p4TakeoverQueued(row,r)&&!p4AlertQueueBusy)return;
+  p4AlertQueuedIndex=(uint8_t)row;p4AlertQueuedGeneration=r.generation;p4AlertQueuedAt=lv_tick_get();
+  p4AlertQueueBusy=!p4AlertQueueAck(r.id,r.generation);
+  p4TakeoverRefresh(alerts);
+}
+static void p4TakeoverView(lv_event_t *) {
+  const P4AlertsSnapshot alerts=p4ReadAlerts();
+  if(p4TakeoverRow>=0&&p4TakeoverRow<alerts.count){
+    p4TakeoverDismissed[p4TakeoverRow]=alerts.rows[p4TakeoverRow].generation;
+    p4AlertSelected=p4TakeoverRow;
+  }
+  p4TakeoverRefresh(alerts);
+  p4GoTo(P4_ALERTS);
+}
+static void p4BuildTakeover() {
+  const P4Palette &p=p4Pal();
+  p4Takeover=p4Card(lv_layer_top(),0,0,1024,600,&p4StyleScreen);
+  lv_obj_set_style_border_width(p4Takeover,6,0);
+  lv_obj_add_flag(p4Takeover,LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_t *head=p4Text(p4Takeover,LV_SYMBOL_WARNING "  CRITICAL",0,0,&lv_font_montserrat_28);
+  lv_obj_set_style_text_color(head,lv_color_hex(p.bad),0); lv_obj_align(head,LV_ALIGN_TOP_MID,0,34);
+  // Fixed alarm red for the heading and button in both palettes.
+  p4TakeoverTitle=p4Text(p4Takeover,"",0,0,&lv_font_montserrat_36); lv_obj_align(p4TakeoverTitle,LV_ALIGN_TOP_MID,0,84);
+  lv_obj_t *row=lv_obj_create(p4Takeover); lv_obj_remove_style_all(row);
+  lv_obj_set_size(row,LV_SIZE_CONTENT,LV_SIZE_CONTENT); lv_obj_align(row,LV_ALIGN_TOP_MID,0,146);
+  lv_obj_clear_flag(row,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_set_flex_flow(row,LV_FLEX_FLOW_ROW); lv_obj_set_flex_align(row,LV_FLEX_ALIGN_START,LV_FLEX_ALIGN_END,LV_FLEX_ALIGN_END);
+  lv_obj_set_style_pad_column(row,12,0);
+  p4TakeoverValue=p4Text(row,"--",0,0,&p4_font_dash_72);
+  p4TakeoverUnit=p4Text(row,"",0,0,&lv_font_montserrat_36); lv_obj_set_style_pad_bottom(p4TakeoverUnit,6,0);
+  p4TakeoverLimit=p4Text(p4Takeover,"",0,0,&lv_font_montserrat_20,&p4StyleMuted); lv_obj_align(p4TakeoverLimit,LV_ALIGN_TOP_MID,0,222);
+  p4TakeoverAction=p4Text(p4Takeover,"",0,0,&lv_font_montserrat_28);
+  lv_obj_set_width(p4TakeoverAction,900); lv_obj_set_style_text_align(p4TakeoverAction,LV_TEXT_ALIGN_CENTER,0);
+  lv_obj_align(p4TakeoverAction,LV_ALIGN_TOP_MID,0,272);
+  p4TakeoverStatus=p4Text(p4Takeover,"",0,0,&lv_font_montserrat_20); lv_obj_align(p4TakeoverStatus,LV_ALIGN_TOP_MID,0,404);
+  p4TakeoverAck=p4Button(p4Takeover,"ACKNOWLEDGE",96,446,420,104,p4TakeoverAckClicked,nullptr,&lv_font_montserrat_28);
+  lv_obj_set_style_bg_color(p4TakeoverAck,lv_color_hex(0x7b3439),0);
+  p4Button(p4Takeover,"VIEW ALERTS",536,446,392,104,p4TakeoverView,nullptr,&lv_font_montserrat_28);
+  lv_obj_add_flag(p4Takeover,LV_OBJ_FLAG_HIDDEN);
+}
+// ---------------------------------------------------------------------------
+// Sensors page.
+static void p4SetSensorGroup(unsigned group) {
+  if(group>=P4_SENSOR_GROUPS)return;
+  p4SensorGroup=group;
+  for(unsigned i=0;i<P4_SENSOR_GROUPS;i++)p4Check(p4SensorTabs[i],i==p4SensorGroup);
+  p4UpdateUi();
+}
+static void p4SensorTabClicked(lv_event_t *event){
+  const auto next=(uintptr_t)lv_event_get_user_data(event);
+  if(p4Page!=P4_SENSORS||next>=P4_SENSOR_GROUPS||p4Swiping())return;
+  if(next!=p4SensorGroup)p4SetSensorGroup(next);
+}
+static void p4BuildSensors(lv_obj_t *page) {
+  static const char *const groups[]={"Basics","Targets & temps","Engine & speed"};
+  static_assert(sizeof(groups)/sizeof(*groups)==P4_SENSOR_GROUPS,"Label every sensor group");
+  for(unsigned i=0;i<P4_SENSOR_GROUPS;i++){
+    p4SensorTabs[i]=p4Button(page,groups[i],i*334,0,324,52,p4SensorTabClicked,(void*)(uintptr_t)i);
+    p4Check(p4SensorTabs[i],i==p4SensorGroup);
+  }
+  for(int i=0;i<6;i++)p4BuildTile(p4Sensor[i],page,P4Kind::Sensor,(i%3)*335,64+(i/3)*198,322,186,-1);
+}
+// ---------------------------------------------------------------------------
+// Trip page.
+static void p4TripResetClicked(lv_event_t *) {
+  const uint32_t now=millis();
+  if(p4TripArmedUntil&&int32_t(p4TripArmedUntil-now)>0){
+    p4Trip.reset(now);p4TripArmedUntil=0;p4ShowToast("Trip reset");
+  } else {p4TripArmedUntil=now+4000;if(!p4TripArmedUntil)p4TripArmedUntil=1;}
+  p4UpdateUi();
+}
+static void p4BuildTrip(lv_obj_t *page) {
+  lv_obj_t *left=p4Card(page,0,0,484,448);
+  p4Text(left,"TRIP",20,16,&lv_font_montserrat_20,&p4StyleMuted);
+  static const char *const names[4]={"DISTANCE  mi","MOVING TIME","AVERAGE MOVING  mph","SINCE RESET  h:mm"};
+  for(int i=0;i<4;i++){
+    const int x=20+(i%2)*232,y=58+(i/2)*136;
+    p4Text(left,names[i],x,y,&lv_font_montserrat_14,&p4StyleMuted);
+    p4TripValue[i]=p4Text(left,"--",x,y+24,&p4_font_dash_44);
+  }
+  p4TripReset=p4Button(left,"Reset trip",20,352,444,76,p4TripResetClicked);
+  lv_obj_t *right=p4Card(page,496,0,496,448);
+  p4Text(right,"TRIP PEAKS",20,16,&lv_font_montserrat_20,&p4StyleMuted);
+  for(int i=0;i<9;i++){
+    const int metric=p4TripPeakMetric[i];
+    char name[40];snprintf(name,sizeof(name),metric==2?"%s low / high":"%s max",p4Names[metric]);
+    p4Text(right,name,20,52+i*38,&lv_font_montserrat_20,&p4StyleMuted);
+    p4TripPeak[i]=p4Text(right,"--",0,0,&lv_font_montserrat_20);
+    lv_obj_align(p4TripPeak[i],LV_ALIGN_TOP_RIGHT,-20,52+i*38);
+  }
+  p4Text(right,"No fuel economy: the ECU reports no usable fuel flow.",20,404,&lv_font_montserrat_14,&p4StyleMuted);
+}
+static void p4TripRefresh(uint32_t now) {
+  char text[40];
+  snprintf(text,sizeof(text),"%.1f",p4Trip.miles());p4SetText(p4TripValue[0],text);
+  const unsigned long moving=p4Trip.movingMs/1000u,since=(now-p4Trip.startedAt)/1000u;
+  snprintf(text,sizeof(text),"%lu:%02lu:%02lu",moving/3600ul,(moving/60ul)%60ul,moving%60ul);p4SetText(p4TripValue[1],text);
+  const double avg=p4Trip.averageMph();
+  if(isfinite(avg))snprintf(text,sizeof(text),"%.0f",avg);else snprintf(text,sizeof(text),"--");
+  p4SetText(p4TripValue[2],text);
+  snprintf(text,sizeof(text),"%lu:%02lu",since/3600ul,(since/60ul)%60ul);p4SetText(p4TripValue[3],text);
+  for(int i=0;i<9;i++){
+    const int m=p4TripPeakMetric[i];
+    if(!p4Trip.seen[m])snprintf(text,sizeof(text),"--");
+    else if(m==2){char lo[16],hi[16];p4Number(m,p4Trip.low[m],lo,sizeof(lo));p4Number(m,p4Trip.high[m],hi,sizeof(hi));snprintf(text,sizeof(text),"%s / %s %s",lo,hi,p4Units[m]);}
+    else p4Format(m,p4Trip.high[m],text,sizeof(text));
+    p4SetText(p4TripPeak[i],text);
+  }
+  const bool armed=p4TripArmedUntil&&int32_t(p4TripArmedUntil-now)>0;
+  if(!armed)p4TripArmedUntil=0;
+  p4SetText(lv_obj_get_child(p4TripReset,0),armed?"Tap again to reset trip":"Reset trip");
+}
+// ---------------------------------------------------------------------------
+// More page: display, sound and the tools that are locked while moving.
+static void p4ApplyBrightness() { p4SetBacklight(p4Night?p4NightBright:p4DayBright); }
+static void p4SaveDisplay() {
+  Preferences pref;
+  if(pref.begin("p4dashboard",false)){pref.putUChar("bright",p4DayBright);pref.putUChar("nbright",p4NightBright);pref.putBool("night",p4Night);pref.end();}
+}
+static void p4BrightStep(lv_event_t *event) {
+  const int step=(int)(intptr_t)lv_event_get_user_data(event);
+  uint8_t &level=p4Night?p4NightBright:p4DayBright;
+  int next=int(level)+step; if(next<30)next=30; if(next>100)next=100;
+  if(next==level)return;
+  level=(uint8_t)next; p4ApplyBrightness(); p4SaveDisplay(); p4UpdateUi();
+}
+static void p4SetNight(bool night) {
+  if(night==p4Night)return;
+  p4Night=night; p4ApplyPalette(); p4ApplyBrightness(); p4SaveDisplay(); p4UpdateUi();
+}
+static void p4ToggleNight(lv_event_t *) { p4SetNight(!p4Night); }
+static void p4SoundQuick(bool mute,int volumeStep) {
+  const audible::View v=audibleRead();
+  audible::Request r; r.command=audible::Command::Save; r.settings=v.settings; r.revision=v.revision;
+  if(volumeStep){
+    int next=int(v.settings.volume)+volumeStep; if(next<0)next=0; if(next>audible::MaxVolume)next=audible::MaxVolume;
+    if(next==v.settings.volume)return;
+    r.settings.volume=(uint8_t)next;
+  } else if(mute) r.settings.customMute=!v.settings.customMute;
+  if(!audibleEnqueue(r)){p4ShowToast("Sound controls busy. Try again.");return;}
+  if(mute)p4ShowToast(r.settings.customMute?"Custom alert sounds muted. Critical siren stays on.":"Custom alert sounds on");
+}
+static void p4ToggleMute(lv_event_t *) { p4SoundQuick(true,0); }
+static void p4VolumeStep(lv_event_t *event) { p4SoundQuick(false,(int)(intptr_t)lv_event_get_user_data(event)); }
+static void p4SoundRulesClicked(lv_event_t *event) {
+  if(p4Driving()){p4ShowToast("Stop the vehicle to edit alert rules");return;}
+  p4SoundOpen(event);
+}
+static void p4LayoutResetClicked(lv_event_t *) {
+  const uint32_t now=millis();
+  if(p4Driving())return;
+  if(p4LayoutArmedUntil&&int32_t(p4LayoutArmedUntil-now)>0){
+    memcpy(p4Choice,P4_DEFAULT_DRIVE,sizeof(p4Choice));p4SaveLayout();p4LayoutArmedUntil=0;p4ShowToast("Drive layout reset");
+  } else {p4LayoutArmedUntil=now+4000;if(!p4LayoutArmedUntil)p4LayoutArmedUntil=1;}
+  p4UpdateUi();
+}
+static lv_obj_t *p4Stepper(lv_obj_t *parent,int y,const char *title,lv_event_cb_t cb,int step,lv_obj_t *&caption) {
+  caption=p4Text(parent,title,20,y,&lv_font_montserrat_20,&p4StyleMuted);
+  p4Button(parent,LV_SYMBOL_MINUS,20,y+30,96,64,cb,(void*)(intptr_t)-step);
+  lv_obj_t *value=p4Text(parent,"--",0,0,&p4_font_dash_44); lv_obj_align(value,LV_ALIGN_TOP_MID,0,y+42);
+  p4Button(parent,LV_SYMBOL_PLUS,366,y+30,96,64,cb,(void*)(intptr_t)step);
+  return value;
+}
+static void p4BuildMore(lv_obj_t *page) {
+  lv_obj_t *left=p4Card(page,0,0,484,448);
+  p4Text(left,"DISPLAY AND SOUND",20,16,&lv_font_montserrat_20,&p4StyleMuted);
+  p4BrightValue=p4Stepper(left,56,"Brightness",p4BrightStep,10,p4BrightLabel);
+  p4NightMode=p4Button(left,"Night mode",20,170,444,64,p4ToggleNight);
+  lv_obj_t *volumeCaption;
+  p4VolumeValue=p4Stepper(left,252,"Alert volume",p4VolumeStep,10,volumeCaption);
+  p4Text(left,"Mute custom sounds from the speaker button above.",20,384,&lv_font_montserrat_14,&p4StyleMuted);
+  lv_obj_t *right=p4Card(page,496,0,496,448);
+  p4Text(right,"TOOLS",20,16,&lv_font_montserrat_20,&p4StyleMuted);
+  p4SoundRules=p4Button(right,LV_SYMBOL_BELL "  Alert rules and sound",20,52,456,64,p4SoundRulesClicked);
+  p4CsvButton=p4Button(right,LV_SYMBOL_DOWNLOAD "  Export session CSV",20,128,456,64,p4CsvOpen);
+  p4SavedOpen=p4Button(right,LV_SYMBOL_SD_CARD "  Saved history",20,204,456,64,p4MakeSavedPage);
+  p4LayoutReset=p4Button(right,LV_SYMBOL_REFRESH "  Reset Drive layout",20,280,456,64,p4LayoutResetClicked);
+  p4Text(right,"Long-press a Drive tile to change it.\nTap a tile to see its trend.",20,356,&lv_font_montserrat_14,&p4StyleMuted);
+  p4ToolLock=p4Text(right,"Locked while moving",0,0,&lv_font_montserrat_20);
+  lv_obj_align(p4ToolLock,LV_ALIGN_TOP_RIGHT,-20,16); lv_obj_add_flag(p4ToolLock,LV_OBJ_FLAG_HIDDEN);
+}
+static void p4MoreRefresh(const audible::View &sound,uint32_t now) {
+  char text[24];
+  snprintf(text,sizeof(text),"%u%%",unsigned(p4Night?p4NightBright:p4DayBright)); p4SetText(p4BrightValue,text);
+  p4SetText(p4BrightLabel,p4Night?"Brightness (night)":"Brightness (day)");
+  p4SetText(lv_obj_get_child(p4NightMode,0),p4Night?"Night mode: ON":"Night mode: OFF");
+  p4Check(p4NightMode,p4Night);
+  snprintf(text,sizeof(text),"%u%%",unsigned(sound.settings.volume)); p4SetText(p4VolumeValue,text);
+  const bool locked=p4Driving();
+  p4Show(p4ToolLock,locked); p4Tint(p4ToolLock,p4Pal().warn);
+  p4Enable(p4SoundRules,!locked); p4Enable(p4LayoutReset,!locked);
+  const bool armed=!locked&&p4LayoutArmedUntil&&int32_t(p4LayoutArmedUntil-now)>0;
+  if(!armed)p4LayoutArmedUntil=0;
+  p4SetText(lv_obj_get_child(p4LayoutReset,0),armed?"Tap again to reset layout":LV_SYMBOL_REFRESH "  Reset Drive layout");
+}
+// ---------------------------------------------------------------------------
+// Navigation.
+static bool p4ModalOpen() {
+  return p4Picker||p4ChartOverlay||p4SoundOverlay||p4SavedPage||
+    (p4CsvPage&&!lv_obj_has_flag(p4CsvPage,LV_OBJ_FLAG_HIDDEN))||(p4Takeover&&!lv_obj_has_flag(p4Takeover,LV_OBJ_FLAG_HIDDEN));
+}
+static void p4ChromeRefresh() {
+  for(int i=0;i<P4_PAGES;i++){p4Show(p4Pages[i],i==p4Page);p4Check(p4Nav[i],i==p4Page);}
+  p4SetText(p4Footer,p4TestReadGuide(operatorGuide(p4TestSelected))?"Read only. No outputs are activated.":"Finish setup, then tap Start Test.");
+  const bool lock=p4Driving()&&!operatorDisplayRead().pending;
+  if(lock&&p4TestPicker&&lv_dropdown_is_open(p4TestPicker))lv_dropdown_close(p4TestPicker);
+  p4Show(p4TestLock,lock);
+}
+static void p4GoTo(int page) {
+  if(page<0||page>=P4_PAGES)return;
+  if(p4Page==P4_TESTS&&page!=P4_TESTS)p4TestLeave();
+  p4Page=page;
+  if(page==P4_TESTS)p4TestRefresh();
+  if(page==P4_ALERTS){p4AlertsRefresh(p4ReadAlerts());p4AudibleRefresh();}
+  p4UpdateUi(); p4LastUi=millis();
+}
+static void p4ChangePage(lv_event_t *event) {
+  if(p4Swiping())return;
+  p4GoTo((int)(intptr_t)lv_event_get_user_data(event));
+}
+static void p4AlertChipClicked(lv_event_t *) { if(!p4Swiping())p4GoTo(P4_ALERTS); }
+static void p4Gesture(lv_event_t *) {
+  lv_indev_t *indev=lv_indev_get_act(); if(!indev)return;
+  const lv_dir_t dir=lv_indev_get_gesture_dir(indev);
+  if((dir!=LV_DIR_LEFT&&dir!=LV_DIR_RIGHT)||p4Page==P4_TESTS||p4ModalOpen())return;
+  // One page per swipe even if the press is re-targeted mid-drag.
+  static uint32_t last=0;
+  const uint32_t at=lv_tick_get();
+  if(last&&at-last<400)return;
+  last=at;if(!last)last=1;
+  const int step=dir==LV_DIR_LEFT?1:-1;
+  if(p4Page==P4_SENSORS){
+    const int group=int(p4SensorGroup)+step;
+    if(group>=0&&group<int(P4_SENSOR_GROUPS)){p4SetSensorGroup(group);return;}
+  }
+  constexpr int count=sizeof(p4SwipeOrder)/sizeof(*p4SwipeOrder);
+  for(int i=0;i<count;i++)if(p4SwipeOrder[i]==p4Page){
+    const int next=i+step;
+    if(next>=0&&next<count)p4GoTo(p4SwipeOrder[next]);
+    return;
+  }
+}
+// ---------------------------------------------------------------------------
+static void p4UpdateUi() {
+  if(p4Page==P4_TESTS)p4TestRefresh();
+  const P4AlertsSnapshot alerts=p4ReadAlerts();
+  const audible::View sound=audibleRead();
+  p4SavedAlerts(alerts);
+  if(p4Page==P4_ALERTS){p4AlertsRefresh(alerts);p4AudibleRefresh();}
+  const P4Snapshot s=p4ReadSnapshot();
+  const uint32_t now=millis();
+  p4Capture(s,now);p4Observe(s,now);p4CsvRefresh();p4SavedAvailability();p4ChartDetailRefresh();
+  p4StatusRefresh(s,now,sound);
+  if(p4Page==P4_DRIVE)for(int slot=0;slot<P4_DRIVE_SLOTS;slot++)p4TileRefresh(p4Drive[slot],p4Choice[slot],s,now);
+  else if(p4Page==P4_SENSORS)for(int slot=0;slot<6;slot++)p4TileRefresh(p4Sensor[slot],int(p4SensorGroup*6+slot),s,now);
+  else if(p4Page==P4_TRIP)p4TripRefresh(now);
+  else if(p4Page==P4_MORE)p4MoreRefresh(sound,now);
+  p4ChromeRefresh();
+  p4AlertNavRefresh(alerts,sound);
+  p4TakeoverRefresh(alerts);
+  if(p4ToastUntil&&int32_t(now-p4ToastUntil)>=0){p4ToastUntil=0;p4Show(p4Toast,false);}
+}
+static void p4BuildChrome(lv_obj_t *screen) {
+  lv_obj_t *bar=p4Card(screen,0,0,1024,56); lv_obj_add_flag(bar,LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_style_radius(bar,0,0); lv_obj_set_style_border_side(bar,LV_BORDER_SIDE_BOTTOM,0);
+  p4StatusDot=p4Card(bar,18,21,14,14); lv_obj_set_style_radius(p4StatusDot,LV_RADIUS_CIRCLE,0); lv_obj_set_style_border_width(p4StatusDot,0,0);
+  p4Status=p4Text(bar,"NO ECU LINK",42,16,&lv_font_montserrat_20);
+  p4EngineState=p4Text(bar,"ENGINE --",214,16,&lv_font_montserrat_20,&p4StyleMuted);
+  p4SessionClock=p4Text(bar,"NO SESSION",420,16,&lv_font_montserrat_20,&p4StyleMuted);
+  p4AlertChip=p4Card(bar,612,8,158,40); lv_obj_set_style_border_width(p4AlertChip,0,0);
+  lv_obj_add_flag(p4AlertChip,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(p4AlertChip);
+  lv_obj_add_event_cb(p4AlertChip,p4AlertChipClicked,LV_EVENT_CLICKED,nullptr);
+  p4AlertChipText=p4Text(p4AlertChip,"",0,0,&lv_font_montserrat_20); lv_obj_center(p4AlertChipText);
+  lv_obj_add_flag(p4AlertChip,LV_OBJ_FLAG_HIDDEN);
+  p4DriveLock=p4Card(bar,778,8,100,40,&p4StyleRaised);
+  lv_obj_center(p4Text(p4DriveLock,"DRIVING",0,0,&lv_font_montserrat_14)); lv_obj_add_flag(p4DriveLock,LV_OBJ_FLAG_HIDDEN);
+  p4MuteButton=p4Button(bar,LV_SYMBOL_VOLUME_MAX,888,8,56,40,p4ToggleMute); p4MuteText=lv_obj_get_child(p4MuteButton,0);
+  p4NightButton=p4Button(bar,"NIGHT",952,8,62,40,p4ToggleNight,nullptr,&lv_font_montserrat_14); p4NightText=lv_obj_get_child(p4NightButton,0);
+  static const char *const labels[P4_PAGES]={LV_SYMBOL_HOME "  DRIVE",LV_SYMBOL_LIST "  SENSORS",LV_SYMBOL_SETTINGS "  TESTS",
+    LV_SYMBOL_WARNING "  ALERTS",LV_SYMBOL_GPS "  TRIP",LV_SYMBOL_BARS "  MORE"};
+  for(int pos=0;pos<P4_PAGES;pos++){
+    const int page=p4NavOrder[pos];
+    p4Nav[page]=p4Button(screen,labels[page],16+pos*166,524,158,68,p4ChangePage,(void *)(intptr_t)page);
+  }
+  p4AlertNavBadge=p4Card(p4Nav[P4_ALERTS],122,4,30,30);
+  lv_obj_set_style_radius(p4AlertNavBadge,LV_RADIUS_CIRCLE,0); lv_obj_set_style_border_width(p4AlertNavBadge,0,0);
+  p4AlertNavCount=p4Text(p4AlertNavBadge,"",0,0,&lv_font_montserrat_14); lv_obj_center(p4AlertNavCount);
+  lv_obj_add_flag(p4AlertNavBadge,LV_OBJ_FLAG_HIDDEN);
+  p4Toast=p4Card(lv_layer_top(),212,452,600,56,&p4StyleRaised);
+  lv_obj_set_style_border_width(p4Toast,2,0); lv_obj_center(p4Text(p4Toast,"",0,0,&lv_font_montserrat_20));
+  lv_obj_add_flag(p4Toast,LV_OBJ_FLAG_HIDDEN);
 }
 static bool p4DashboardBegin() {
   p4UiReady=false;p4UiStage=1;
@@ -418,58 +962,42 @@ static bool p4DashboardBegin() {
   lv_init(); lv_disp_draw_buf_init(&p4DrawBuffer,p4Pixels,nullptr,1024*8);
   lv_disp_drv_init(&p4DisplayDriver); p4DisplayDriver.hor_res=1024; p4DisplayDriver.ver_res=600;
   p4DisplayDriver.flush_cb=p4Flush; p4DisplayDriver.monitor_cb=p4RefreshMonitor; p4DisplayDriver.draw_buf=&p4DrawBuffer; lv_disp_drv_register(&p4DisplayDriver);
-  lv_indev_drv_init(&p4InputDriver); p4InputDriver.type=LV_INDEV_TYPE_POINTER; p4InputDriver.read_cb=p4TouchRead; lv_indev_drv_register(&p4InputDriver);
-  lv_obj_t *screen=lv_scr_act(); lv_obj_set_style_bg_color(screen,lv_color_hex(0x08131e),0); lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
-  p4Label(screen,"T1N",25,19,&lv_font_montserrat_28,0xf1f7fb);
-  p4Label(screen,"SPRINTER  /  VEHICLE MONITOR",98,29,&lv_font_montserrat_14,0x839eaf);
-  lv_obj_t *status=p4Panel(screen,780,16,218,44,0x132632); lv_obj_set_style_radius(status,22,0);
-  p4StatusDot=p4Panel(status,15,17,9,9,0x728795); lv_obj_set_style_radius(p4StatusDot,LV_RADIUS_CIRCLE,0); lv_obj_set_style_border_width(p4StatusDot,0,0);
-  p4Status=p4Label(status,"CONNECTING",34,14,&lv_font_montserrat_14,0x9db4c1);
-  p4PageTitle=p4Label(screen,"Engine health",25,77,&lv_font_montserrat_24,0xeaf3f8);
-  p4Subtitle=p4Label(screen,"LIVE VEHICLE DATA",26,109,&lv_font_montserrat_14,0x6e8b9c);
-  Preferences pref; if(pref.begin("p4dashboard",true)) { if(pref.getBytesLength("tiles")==sizeof(p4Choice)) pref.getBytes("tiles",p4Choice,sizeof(p4Choice)); pref.end(); }
-  for(int i=0;i<6;i++) if(p4Choice[i]>=P4_METRICS) p4Choice[i]=i;
-  for(int page=0;page<2;page++) {
-    p4Pages[page]=p4Panel(screen,24,138,976,342,0x08131e); lv_obj_set_style_border_width(p4Pages[page],0,0);
-    for(int i=0;i<6;i++) p4MakeTile(p4Pages[page],page,i,(i%3)*330,(i/3)*178);
+  lv_indev_drv_init(&p4InputDriver); p4InputDriver.type=LV_INDEV_TYPE_POINTER; p4InputDriver.read_cb=p4TouchRead;
+  p4InputDriver.long_press_time=700; lv_indev_drv_register(&p4InputDriver);
+  Preferences pref;
+  if(pref.begin("p4dashboard",true)) {
+    if(pref.getBytesLength("drive")==sizeof(p4Choice)) pref.getBytes("drive",p4Choice,sizeof(p4Choice));
+    p4DayBright=pref.getUChar("bright",100); p4NightBright=pref.getUChar("nbright",40); p4Night=pref.getBool("night",false);
+    pref.end();
   }
-  p4Pages[2]=p4Panel(screen,24,138,976,342,0x08131e);lv_obj_set_style_pad_all(p4Pages[2],0,0);p4TestBuild(p4Pages[2]);lv_obj_add_flag(p4Pages[2],LV_OBJ_FLAG_HIDDEN);
-  p4Pages[3]=p4Panel(screen,24,138,976,342,0x08131e);
-  lv_obj_set_style_pad_all(p4Pages[3],0,0);
-  p4AlertsBuild(p4Pages[3],p4AlertQueueAck);
-  lv_obj_add_flag(p4Pages[3],LV_OBJ_FLAG_HIDDEN);
-  lv_obj_add_flag(p4Pages[1],LV_OBJ_FLAG_HIDDEN);
-  p4ModeButton=p4Panel(screen,807,79,190,45,0x185269);
-  lv_obj_add_flag(p4ModeButton,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(p4ModeButton); lv_obj_add_event_cb(p4ModeButton,p4ChangeMode,LV_EVENT_CLICKED,nullptr);
-  p4SavedOpen=p4CsvAction(screen,"Saved",444,79,148,45,p4MakeSavedPage);
-  p4SavedAvailability();
-  p4CsvButton=p4CsvAction(screen,"Export CSV",606,79,186,45,p4CsvOpen);
-  lv_obj_add_flag(p4CsvButton,LV_OBJ_FLAG_HIDDEN);
-  const char *const groups[]={"Basics","Targets & temps","Engine & speed"};
-  static_assert(sizeof(groups)/sizeof(*groups)==P4_SENSOR_GROUPS,"Label every sensor group");
-  for(unsigned i=0;i<P4_SENSOR_GROUPS;i++){
-    auto *tab=p4Panel(screen,458+182*i,79,176,45,0x101f2c);p4SensorTabs[i]=tab;
-    lv_obj_add_flag(tab,LV_OBJ_FLAG_CLICKABLE);p4PressFeedback(tab);
-    lv_obj_add_event_cb(tab,p4SensorTabClicked,LV_EVENT_CLICKED,(void*)(uintptr_t)i);
-    lv_obj_center(p4Label(tab,groups[i],0,0,&lv_font_montserrat_14,0xe2f0f6));
-    p4AlertShow(tab,false);
-  }
-  p4SensorTabStyle();
-  p4ModeLabel=p4Label(p4ModeButton,"CHARTS",0,0,&lv_font_montserrat_20,0xe2f0f6); lv_obj_center(p4ModeLabel);
-  p4Footer=p4Label(screen,"Tap a tile to change its measurement",27,494,&lv_font_montserrat_14,0x809bad);
-  const char *nav[]={LV_SYMBOL_HOME "   HEALTH",LV_SYMBOL_LIST "   SENSORS",LV_SYMBOL_SETTINGS "   TESTS",LV_SYMBOL_WARNING "   ALERTS"};
-  for(int i=0;i<4;i++) { p4Nav[i]=p4Panel(screen,24+i*246,526,232,59,i==0?0x185269:0x101f2c);
-    lv_obj_set_style_border_color(p4Nav[i],lv_color_hex(i==0?0x3eafc9:0x263b4b),0);
-    lv_obj_add_flag(p4Nav[i],LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(p4Nav[i]); lv_obj_add_event_cb(p4Nav[i],p4ChangePage,LV_EVENT_CLICKED,(void *)(intptr_t)i);
-    lv_obj_t *label=p4Label(p4Nav[i],nav[i],0,0,&lv_font_montserrat_20,0xe2f0f6); lv_obj_center(label); }
-  p4AlertNavBadge=p4Panel(p4Nav[3],195,14,28,28,0xffc15a);
-  lv_obj_set_style_radius(p4AlertNavBadge,LV_RADIUS_CIRCLE,0);
-  lv_obj_set_style_border_width(p4AlertNavBadge,0,0);
-  lv_obj_clear_flag(p4AlertNavBadge,LV_OBJ_FLAG_CLICKABLE);
-  p4AlertNavCount=p4Label(p4AlertNavBadge,"",0,0,&lv_font_montserrat_14,0x08131e);
-  lv_obj_center(p4AlertNavCount);
-  p4AlertShow(p4AlertNavBadge,false);
-  p4AudibleBuild();
+  for(int i=0;i<P4_DRIVE_SLOTS;i++) if(p4Choice[i]>=P4_METRICS) p4Choice[i]=P4_DEFAULT_DRIVE[i];
+  if(p4DayBright<30||p4DayBright>100)p4DayBright=100;
+  if(p4NightBright<30||p4NightBright>100)p4NightBright=40;
+  p4ApplyPalette(); p4ApplyBrightness();
+  p4Trip.reset(millis());
+  for(int i=0;i<P4_METRICS;i++){p4PeakHigh[i]=-INFINITY;p4PeakLow[i]=INFINITY;}
+  lv_obj_t *screen=lv_scr_act(); lv_obj_add_style(screen,&p4StyleScreen,0); lv_obj_clear_flag(screen,LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_event_cb(screen,p4Gesture,LV_EVENT_GESTURE,nullptr);
+  // Pages take presses on their empty areas. Their press lock keeps a swipe on
+  // one target after it changes the page, instead of re-targeting the new page.
+  for(int i=0;i<P4_PAGES;i++){p4Pages[i]=p4Card(screen,16,64,992,448,&p4StyleScreen);lv_obj_add_flag(p4Pages[i],LV_OBJ_FLAG_HIDDEN|LV_OBJ_FLAG_CLICKABLE);}
+  lv_obj_t *drive=p4Pages[P4_DRIVE];
+  p4BuildTile(p4Drive[0],drive,P4Kind::Gauge,0,0,300,276,0);
+  p4BuildTile(p4Drive[1],drive,P4Kind::Gauge,312,0,300,276,1);
+  p4BuildTile(p4Drive[2],drive,P4Kind::Bar,624,0,368,132,2);
+  p4BuildTile(p4Drive[3],drive,P4Kind::Bar,624,144,368,132,3);
+  for(int i=0;i<4;i++)p4BuildTile(p4Drive[4+i],drive,P4Kind::Compact,i*250,288,242,160,4+i);
+  p4BuildSensors(p4Pages[P4_SENSORS]);
+  p4TestBuild(p4Pages[P4_TESTS]);
+  p4Footer=p4Text(p4Pages[P4_TESTS],"",0,358,&lv_font_montserrat_14,&p4StyleMuted);
+  p4TestLock=p4Card(p4Pages[P4_TESTS],0,0,992,448,&p4StyleScreen); lv_obj_add_flag(p4TestLock,LV_OBJ_FLAG_CLICKABLE|LV_OBJ_FLAG_HIDDEN);
+  lv_obj_center(p4Text(p4TestLock,"Tests are locked while the vehicle is moving.",0,0,&lv_font_montserrat_28));
+  p4AlertsBuild(p4Pages[P4_ALERTS],p4AlertQueueAck);
+  p4AudibleBuild(p4Pages[P4_ALERTS]);
+  p4BuildTrip(p4Pages[P4_TRIP]);
+  p4BuildMore(p4Pages[P4_MORE]);
+  p4BuildChrome(screen);
+  p4BuildTakeover();
   p4LastTick=millis(); p4UpdateUi();p4UiStage=3;p4UiReady=true;return true;
 }
 static void p4DashboardTick() {

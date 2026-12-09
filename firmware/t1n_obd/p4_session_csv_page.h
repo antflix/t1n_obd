@@ -1,6 +1,6 @@
 #pragma once
 // One screen-owned export; never generate a key just by opening or browsing.
-static lv_obj_t *p4CsvButton,*p4CsvPage,*p4CsvClose,*p4CsvMetric,*p4CsvMake,*p4CsvSummary,*p4CsvAddress,*p4CsvCode,*p4CsvStatus,*p4CsvAlarm;
+static lv_obj_t *p4CsvButton,*p4CsvPage,*p4CsvClose,*p4CsvMetric,*p4CsvMake,*p4CsvSummary,*p4CsvAddress,*p4CsvCode,*p4CsvStatus,*p4CsvAlarm,*p4CsvQr,*p4CsvQrLabel;
 static uint32_t p4CsvOwner=0,p4CsvCreated=0;
 static char p4CsvKey[33]{};
 
@@ -14,15 +14,29 @@ static bool p4CsvHasMetric(unsigned metric){
   for(unsigned i=0;i<p4HistoryCount;i++)if(isfinite(p4History[i][metric]))return true;
   return false;
 }
+// The QR code opens the download directly: http://<scanner>/api/session.csv?code=<key>.
+static bool p4CsvQrUrl(const char *address,const char *key,char *out,size_t n){
+  static const char suffix[]="/session";
+  const size_t length=strlen(address),tail=sizeof(suffix)-1;
+  if(length<=tail||strcmp(address+length-tail,suffix)||strncmp(address,"http://",7))return false;
+  const int written=snprintf(out,n,"%.*s/api/session.csv?code=%s",int(length-tail),address,key);
+  return written>0&&size_t(written)<n;
+}
+static void p4CsvShowCode(const char *key){
+  p4SetText(p4CsvCode,key?key:"");
+  char address[80]{},url[160];
+  const bool qr=key&&p4SessionCsvMailbox.getAddress(address,sizeof(address))&&p4CsvQrUrl(address,key,url,sizeof(url))&&
+    lv_qrcode_update(p4CsvQr,url,strlen(url))==LV_RES_OK;
+  p4AlertShow(p4CsvQr,qr);p4AlertShow(p4CsvQrLabel,qr);
+}
 static void p4CsvRefresh(){
   if(!p4CsvButton)return;
   const auto current=p4CsvCurrent();
   bool any=false;
   if(p4HistoryGeneration&&current.generation==p4HistoryGeneration)
     for(unsigned i=0;i<P4_METRICS&&!any;i++)any=p4CsvHasMetric(i);
-  if(p4Page==0&&p4ChartsMode)lv_obj_clear_flag(p4CsvButton,LV_OBJ_FLAG_HIDDEN);
-  else lv_obj_add_flag(p4CsvButton,LV_OBJ_FLAG_HIDDEN);
-  if(any)lv_obj_clear_state(p4CsvButton,LV_STATE_DISABLED);
+  // Lives on the More page; export is a parked task.
+  if(any&&!p4Driving())lv_obj_clear_state(p4CsvButton,LV_STATE_DISABLED);
   else lv_obj_add_state(p4CsvButton,LV_STATE_DISABLED);
   if(!p4CsvPage||lv_obj_has_flag(p4CsvPage,LV_OBJ_FLAG_HIDDEN))return;
   bool alarm=false;const auto alerts=p4ReadAlerts();
@@ -40,7 +54,7 @@ static void p4CsvRefresh(){
   const auto state=p4SessionCsvMailbox.read(p4CsvKey,current.generation,now);
   if(state==session_csv::Access::Busy)return;
   if(state!=session_csv::Access::Ready||p4CsvOwner!=current.generation){
-    p4CsvKey[0]=0;p4SetText(p4CsvCode,"");p4SetText(p4CsvStatus,"Code expired or session changed. Create a new code.");return;
+    p4CsvKey[0]=0;p4CsvShowCode(nullptr);p4SetText(p4CsvStatus,"Code expired or session changed. Create a new code.");return;
   }
   const uint32_t remain=session_csv::lifetimeMs-(now-p4CsvCreated);
   const uint32_t seconds=(remain+999)/1000;
@@ -49,12 +63,12 @@ static void p4CsvRefresh(){
   p4SetText(p4CsvStatus,status);
 }
 static void p4CsvCloseClicked(lv_event_t *){
-  p4CsvKey[0]=0;p4SetText(p4CsvCode,"");
+  p4CsvKey[0]=0;p4CsvShowCode(nullptr);
   lv_obj_add_flag(p4CsvPage,LV_OBJ_FLAG_HIDDEN);
 }
 static void p4CsvSelect(lv_event_t *){
   p4CsvKey[0]=0;
-  p4SetText(p4CsvCode,"");p4SetText(p4CsvSummary,"US display units. Gaps stay blank.");
+  p4CsvShowCode(nullptr);p4SetText(p4CsvSummary,"US display units. Gaps stay blank.");
   p4SetText(p4CsvStatus,p4CsvHasMetric(lv_dropdown_get_selected(p4CsvMetric))?
     "Create a code to download the selected measurement.":"No readings for this measurement.");
   p4CsvRefresh();
@@ -66,11 +80,11 @@ static void p4CsvCreate(lv_event_t *){
   static session_csv::Snapshot snapshot;
   if(!p4SessionCsvBuildSnapshot(lv_dropdown_get_selected(p4CsvMetric),current.generation,millis(),key,snapshot)||
      !p4SessionCsvMailbox.publish(snapshot)){
-    p4CsvKey[0]=0;p4SetText(p4CsvCode,"");p4SetText(p4CsvStatus,"No snapshot ready. Try again.");return;
+    p4CsvKey[0]=0;p4CsvShowCode(nullptr);p4SetText(p4CsvStatus,"No snapshot ready. Try again.");return;
   }
   memcpy(p4CsvKey,snapshot.key,sizeof(p4CsvKey));p4CsvOwner=snapshot.owner;p4CsvCreated=snapshot.created;
   char summary[128];snprintf(summary,sizeof(summary),"%s (%s)  |  %u retained %s",snapshot.name,snapshot.unit,snapshot.count,snapshot.count==1?"row":"rows");
-  p4SetText(p4CsvSummary,summary);p4SetText(p4CsvCode,p4CsvKey);p4CsvRefresh();
+  p4SetText(p4CsvSummary,summary);p4CsvShowCode(p4CsvKey);p4CsvRefresh();
 }
 static lv_obj_t *p4CsvAction(lv_obj_t *parent,const char *text,int x,int y,int w,int h,lv_event_cb_t run){
   lv_obj_t *button=p4Panel(parent,x,y,w,h,0x185269);
@@ -80,7 +94,7 @@ static lv_obj_t *p4CsvAction(lv_obj_t *parent,const char *text,int x,int y,int w
   lv_obj_center(p4Label(button,text,0,0,&lv_font_montserrat_20,0xf1f7fc));return button;
 }
 static void p4CsvOpen(lv_event_t *){
-  if(p4Page!=0||!p4ChartsMode||p4Picker||lv_obj_has_state(p4CsvButton,LV_STATE_DISABLED))return;
+  if(p4Page!=P4_MORE||p4Driving()||p4Picker||lv_obj_has_state(p4CsvButton,LV_STATE_DISABLED))return;
   if(!p4CsvPage){
     p4CsvPage=p4Panel(lv_scr_act(),0,0,1024,600,0x081722);
     lv_obj_set_style_radius(p4CsvPage,0,0);lv_obj_add_flag(p4CsvPage,LV_OBJ_FLAG_CLICKABLE);
@@ -107,12 +121,17 @@ static void p4CsvOpen(lv_event_t *){
     lv_obj_add_event_cb(p4CsvMetric,p4CsvSelect,LV_EVENT_VALUE_CHANGED,nullptr);
     p4CsvMake=p4CsvAction(p4CsvPage,"Create code",496,120,200,54,p4CsvCreate);
     p4CsvSummary=p4Label(p4CsvPage,"",28,198,&lv_font_montserrat_20,0x77eee1);
-    p4Label(p4CsvPage,"On your phone, join the scanner's Wi-Fi network or the same Wi-Fi.\nOpen this address, enter the code and tap Download CSV.",28,254,&lv_font_montserrat_20,0xf1f7fc);
+    p4Label(p4CsvPage,"On your phone, join the scanner's Wi-Fi or the same\nnetwork. Scan the code, or open this address, enter\nthe code and tap Download CSV.",28,240,&lv_font_montserrat_20,0xf1f7fc);
     p4CsvAddress=p4Label(p4CsvPage,"Wi-Fi address unavailable",28,326,&lv_font_montserrat_24,0x77eee1);
     p4Label(p4CsvPage,"DOWNLOAD CODE",28,387,&lv_font_montserrat_14,0x9fb8ca);
     p4CsvCode=p4Label(p4CsvPage,"",28,414,&lv_font_montserrat_24,0xf1d585);
     p4CsvStatus=p4Label(p4CsvPage,"",28,470,&lv_font_montserrat_20,0xb4c9d7);
     p4Label(p4CsvPage,"Retained chart readings only. Not the full log.",28,534,&lv_font_montserrat_14,0x9fb8ca);
+    p4CsvQrLabel=p4Label(p4CsvPage,"SCAN TO DOWNLOAD",760,190,&lv_font_montserrat_14,0x9fb8ca);
+    p4CsvQr=lv_qrcode_create(p4CsvPage,220,lv_color_hex(0x000000),lv_color_hex(0xffffff));
+    lv_obj_set_pos(p4CsvQr,760,214);
+    lv_obj_set_style_border_color(p4CsvQr,lv_color_hex(0xffffff),0);lv_obj_set_style_border_width(p4CsvQr,8,0);
+    p4AlertShow(p4CsvQr,false);p4AlertShow(p4CsvQrLabel,false);
   }
   unsigned initial=0;
   while(initial+1<P4_METRICS&&!p4CsvHasMetric(initial))initial++;

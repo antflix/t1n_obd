@@ -32,7 +32,9 @@ static uint32_t p4AlertQueuedGeneration=0,p4AlertQueuedAt=0;
 static bool p4AlertQueueBusy=false;
 
 static const char *p4AlertTextOr(const char *s,const char *fallback) {return s&&*s?s:fallback;}
+// Hidden-flag writes invalidate even when unchanged; touch only real changes.
 static void p4AlertShow(lv_obj_t *o,bool show) {
+ if(!o||show!=lv_obj_has_flag(o,LV_OBJ_FLAG_HIDDEN))return;
  if(show)lv_obj_clear_flag(o,LV_OBJ_FLAG_HIDDEN);
  else lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN);
 }
@@ -135,25 +137,25 @@ static void p4AlertsBuild(lv_obj_t *parent,P4AlertAcknowledge acknowledge) {
  p4AlertAckCallback=acknowledge;p4AlertSelected=-1;p4AlertQueuedIndex=UINT8_MAX;
  for(uint8_t i=0;i<3;i++){
   auto &w=p4AlertWidgets[i];w.border=0;w.statusColor=0;
-  w.row=p4Panel(parent,0,i*70,972,64,0x132635);
-  lv_obj_add_flag(w.row,LV_OBJ_FLAG_CLICKABLE);
+  w.row=p4Panel(parent,0,i*76,992,68,0x132635);
+  lv_obj_add_flag(w.row,LV_OBJ_FLAG_CLICKABLE);p4PressFeedback(w.row);
   lv_obj_add_event_cb(w.row,p4AlertSelect,LV_EVENT_CLICKED,(void *)(uintptr_t)i);
-  w.label=p4Label(w.row,"Sensor",17,18,&lv_font_montserrat_20,0xeaf3f8);
-  lv_obj_set_width(w.label,325);lv_label_set_long_mode(w.label,LV_LABEL_LONG_DOT);
-  w.value=p4Label(w.row,"--",360,19,&lv_font_montserrat_20,0xeaf3f8);
-  lv_obj_set_width(w.value,320);lv_label_set_long_mode(w.value,LV_LABEL_LONG_DOT);
-  w.status=p4Label(w.row,"",683,23,&lv_font_montserrat_14,0x9ab2c5);
-  lv_obj_set_width(w.status,247);lv_label_set_long_mode(w.status,LV_LABEL_LONG_DOT);
+  w.label=p4Label(w.row,"Sensor",18,19,&lv_font_montserrat_24,0xeaf3f8);
+  lv_obj_set_width(w.label,350);lv_label_set_long_mode(w.label,LV_LABEL_LONG_DOT);
+  w.value=p4Label(w.row,"--",380,19,&lv_font_montserrat_24,0xeaf3f8);
+  lv_obj_set_width(w.value,300);lv_label_set_long_mode(w.value,LV_LABEL_LONG_DOT);
+  w.status=p4Label(w.row,"",690,22,&lv_font_montserrat_20,0x9ab2c5);
+  lv_obj_set_width(w.status,262);lv_label_set_long_mode(w.status,LV_LABEL_LONG_DOT);
   lv_obj_set_style_text_align(w.status,LV_TEXT_ALIGN_RIGHT,0);
-  p4Label(w.row,LV_SYMBOL_RIGHT,942,23,&lv_font_montserrat_14,0x91aebd);
+  p4Label(w.row,LV_SYMBOL_RIGHT,962,24,&lv_font_montserrat_14,0x91aebd);
  }
- lv_obj_t *detail=p4Panel(parent,0,215,972,122,0x101f2c);
- p4AlertDetailTitle=p4Label(detail,"Waiting for alert data",17,9,&lv_font_montserrat_20,0xeaf3f8);
- p4AlertDetailText=p4Label(detail,"",17,39,&lv_font_montserrat_14,0xeaf3f8);
- lv_obj_set_width(p4AlertDetailText,706);
- p4AlertDetailStatus=p4Label(detail,"",17,85,&lv_font_montserrat_14,0xa4bac8);
- lv_obj_set_width(p4AlertDetailStatus,706);
- p4AlertAck=lv_btn_create(detail);p4PressFeedback(p4AlertAck);lv_obj_set_pos(p4AlertAck,741,28);lv_obj_set_size(p4AlertAck,209,64);
+ lv_obj_t *detail=p4Panel(parent,0,234,992,150,0x101f2c);
+ p4AlertDetailTitle=p4Label(detail,"Waiting for alert data",18,12,&lv_font_montserrat_24,0xeaf3f8);
+ p4AlertDetailText=p4Label(detail,"",18,50,&lv_font_montserrat_20,0xeaf3f8);
+ lv_obj_set_width(p4AlertDetailText,700);
+ p4AlertDetailStatus=p4Label(detail,"",18,112,&lv_font_montserrat_20,0xa4bac8);
+ lv_obj_set_width(p4AlertDetailStatus,700);
+ p4AlertAck=lv_btn_create(detail);p4PressFeedback(p4AlertAck);lv_obj_set_pos(p4AlertAck,742,36);lv_obj_set_size(p4AlertAck,230,76);
  lv_obj_set_style_bg_color(p4AlertAck,lv_color_hex(0x7b3439),0);
  lv_obj_add_event_cb(p4AlertAck,p4AlertAcknowledge,LV_EVENT_CLICKED,nullptr);
  p4AlertAckText=p4Label(p4AlertAck,"ACKNOWLEDGE",0,0,&lv_font_montserrat_20,0xffffff);

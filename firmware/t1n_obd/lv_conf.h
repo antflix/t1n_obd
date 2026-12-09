@@ -50,7 +50,7 @@
 #if LV_MEM_CUSTOM == 0
     /*Size of the memory available for `lv_mem_alloc()` in bytes (>= 2kB)*/
     #if defined(CONFIG_IDF_TARGET_ESP32P4)
-        #define LV_MEM_SIZE (128U * 1024U)
+        #define LV_MEM_SIZE (256U * 1024U) /* PSRAM first; see p4_lvgl_memory.cpp */
     #else
         #define LV_MEM_SIZE (48U * 1024U)
     #endif
@@ -407,7 +407,7 @@
 /*Optionally declare custom fonts here.
  *You can use these fonts as default font too and they will be available globally.
  *E.g. #define LV_FONT_CUSTOM_DECLARE   LV_FONT_DECLARE(my_font_1) LV_FONT_DECLARE(my_font_2)*/
-#define LV_FONT_CUSTOM_DECLARE
+#define LV_FONT_CUSTOM_DECLARE LV_FONT_DECLARE(p4_font_dash_44) LV_FONT_DECLARE(p4_font_dash_72)
 
 /*Always set a default font*/
 #define LV_FONT_DEFAULT &lv_font_montserrat_14
@@ -671,7 +671,7 @@
 #define LV_USE_GIF 0
 
 /*QR code library*/
-#define LV_USE_QRCODE 0
+#define LV_USE_QRCODE 1
 
 /*FreeType library*/
 #define LV_USE_FREETYPE 0

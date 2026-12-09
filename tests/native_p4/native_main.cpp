@@ -1,0 +1,573 @@
+
+// Test body appended after the production dashboard source by prepare.py.
+static void render(const char *path){now+=100;lv_tick_inc(100);lv_refr_now(nullptr);FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n1024 600\n255\n");for(auto pixel:frame){uint32_t c=lv_color_to32(pixel);unsigned char rgb[]={uint8_t(c>>16),uint8_t(c>>8),uint8_t(c)};fwrite(rgb,1,3,f);}fclose(f);}
+static const char *text(lv_obj_t *label){return lv_label_get_text(label);}
+static bool hidden(lv_obj_t *o){return lv_obj_has_flag(o,LV_OBJ_FLAG_HIDDEN);}
+static uint32_t textColor(lv_obj_t *o){return lv_obj_get_style_text_color(o,0).full;}
+static uint32_t hex(uint32_t c){return lv_color_hex(c).full;}
+// Drive the real LVGL input pipeline with a horizontal drag.
+static void swipe(int fromX,int toX,int y){
+  lv_tick_inc(400);
+  nativePoint={lv_coord_t(fromX),lv_coord_t(y)};nativeTouch=true;lv_tick_inc(35);lv_timer_handler();
+  for(int i=1;i<=4;i++){nativePoint.x=lv_coord_t(fromX+(toX-fromX)*i/4);lv_tick_inc(35);lv_timer_handler();}
+  nativeTouch=false;lv_tick_inc(35);lv_timer_handler();
+}
+static void hold(int x,int y,uint32_t ms){
+  nativePoint={lv_coord_t(x),lv_coord_t(y)};nativeTouch=true;
+  for(uint32_t t=0;t<ms;t+=35){lv_tick_inc(35);lv_timer_handler();}
+  nativeTouch=false;lv_tick_inc(35);lv_timer_handler();
+}
+static void live(int i,float v){p4Snapshot.metric[i]={v,now,true};}
+int main(){if(getenv("P4_NATIVE_NO_UI_MEMORY")){assert(!p4DashboardBegin());assert(p4UiStage==-2&&!p4UiReady);puts("Dashboard memory exhaustion: no lv_init or crash PASS");return 0;}
+assert(p4DashboardBegin());assert(p4UiReady&&p4UiStage==3);
+now+=30;p4DashboardTick();assert(p4DisplayPerf.handler.count==1&&p4DisplayPerf.refresh.count>0);
+assert(p4DisplayPerf.lastRefreshPixels>0);
+assert(p4InputDriver.long_press_time==700&&p4Backlight==100&&!p4Night);
+assert(p4Page==P4_DRIVE&&!hidden(p4Pages[P4_DRIVE])&&lv_obj_has_state(p4Nav[P4_DRIVE],LV_STATE_CHECKED));
+assert(!strcmp(text(p4Status),"NO ECU LINK")&&!strcmp(text(p4Drive[0].value),"--")&&!strcmp(text(p4Drive[0].detail),"No ECU link"));
+render("/tmp/p4-test-drive-offline.ppm");
+{
+  // API snapshots can change generation without a visible disconnected frame.
+  p4Snapshot.connected=true;p4Snapshot.generation=31;p4Snapshot.admittedAt=now;
+  live(3,320);live(4,1400);live(6,330);live(7,1500);
+  p4UpdateUi();
+  assert(!strcmp(text(p4Status),"ECU LINK"));
+  assert(p4Choice[3]==3&&p4Choice[2]==4);
+  assert(strstr(text(p4Drive[3].detail),"TARGET 4786"));
+  assert(strstr(text(p4Drive[2].detail),"TARGET 21.8")&&!hidden(p4Drive[2].marker));
+  ++p4Snapshot.generation;now+=200;p4Snapshot.admittedAt=now-150;
+  p4Snapshot.metric[3].updated=now-100;p4Snapshot.metric[4].updated=now-80;
+  p4UpdateUi();
+  assert(!strstr(text(p4Drive[3].detail),"TARGET")&&hidden(p4Drive[3].marker));
+  // Newly sampled readings arrived between connection admission and the LVGL tick.
+  assert(!strcmp(text(p4Drive[3].value),"4641")&&!strcmp(text(p4Drive[3].unit),"psi"));
+  assert(isfinite(p4History[0][3])&&isnan(p4History[0][6]));
+  p4Snapshot.metric[6].updated=now;p4Snapshot.metric[7].updated=now;
+  p4UpdateUi();assert(strstr(text(p4Drive[3].detail),"TARGET"));
+  live(0,92);live(1,104);live(2,14.1f);live(16,1850);live(17,88);live(8,35);
+  p4UpdateUi();
+  assert(p4Running&&!strcmp(text(p4EngineState),"ENGINE RUNNING"));
+  assert(!strcmp(text(p4Drive[0].value),"198")&&!strcmp(text(p4Drive[0].unit),"F"));
+  assert(!hidden(p4Drive[0].zoneWarn)&&!hidden(p4Drive[0].zoneBad)&&hidden(p4Drive[2].marker)==false);
+  assert(lv_arc_get_value(p4Drive[0].arc)==p4ScalePos(0,197.6f));
+  assert(textColor(p4Drive[4].value)==hex(P4_DAY.ok)); // 14.1 V charging with engine running
+  render("/tmp/p4-test-drive.ppm");
+  const auto stable=fixtureFlushPixels;
+  p4UpdateUi();lv_refr_now(nullptr);
+  assert(fixtureFlushPixels==stable);
+  // One shared scale: the same limits color the web API and the dash.
+  live(0,110);p4UpdateUi();
+  assert(textColor(p4Drive[0].value)==hex(P4_DAY.warn)&&!strcmp(text(p4Drive[0].detail),"HIGH"));
+  assert(!strcmp(health::name(health::coolant(110)),"warn"));
+  live(0,118);p4UpdateUi();
+  assert(textColor(p4Drive[0].value)==hex(P4_DAY.bad)&&!strcmp(text(p4Drive[0].detail),"CRITICAL"));
+  assert(lv_obj_get_style_border_color(p4Drive[0].card,0).full==hex(P4_DAY.bad));
+  assert(p4PeakHigh[0]>244&&p4PeakHigh[0]<245);
+  live(0,92);p4UpdateUi();assert(strstr(text(p4Drive[0].detail),"MAX 244"));
+  // A dropout keeps the last value, dimmed, with its age.
+  const uint32_t measured=now;now+=30000;p4UpdateUi();
+  assert(!strcmp(text(p4Drive[0].value),"198")&&!strcmp(text(p4Drive[0].detail),"NO FRESH DATA  30 s"));
+  assert(!strcmp(text(p4Drive[2].detail),"STALE  30 s"));
+  assert(textColor(p4Drive[0].value)==hex(P4_DAY.dim)&&!p4Running);
+  render("/tmp/p4-test-drive-stale.ppm");
+  now=measured+600001;p4UpdateUi();assert(!strcmp(text(p4Drive[0].value),"--"));
+  assert(!strcmp(text(p4Drive[0].detail),"Not reported by ECU"));
+  // A new session never shows the previous session's values.
+  live(0,92);p4UpdateUi();now+=1000;
+  ++p4Snapshot.generation;p4Snapshot.admittedAt=now;p4UpdateUi();
+  assert(!strcmp(text(p4Drive[0].value),"--")&&!strcmp(text(p4Drive[0].detail),"Waiting for data"));
+  p4Snapshot={};p4UpdateUi();
+  puts("LVGL Drive: gauges, target bars, shared health colors, peaks, stale age, reconnect isolation and zero idle redraw PASS");
+}
+
+{
+  assert(hidden(p4Pages[P4_SENSORS]));
+  lv_event_send(p4Nav[P4_SENSORS],LV_EVENT_CLICKED,nullptr);
+  assert(p4Page==P4_SENSORS&&!hidden(p4Pages[P4_SENSORS])&&hidden(p4Pages[P4_DRIVE]));
+  p4Snapshot.connected=true;p4Snapshot.generation=50;p4Snapshot.admittedAt=now;
+  live(17,100.f);live(16,900.f);
+  const auto beforeRequests=queued;
+  for(unsigned page=0;page<P4_SENSOR_GROUPS;page++){
+    lv_event_send(p4SensorTabs[page],LV_EVENT_CLICKED,nullptr);
+    assert(lv_obj_has_state(p4SensorTabs[page],LV_STATE_CHECKED));
+    for(int i=0;i<6;i++)assert(strcmp(text(p4Sensor[i].title),p4Names[page*6+i])==0);
+  }
+  assert(!strcmp(text(p4Sensor[4].value),"900")&&!strcmp(text(p4Sensor[4].unit),"rpm"));
+  assert(!strcmp(text(p4Sensor[5].value),"62")&&!strcmp(text(p4Sensor[5].unit),"mph"));
+  now+=11000;live(17,100.f);live(16,900.f);p4UpdateUi();
+  assert(!strcmp(text(p4Sensor[0].detail),"Not reported by ECU"));
+  render("/tmp/p4-test-sensor-groups.ppm");
+  p4Snapshot.connected=false;p4UpdateUi();
+  assert(!strcmp(text(p4Sensor[5].value),"62")&&strstr(text(p4Sensor[5].detail),"NO FRESH DATA"));
+  assert(!strcmp(text(p4Sensor[0].detail),"No ECU link"));
+  // Swipes change group, then page; Tests is never reached by a swipe.
+  lv_event_send(p4SensorTabs[0],LV_EVENT_CLICKED,nullptr);
+  swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==1);
+  swipe(800,300,300);assert(p4SensorGroup==2&&!strcmp(text(p4Sensor[5].title),"Vehicle speed"));
+  swipe(300,800,300);assert(p4SensorGroup==1);
+  swipe(300,800,300);assert(p4SensorGroup==0);
+  swipe(300,800,300);assert(p4Page==P4_DRIVE&&!p4ChartOverlay&&!p4Picker);
+  swipe(800,300,300);assert(p4Page==P4_SENSORS);
+  swipe(800,300,300);swipe(800,300,300);swipe(800,300,300);assert(p4Page==P4_TRIP);
+  swipe(800,300,300);assert(p4Page==P4_ALERTS);
+  swipe(800,300,300);assert(p4Page==P4_MORE);
+  swipe(800,300,300);assert(p4Page==P4_MORE);
+  lv_event_send(p4Nav[P4_TESTS],LV_EVENT_CLICKED,nullptr);
+  swipe(300,800,300);assert(p4Page==P4_TESTS);
+  lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
+  assert(queued==beforeRequests&&!p4Picker);
+  p4Snapshot={};p4UpdateUi();
+  puts("LVGL Sensors: all 18 readings, unreported labels, stale dimming, swipe groups/pages and no commands PASS");
+}
+
+{
+  // Tap opens the trend; long press opens the picker; driving blocks the picker.
+  now+=11000;p4UpdateUi();assert(!p4Driving()); // The Sensors drive above set the movement lock.
+  lv_obj_update_layout(lv_scr_act());
+  lv_area_t card;lv_obj_get_coords(p4Drive[5].card,&card);
+  hold((card.x1+card.x2)/2,(card.y1+card.y2)/2,100);
+  assert(p4ChartOverlay&&p4ChartMetric==p4Choice[5]&&!p4Picker);
+  p4ChartDetailClose(nullptr);
+  hold((card.x1+card.x2)/2,(card.y1+card.y2)/2,900);
+  assert(p4Picker&&!p4ChartOverlay&&p4PickerSlot==5);
+  render("/tmp/p4-test-picker.ppm");
+  swipe(800,300,300);assert(p4Page==P4_DRIVE&&p4Picker);
+  const unsigned writes=nvsWrites;
+  lv_obj_t *list=lv_obj_get_child(lv_obj_get_child(p4Picker,0),2);
+  lv_obj_t *rail=nullptr;
+  for(uint32_t i=0;i<lv_obj_get_child_cnt(list);i++){lv_obj_t *item=lv_obj_get_child(list,i);if(!strcmp(text(lv_obj_get_child(item,0)),"Fuel quantity"))rail=item;}
+  assert(rail);lv_event_send(rail,LV_EVENT_CLICKED,nullptr);
+  assert(!p4Picker&&p4Choice[5]==15&&nvsWrites==writes+1&&nvs["drive"].size()==P4_DRIVE_SLOTS&&nvs["drive"][5]==15);
+  assert(!strcmp(text(p4Drive[5].title),"Fuel quantity"));
+  p4Snapshot.connected=true;p4Snapshot.generation=60;p4Snapshot.admittedAt=now;live(17,40);p4UpdateUi();
+  assert(p4Driving()&&!hidden(p4DriveLock));
+  hold((card.x1+card.x2)/2,(card.y1+card.y2)/2,900);
+  assert(!p4Picker&&!hidden(p4Toast)&&strstr(text(lv_obj_get_child(p4Toast,0)),"Stop the vehicle"));
+  if(p4ChartOverlay)p4ChartDetailClose(nullptr);
+  now+=3000;p4UpdateUi();assert(hidden(p4Toast));
+  p4Snapshot={};now+=11000;p4UpdateUi();assert(!p4Driving()&&hidden(p4DriveLock));
+  puts("LVGL Drive tiles: tap trend, long-press picker, NVS layout, swipe ignored under picker and driving lock PASS");
+}
+
+lv_obj_add_state(p4Nav[P4_TESTS],LV_STATE_PRESSED);
+assert(lv_obj_get_style_outline_width(p4Nav[P4_TESTS],LV_PART_MAIN)==3);
+assert(lv_obj_get_style_transform_width(p4Nav[P4_TESTS],LV_PART_MAIN)==0);
+assert(!queued);
+lv_obj_add_state(p4Nav[P4_TESTS],LV_STATE_DISABLED);
+assert(lv_obj_get_style_outline_opa(p4Nav[P4_TESTS],LV_PART_MAIN)==LV_OPA_TRANSP);
+lv_obj_clear_state(p4Nav[P4_TESTS], LV_STATE_PRESSED|LV_STATE_DISABLED);assert(t1n_lvgl_pool_location()==(getenv("P4_NATIVE_NO_PSRAM")?2:1));
+lv_event_send(p4Nav[P4_TESTS],LV_EVENT_CLICKED,nullptr);
+// The footer follows the page change immediately, not on the next 1 s tick.
+assert(!strcmp(text(p4Footer),"Finish setup, then tap Start Test.")&&!hidden(p4Pages[P4_TESTS]));
+render("/tmp/p4-test-catalog.ppm");
+unsigned option=0,needle=0,lcd=0,shifter=0,outputs=0;
+for(const auto &g:OP_GUIDES){
+ if(!g.enabled||(strcmp(g.kind,"Output test")&&g.id!=29))continue;
+ if(g.id==29)shifter=option;else ++outputs;
+ assert(p4TestIds[option]==g.id);
+ if(g.id==10)needle=option;
+ if(g.id==12)lcd=option;
+ lv_dropdown_set_selected(p4TestPicker,option++);
+ lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
+ assert(p4TestSelected==g.id&&!queued);
+ lv_obj_update_layout(p4TestContent);
+ assert(lv_obj_get_width(p4TestText)<lv_obj_get_width(p4TestContent));
+ assert(strstr(text(p4TestText),g.id==29?"READ SHIFTER VALUES":"WHAT TO EXPECT"));
+ assert(!strstr(text(p4TestText),"Stop"));
+ if(g.id==8){
+  assert(strstr(text(p4TestText),"Blower high"));
+  assert(strstr(text(p4TestText),"36.5"));
+  assert(lv_obj_get_height(p4TestText)<=lv_obj_get_content_height(p4TestContent));
+  render("/tmp/p4-test-tempmatik.ppm");
+ }
+}
+assert(outputs==17&&p4TestCount==option&&option==outputs+1&&lv_dropdown_get_option_cnt(p4TestPicker)==option);
+lv_dropdown_set_selected(p4TestPicker,0);lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
+lv_dropdown_open(p4TestPicker);render("/tmp/p4-test-tests-picker.ppm");lv_dropdown_close(p4TestPicker);
+p4UpdateUi();render("/tmp/p4-test-blower-ready.ppm");
+{
+  // Moving locks Tests unless a test is already running (it must stay stoppable).
+  p4Snapshot.connected=true;p4Snapshot.generation=70;p4Snapshot.admittedAt=now;live(17,60);p4UpdateUi();
+  assert(!hidden(p4TestLock));render("/tmp/p4-test-tests-locked.ppm");
+  view.pending=true;view.revision++;p4UpdateUi();assert(hidden(p4TestLock));
+  view.pending=false;view.revision++;p4Snapshot={};now+=11000;p4UpdateUi();assert(hidden(p4TestLock));
+}
+lv_dropdown_set_selected(p4TestPicker,needle);lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
+assert(!lv_obj_has_state(p4TestRun,LV_STATE_DISABLED));
+lv_event_send(p4TestRun,LV_EVENT_CLICKED,nullptr);
+lv_event_send(p4TestRun,LV_EVENT_CLICKED,nullptr);assert(queued==1&&lastAction==0&&lastId==10);
+view.id=10;view.pending=true;view.active=true;view.state=optest::State::Running;view.revision++;
+p4TestRefresh();assert(lv_obj_has_state(p4TestRun,LV_STATE_DISABLED));assert(hidden(p4TestRetry));render("/tmp/p4-test-pointer.ppm");
+view.state=optest::State::StopUnconfirmed;view.active=false;view.revision++;
+p4TestRefresh();assert(hidden(p4TestRun));assert(!hidden(p4TestRecover));
+render("/tmp/p4-test-recovery.ppm");
+lv_event_send(p4TestRecover,LV_EVENT_CLICKED,nullptr);assert(queued==2&&lastAction==3&&lastId==10);
+view.job=63;view.revision++;p4TestRefresh();
+lv_event_send(p4TestRetry,LV_EVENT_CLICKED,nullptr);
+assert(queued==3&&lastAction==1&&lastId==10&&lastJob==63);
+view.pending=false;view.state=optest::State::Recovered;view.revision++;p4TestRefresh();
+lv_dropdown_set_selected(p4TestPicker,lcd);lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
+view.id=12;view.pending=true;view.state=optest::State::Ready;view.revision++;p4TestRefresh();
+assert(!hidden(p4TestNext));
+lv_event_send(p4TestNext,LV_EVENT_CLICKED,nullptr);
+assert(queued==4&&lastAction==2&&lastId==12&&lastJob==63);
+view.pending=false;view.active=false;view.state=optest::State::Stopped;view.revision++;p4TestRefresh();
+lv_dropdown_set_selected(p4TestPicker,shifter);lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
+assert(queued==4&&p4TestSelected==29);
+assert(!strcmp(text(lv_obj_get_child(p4TestRun,0)),"Start Read"));
+assert(hidden(p4TestEndRead));
+lv_event_send(p4TestRun,LV_EVENT_CLICKED,nullptr);
+assert(queued==5&&lastAction==0&&lastId==29);
+view.id=29;view.job=64;view.pending=true;view.active=true;view.state=optest::State::Running;view.revision++;
+p4TestRefresh();
+assert(strstr(text(p4TestText),"Waiting for a fresh shifter reply"));
+view.fresh=true;view.hasSample=true;view.sample[0]=253;view.sample[1]=200;view.sample[2]=6;view.revision++;
+p4TestRefresh();
+assert(!hidden(p4TestEndRead));
+assert(hidden(p4TestRun));
+assert(strstr(text(p4TestText),"13.84 V")&&strstr(text(p4TestText),"253 (raw)"));
+assert(strstr(text(p4TestText),"Plus input: set"));
+p4UpdateUi();assert(strstr(text(p4Footer),"Read only"));
+render("/tmp/p4-test-shifter-read.ppm");
+view.fresh=false;p4TestRefresh(); // May expire without a new protocol revision.
+assert(strstr(text(p4TestText),"not live"));
+lv_event_send(p4TestEndRead,LV_EVENT_CLICKED,nullptr);
+lv_event_send(p4TestEndRead,LV_EVENT_CLICKED,nullptr);
+assert(queued==6&&lastAction==5&&lastId==29&&lastJob==64);
+view.pending=false;view.active=false;view.state=optest::State::Stopped;view.revision++;p4TestRefresh();
+assert(hidden(p4TestEndRead));
+lv_dropdown_set_selected(p4TestPicker,needle);lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
+assert(!strstr(text(p4TestText),"13.84 V")&&queued==6);
+puts("LVGL Shifter Values: browse sends nothing, literal reads, freshness expiry and read-only cancellation PASS");
+
+{
+ const auto requests=fixtureRequests;
+ fixtureView.settings.customMute=true;fixtureView.hardware=audible::HardwareStatus::Failed;
+ fixtureView.custom[0].active=true;
+ fixtureView.custom[1].active=true;fixtureView.custom[1].acknowledged=true;
+ p4UpdateUi();
+ assert(!hidden(p4AlertNavBadge)&&!strcmp(text(p4AlertNavCount),"1"));
+ assert(!hidden(p4AlertChip)&&strstr(text(p4AlertChipText),"1 ALERT"));
+ assert(lv_obj_get_style_bg_color(p4AlertNavBadge,0).full==hex(P4_DAY.warn));
+ assert(!lv_obj_has_flag(p4AlertNavBadge,LV_OBJ_FLAG_CLICKABLE));
+ assert(!strcmp(text(p4MuteText),LV_SYMBOL_MUTE));
+ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
+ p4UpdateUi();render("/tmp/p4-test-custom-alert-badge.ppm");
+ assert(!hidden(p4AlertNavBadge)&&fixtureRequests==requests&&hidden(p4Takeover));
+ lv_event_send(p4AlertChip,LV_EVENT_CLICKED,nullptr);assert(p4Page==P4_ALERTS);
+ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
+ p4AlertsShared.count=1;p4AlertsShared.rows[0].active=true;
+ p4UpdateUi();assert(!strcmp(text(p4AlertNavCount),"2"));
+ assert(lv_obj_get_style_bg_color(p4AlertNavBadge,0).full==hex(P4_DAY.bad));
+ assert(hidden(p4Takeover)); // No generation: not a confirmed episode.
+ fixtureView.custom[0].acknowledged=true;p4UpdateUi();
+ assert(!strcmp(text(p4AlertNavCount),"1"));
+ p4AlertsShared={};fixtureView=audible::View{};p4UpdateUi();
+ assert(hidden(p4AlertNavBadge)&&hidden(p4AlertChip)&&fixtureRequests==requests);
+ puts("LVGL alert badge and status chip: muted custom alerts, critical priority, acknowledgement and no audio side effects PASS");
+}
+p4AlertsShared.count=3;
+P4AlertRow &alert=p4AlertsShared.rows[0];
+alert.id="coolant";alert.label="Coolant temperature";alert.unit="C";alert.action="Stop safely and let the engine cool.";
+alert.high=115;alert.low=-INFINITY;alert.value=118;alert.active=true;alert.fresh=true;alert.hasSample=true;alert.generation=13;
+P4AlertRow &oil=p4AlertsShared.rows[1];
+oil.id="oilTemp";oil.label="Engine oil temperature";oil.unit="C";oil.high=130;oil.low=-INFINITY;
+P4AlertRow &battery=p4AlertsShared.rows[2];
+battery.id="battery";battery.label="Charging voltage";battery.unit="V";battery.high=15.2; battery.low=12.5;
+battery.value=14.1;battery.hasSample=true;battery.fresh=true;
+p4TestSelected=10;view.pending=false;view.revision++;
+{
+  // A new unacknowledged critical episode takes over the whole screen.
+  p4UpdateUi();
+  assert(!hidden(p4Takeover)&&p4TakeoverRow==0&&!strcmp(text(p4TakeoverValue),"244")&&!strcmp(text(p4TakeoverUnit),"F"));
+  assert(!strcmp(text(p4TakeoverTitle),"Coolant temperature")&&strstr(text(p4TakeoverLimit),"Alert above 239 F"));
+  render("/tmp/p4-test-takeover.ppm");
+  swipe(800,300,300);assert(p4Page==P4_DRIVE);
+  lv_event_send(p4TakeoverAck,LV_EVENT_CLICKED,nullptr);
+  assert(p4AlertAckRequest.id&&!strcmp(p4AlertAckRequest.id,"coolant")&&p4AlertAckRequest.generation==13);
+  p4UpdateUi();assert(hidden(p4Takeover)); // Queued: hidden while the scanner applies it.
+  p4AlertAckRequest={};
+  lv_tick_inc(3100);p4UpdateUi();assert(!hidden(p4Takeover)); // Not applied: it comes back.
+  lv_event_send(lv_obj_get_child(p4Takeover,lv_obj_get_child_cnt(p4Takeover)-1),LV_EVENT_CLICKED,nullptr);
+  assert(hidden(p4Takeover)&&p4Page==P4_ALERTS&&p4AlertSelected==0);
+  alert.generation=14;p4UpdateUi();assert(!hidden(p4Takeover)); // A new episode shows again.
+  p4TakeoverView(nullptr);assert(hidden(p4Takeover));
+  puts("LVGL critical takeover: episode identity, acknowledge queue, retry after no effect, and view alerts PASS");
+}
+alert.generation=13;p4TakeoverDismissed[0]=13;
+lv_event_send(p4Nav[P4_ALERTS],LV_EVENT_CLICKED,nullptr);
+assert(p4Page==P4_ALERTS&&!hidden(p4Pages[P4_ALERTS]));
+p4UpdateUi();render("/tmp/p4-test-alerts.ppm");
+assert(p4AlertQueueAck(alert.id,13)&&!p4AlertQueueAck(alert.id,14));
+assert(p4AlertAckRequest.generation==13&&p4AlertsShared.rows[0].active);
+p4AlertAckRequest={};
+assert(!hidden(p4SoundButton));
+fixtureView.hardware=audible::HardwareStatus::Ready;fixtureView.settings.volume=40;fixtureView.settings.rules[0].debounceMs=3751;
+const int operatorCount=queued;
+lv_event_send(p4SoundButton,LV_EVENT_CLICKED,nullptr);assert(p4SoundOverlay&&p4SoundModal);
+lv_obj_update_layout(lv_scr_act());assert(lv_obj_get_width(p4SoundOverlay)==1024&&lv_obj_get_height(p4SoundOverlay)==600);
+assert(lv_obj_has_flag(p4SoundOverlay,LV_OBJ_FLAG_CLICKABLE));
+assert(!lv_obj_has_state(p4SoundPreview,LV_STATE_DISABLED));
+assert(lv_slider_get_max_value(p4SoundVolume)==100&&lv_slider_get_value(p4SoundVolume)==40);
+lv_slider_set_value(p4SoundVolume,100,LV_ANIM_OFF);p4SoundVolumeChanged(nullptr);
+lv_event_send(p4SoundPreview,LV_EVENT_CLICKED,nullptr);
+assert(fixtureRequests==1&&fixtureRequest.command==audible::Command::Preview);
+p4SoundSave(nullptr);assert(fixtureRequests==2&&fixtureRequest.command==audible::Command::Save&&fixtureRequest.settings.volume==100);
+assert(fixtureRequest.settings.rules[0].debounceMs==3751);
+lv_event_send(lv_obj_get_child(p4SoundModal,3),LV_EVENT_CLICKED,nullptr);
+assert(!hidden(p4SoundContent[1]));
+char selectedDelay[48];lv_dropdown_get_selected_str(p4SoundDebounce,selectedDelay,sizeof(selectedDelay));
+assert(strcmp(selectedDelay,"3.751 seconds (saved)")==0);
+render("/tmp/p4-test-custom-delay.ppm");
+lv_dropdown_open(p4SoundDebounce);
+render("/tmp/p4-test-custom-delay-open.ppm");
+lv_dropdown_close(p4SoundDebounce);
+lv_dropdown_set_selected(p4SoundDirection,1);
+lv_obj_add_state(p4SoundRuleEnabled,LV_STATE_CHECKED);
+lv_dropdown_set_selected(p4SoundDebounce,1);
+lv_dropdown_set_selected(p4SoundSensor,(uint16_t)audible::Sensor::Battery);
+lv_event_send(p4SoundSensor,LV_EVENT_VALUE_CHANGED,nullptr);
+assert(lv_dropdown_get_selected(p4SoundDirection)==1);
+assert(lv_obj_has_state(p4SoundRuleEnabled,LV_STATE_CHECKED));
+assert(lv_dropdown_get_selected(p4SoundDebounce)==1);
+assert(p4SoundThresholdValue==16&&!strcmp(text(p4SoundThreshold),"16 V")&&!strcmp(text(p4SoundHysteresis),"0.3 V"));
+p4SoundSave(nullptr);
+assert(fixtureRequests==3&&fixtureRequest.settings.rules[0].debounceMs==5000&&fixtureRequest.settings.rules[0].sensor==audible::Sensor::Battery);
+assert(strstr(text(p4SoundMessage),"Applying"));
+p4AudibleRefresh();
+assert(strstr(text(p4SoundMessage),"Applying"));
+++fixtureView.response;snprintf(fixtureView.message,sizeof(fixtureView.message),"Request handled.");
+p4AudibleRefresh();
+assert(strcmp(text(p4SoundMessage),"Request handled.")==0);
+{
+  // Steppers: tap steps once, holding repeats, range is clamped, and the
+  // direction constraint is still enforced on Save.
+  lv_obj_t *thresholdPlus=lv_obj_get_child(p4SoundContent[1],lv_obj_get_index(p4SoundThreshold)-1);
+  lv_obj_t *thresholdMinus=lv_obj_get_child(p4SoundContent[1],lv_obj_get_index(p4SoundThreshold)-2);
+  lv_event_send(thresholdPlus,LV_EVENT_SHORT_CLICKED,nullptr);assert(!strcmp(text(p4SoundThreshold),"16.1 V"));
+  lv_event_send(thresholdMinus,LV_EVENT_SHORT_CLICKED,nullptr);assert(p4SoundThresholdValue==16);
+  p4SoundThresholdValue=31.9;
+  for(int i=0;i<5;i++)lv_event_send(thresholdPlus,LV_EVENT_LONG_PRESSED_REPEAT,nullptr);
+  assert(p4SoundThresholdValue==32&&!strcmp(text(p4SoundThreshold),"32 V"));
+  lv_event_send(lv_obj_get_child(p4SoundModal,2),LV_EVENT_CLICKED,nullptr);
+  p4SoundSave(nullptr);
+  assert(fixtureRequests==3&&!hidden(p4SoundContent[1]));
+  p4AudibleRefresh();p4AudibleRefresh();
+  assert(strstr(text(p4SoundMessage),"Invalid rule"));
+  render("/tmp/p4-test-sound-validation.ppm");
+  for(int i=0;i<3;i++)lv_event_send(thresholdMinus,LV_EVENT_SHORT_CLICKED,nullptr);
+  assert(!strcmp(text(p4SoundThreshold),"31.7 V"));
+  p4SoundSave(nullptr);
+  assert(fixtureRequests==4&&fixtureRequest.settings.rules[0].threshold==31.7);
+  lv_obj_t *marginMinus=lv_obj_get_child(p4SoundContent[1],lv_obj_get_index(p4SoundHysteresis)-2);
+  for(int i=0;i<10;i++)lv_event_send(marginMinus,LV_EVENT_SHORT_CLICKED,nullptr);
+  assert(p4SoundHysteresisValue==0.1);
+}
+render("/tmp/p4-test-sound.ppm");
+fixtureView.hardware=audible::HardwareStatus::Failed;p4AudibleRefresh();
+assert(lv_obj_has_state(p4SoundPreview,LV_STATE_DISABLED));
+assert(strstr(text(p4SoundHardware),"Visual alerts still work"));
+fixtureView.hardware=audible::HardwareStatus::Ready;p4AudibleRefresh();assert(!lv_obj_has_state(p4SoundPreview,LV_STATE_DISABLED));
+{
+  // While moving, rules and Save are locked; active alerts stay reachable.
+  p4Snapshot.connected=true;p4Snapshot.generation=80;p4Snapshot.admittedAt=now;live(17,60);p4UpdateUi();
+  p4AudibleRefresh();
+  assert(lv_obj_has_state(p4SoundRulesTab,LV_STATE_DISABLED)&&lv_obj_has_state(p4SoundSaveButton,LV_STATE_DISABLED));
+  assert(hidden(p4SoundContent[1])&&!hidden(p4SoundContent[2]));
+  const auto before=fixtureRequests;p4SoundSave(nullptr);assert(fixtureRequests==before);
+  p4Snapshot={};now+=11000;p4UpdateUi();p4AudibleRefresh();
+  assert(!lv_obj_has_state(p4SoundSaveButton,LV_STATE_DISABLED));
+}
+assert(p4AlertsShared.rows[0].active&&queued==operatorCount);
+p4SoundClose(nullptr);assert(!p4SoundOverlay&&!p4SoundModal);
+lv_mem_monitor_t sm;lv_mem_monitor(&sm);const size_t soundFree=sm.free_size;
+for(int i=0;i<30;++i){p4SoundOpen(nullptr);p4SoundClose(nullptr);}
+lv_mem_monitor(&sm);assert(sm.free_size+1000>=soundFree);
+puts("LVGL native: sound entry, full-scale controls, stepper rule editing, driving lock, shared delay round-trip, simulated failure recovery, and critical visual alert unchanged PASS");
+p4AlertsShared={};p4UpdateUi();
+
+{
+ const char key[]="0123456789abcdef0123456789abcdef";
+ session_csv::Snapshot snap;
+ assert(!p4SessionCsvBuildSnapshot(0,1,0,key,snap));
+ const uint32_t start=UINT32_MAX-10000;
+ P4Snapshot p{};p.connected=true;p.generation=1;p.admittedAt=start;
+ p4Capture(p,start);assert(!p4SessionCsvBuildSnapshot(0,1,start,key,snap));
+ for(uint32_t i=1;i<=96;i++){
+   auto at=start+5000*i+3*i;
+   p.metric[0]={i==2?0.0f:float(i),at,(i&1)==0};p4Capture(p,at);
+ }
+ assert(p4SessionCsvBuildSnapshot(0,1,start+500300,key,snap));
+ assert(snap.count==49&&snap.elapsed[0]==0&&snap.elapsed[1]==10006&&snap.elapsed[48]==480288);
+ assert(isnan(snap.value[0])&&snap.value[1]==32.f&&!strcmp(snap.unit,"F")&&!strcmp(snap.name,"Coolant"));
+ assert(!p4SessionCsvBuildSnapshot(1,1,start+500300,key,snap));
+ assert(!p4SessionCsvBuildSnapshot(-1,1,start+500300,key,snap));
+ p.connected=false;p4Capture(p,start+505000);
+ assert(p4SessionCsvBuildSnapshot(0,1,start+505000,key,snap)&&snap.count==49);
+ p.connected=true;p.metric[0].valid=false;p.generation=2;p.admittedAt=start+510000;p4Capture(p,start+510000);
+ assert(!p4SessionCsvBuildSnapshot(0,2,start+510000,key,snap)&&snap.count==1);
+ p.generation=3;p.admittedAt=start+511000;p.metric[0]={0.0f,start+511000,true};p4Capture(p,start+511000);
+ assert(!p4SessionCsvBuildSnapshot(0,2,start+511000,key,snap));
+ assert(p4SessionCsvBuildSnapshot(0,3,start+511000,key,snap)&&snap.count==1&&snap.elapsed[0]==0);
+ puts("Session CSV snapshot: retained timestamps and thinning, wrap, gaps, displayed units and fresh session boundary PASS");
+}
+
+{
+  char url[160];
+  assert(p4CsvQrUrl("http://192.0.2.23/session","0123456789abcdef0123456789abcdef",url,sizeof(url)));
+  assert(!strcmp(url,"http://192.0.2.23/api/session.csv?code=0123456789abcdef0123456789abcdef"));
+  assert(!p4CsvQrUrl("http://192.0.2.23/","0123",url,sizeof(url))&&!p4CsvQrUrl("/session","0123",url,sizeof(url)));
+  p4Snapshot={};p4Snapshot.connected=true;p4Snapshot.generation=4;p4Snapshot.admittedAt=now;
+  live(2,12.9f);
+  p4UpdateUi();
+  const int before=queued;
+  lv_event_send(p4Nav[P4_MORE],LV_EVENT_CLICKED,nullptr);
+  assert(p4Page==P4_MORE&&!hidden(p4CsvButton)&&!lv_obj_has_state(p4CsvButton,LV_STATE_DISABLED));
+  render("/tmp/p4-test-more.ppm");
+  assert(p4SessionCsvMailbox.setAddress("http://192.0.2.23/session"));
+  lv_event_send(p4CsvButton,LV_EVENT_CLICKED,nullptr);
+  assert(!hidden(p4CsvPage)&&lv_obj_has_flag(p4CsvPage,LV_OBJ_FLAG_CLICKABLE));
+  assert(lv_dropdown_get_option_cnt(p4CsvMetric)==P4_METRICS&&lv_dropdown_get_selected(p4CsvMetric)==2);
+  assert(csvKeys==0&&!p4CsvKey[0]&&hidden(p4CsvAlarm)&&hidden(p4CsvQr));
+  lv_dropdown_set_selected(p4CsvMetric,0);lv_event_send(p4CsvMetric,LV_EVENT_VALUE_CHANGED,nullptr);
+  assert(lv_obj_has_state(p4CsvMake,LV_STATE_DISABLED));lv_event_send(p4CsvMake,LV_EVENT_CLICKED,nullptr);assert(csvKeys==0);
+  lv_dropdown_set_selected(p4CsvMetric,2);lv_event_send(p4CsvMetric,LV_EVENT_VALUE_CHANGED,nullptr);
+  assert(!lv_obj_has_state(p4CsvMake,LV_STATE_DISABLED));
+  lv_event_send(p4CsvMake,LV_EVENT_CLICKED,nullptr);
+  assert(csvKeys==1&&strlen(p4CsvKey)==32&&!strcmp(text(p4CsvAddress),"http://192.0.2.23/session"));
+  assert(!hidden(p4CsvQr)&&!hidden(p4CsvQrLabel));
+  session_csv::Snapshot exported;
+  assert(p4SessionCsvMailbox.read(p4CsvKey,4,now,&exported)==session_csv::Access::Ready);
+  assert(exported.count==1&&exported.value[0]==12.9f&&!strcmp(exported.name,"Battery")&&!strcmp(exported.unit,"V"));
+  char csvLine[session_csv::lineCapacity];assert(session_csv::line(exported,1,csvLine,sizeof(csvLine)));
+  assert(strstr(csvLine,"Battery"));
+  render("/tmp/p4-test-session-csv.ppm");
+  now+=session_csv::lifetimeMs;p4CsvRefresh();assert(!p4CsvKey[0]&&!strlen(text(p4CsvCode))&&hidden(p4CsvQr));
+  lv_event_send(p4CsvMake,LV_EVENT_CLICKED,nullptr);assert(p4CsvKey[0]);
+  p4Snapshot.generation=5;p4CsvRefresh();
+  assert(!p4CsvKey[0]&&lv_obj_has_state(p4CsvMake,LV_STATE_DISABLED));
+  lv_event_send(p4CsvClose,LV_EVENT_CLICKED,nullptr);assert(hidden(p4CsvPage)&&queued==before);
+  p4Snapshot.generation=4;
+  // Export and saved history are parked tasks.
+  live(17,50);p4UpdateUi();
+  assert(lv_obj_has_state(p4CsvButton,LV_STATE_DISABLED)&&lv_obj_has_state(p4SavedOpen,LV_STATE_DISABLED)&&!hidden(p4ToolLock));
+  p4CsvOpen(nullptr);p4MakeSavedPage(nullptr);assert(hidden(p4CsvPage)&&!p4SavedPage);
+  render("/tmp/p4-test-more-locked.ppm");
+  p4Snapshot.metric[17].valid=false;now+=11000;p4UpdateUi();
+  assert(!lv_obj_has_state(p4SavedOpen,LV_STATE_DISABLED));
+  puts("LVGL session CSV: More entry, QR link, metric selection, no-data buttons, genuine snapshot serialization, expiry, reconnect and driving lock PASS");
+  lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
+  assert(p4Choice[0]==0);
+  now+=15000;live(0,82.f);p4UpdateUi();
+  now+=5000;live(0,88.f);p4UpdateUi();
+  now+=30000;p4Snapshot.metric[0].valid=false;p4UpdateUi();
+  now+=5000;live(0,93.f);p4UpdateUi();
+  lv_event_send(p4Drive[0].card,LV_EVENT_SHORT_CLICKED,nullptr);
+  assert(p4ChartOverlay&&p4ChartMetric==0);
+  const int last=p4HistoryCount-1;
+  assert(p4ChartPick==last);
+  auto *x=lv_chart_get_x_array(p4ChartDetail,p4ChartDetailSeries);
+  auto *y=lv_chart_get_y_array(p4ChartDetail,p4ChartDetailSeries);
+  assert(x[0]==0&&x[last]==1000&&y[last]==970);
+  assert(!strcmp(text(p4ChartReading),"199 F"));
+  render("/tmp/p4-test-chart-detail.ppm");
+  lv_event_send(p4ChartClose,LV_EVENT_CLICKED,nullptr);
+  assert(!p4ChartOverlay&&queued==before);
+  lv_mem_monitor_t chartMem;lv_mem_monitor(&chartMem);const size_t chartFree=chartMem.free_size;
+  for(int i=0;i<30;i++){p4ChartDetailOpen(0);p4ChartDetailClose(nullptr);}
+  lv_mem_monitor(&chartMem);assert(chartMem.free_size+1000>=chartFree);
+  puts("LVGL XY session chart: opened from a Drive tile tap, stable repeated opens PASS");
+}
+
+lv_event_send(p4Nav[P4_MORE],LV_EVENT_CLICKED,nullptr);
+assert(!lv_obj_has_state(p4SavedOpen,LV_STATE_DISABLED));
+lv_event_send(p4SavedOpen,LV_EVENT_CLICKED,nullptr);
+assert(p4SavedPage&&hidden(p4SavedAlarm));p4SavedTick();assert(p4SavedToken&&p4HistoryBridge.selected==p4Choice[0]);
+assert(!strcmp(text(p4SavedMessage),"Reading microSD…"));
+p4HistoryBridge.ready=true;p4SavedTick();assert(p4SavedView.count==3);
+assert(p4SavedAxes.width==1001&&p4SavedAxes.low>150&&p4SavedAxes.high>190);
+assert(lv_chart_get_type(p4SavedChart)==LV_CHART_TYPE_SCATTER);
+assert(lv_chart_get_point_count(p4SavedChart)==3);
+auto *xs=lv_chart_get_x_array(p4SavedChart,p4SavedAverage);
+assert(xs[0]==83&&xs[1]==278&&xs[2]==917);
+assert(!hidden(p4SavedChart));
+render("/tmp/p4-test-saved-integrated.ppm");
+lv_dropdown_set_selected(p4SavedMetric,16);lv_event_send(p4SavedMetric,LV_EVENT_VALUE_CHANGED,nullptr);p4SavedTick();
+assert(p4SavedView.count==0&&p4HistoryBridge.selected==16&&hidden(p4SavedChart));
+p4HistoryBridge.state=P4SavedTrendJob::State::Unavailable;
+p4HistoryBridge.ready=true;p4SavedTick();assert(strstr(text(p4SavedMessage),"No microSD"));
+p4SavedBack(nullptr);p4SavedTick();assert(!p4SavedPage&&p4HistoryBridge.cancels==1);
+lv_mem_monitor_t histMem;lv_mem_monitor(&histMem);auto histFree=histMem.free_size;
+for(int i=0;i<30;i++){p4MakeSavedPage(nullptr);p4SavedBack(nullptr);p4SavedTick();}
+lv_mem_monitor(&histMem);assert(histMem.free_size+1000>=histFree);
+puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and bounded reopen PASS");
+
+{
+  // More: brightness per mode, night palette, quick mute and volume.
+  const unsigned writes=nvsWrites;
+  lv_obj_t *left=lv_obj_get_child(p4Pages[P4_MORE],0);
+  lv_obj_t *brightMinus=lv_obj_get_child(left,lv_obj_get_index(p4BrightValue)-1);
+  lv_obj_t *brightPlus=lv_obj_get_child(left,lv_obj_get_index(p4BrightValue)+1);
+  for(int i=0;i<10;i++)lv_event_send(brightMinus,LV_EVENT_CLICKED,nullptr);
+  assert(p4DayBright==30&&p4Backlight==30&&!strcmp(text(p4BrightValue),"30%")&&nvs["bright"][0]==30);
+  lv_event_send(brightPlus,LV_EVENT_CLICKED,nullptr);assert(p4Backlight==40);
+  lv_event_send(p4NightButton,LV_EVENT_CLICKED,nullptr);
+  assert(p4Night&&p4Backlight==40&&nvs["night"][0]==1&&!strcmp(text(p4BrightLabel),"Brightness (night)"));
+  assert(!strcmp(text(p4NightText),"DAY"));
+  assert(lv_obj_get_style_bg_color(lv_scr_act(),0).full==hex(P4_NIGHT.screen));
+  assert(lv_obj_get_style_bg_color(p4Drive[0].card,0).full==hex(P4_NIGHT.card));
+  lv_event_send(brightPlus,LV_EVENT_CLICKED,nullptr);assert(p4NightBright==50&&p4Backlight==50&&p4DayBright==40);
+  assert(nvsWrites>writes);
+  render("/tmp/p4-test-more-night.ppm");
+  lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
+  p4Snapshot={};p4Snapshot.connected=true;p4Snapshot.generation=90;p4Snapshot.admittedAt=now;
+  live(0,92);live(1,104);live(2,14.1f);live(3,320);live(4,1400);live(6,330);live(7,1500);live(16,1850);live(17,0);live(8,35);
+  p4UpdateUi();assert(textColor(p4Drive[0].value)==hex(P4_NIGHT.text));
+  render("/tmp/p4-test-drive-night.ppm");
+  lv_event_send(p4NightButton,LV_EVENT_CLICKED,nullptr);assert(!p4Night&&p4Backlight==40);
+  assert(lv_obj_get_style_bg_color(lv_scr_act(),0).full==hex(P4_DAY.screen));
+  const auto requests=fixtureRequests;
+  fixtureView=audible::View{};fixtureView.settings.volume=40;fixtureView.revision=7;
+  lv_event_send(p4MuteButton,LV_EVENT_CLICKED,nullptr);
+  assert(fixtureRequests==requests+1&&fixtureRequest.command==audible::Command::Save&&fixtureRequest.settings.customMute&&fixtureRequest.revision==7);
+  assert(strstr(text(lv_obj_get_child(p4Toast,0)),"Critical siren stays on"));
+  lv_event_send(p4Nav[P4_MORE],LV_EVENT_CLICKED,nullptr);
+  lv_obj_t *volumePlus=lv_obj_get_child(left,lv_obj_get_index(p4VolumeValue)+1);
+  lv_event_send(volumePlus,LV_EVENT_CLICKED,nullptr);
+  assert(fixtureRequests==requests+2&&fixtureRequest.settings.volume==50&&!fixtureRequest.settings.customMute);
+  // Layout reset needs a second tap.
+  p4Choice[0]=9;lv_event_send(p4LayoutReset,LV_EVENT_CLICKED,nullptr);assert(p4Choice[0]==9);
+  assert(!strcmp(text(lv_obj_get_child(p4LayoutReset,0)),"Tap again to reset layout"));
+  lv_event_send(p4LayoutReset,LV_EVENT_CLICKED,nullptr);assert(p4Choice[0]==0&&nvs["drive"][0]==0);
+  p4Snapshot={};now+=3000;p4UpdateUi();
+  puts("LVGL More: day/night brightness, night palette, NVS, quick mute, volume and two-tap layout reset PASS");
+}
+
+{
+  // Trip: integrates consecutive fresh speed samples; gaps are never bridged.
+  P4Trip trip;trip.reset(0);
+  for(uint32_t t=1000;t<=61000;t+=1000)trip.speed(100,t);
+  assert(fabs(trip.meters-100/3.6*60)<0.01&&trip.movingMs==60000);
+  trip.speed(100,70000);assert(fabs(trip.meters-100/3.6*60)<0.01);
+  trip.gap();trip.speed(100,71000);trip.speed(100,71000);assert(fabs(trip.meters-100/3.6*60)<0.01);
+  trip.speed(2,72000);assert(trip.movingMs==61000);
+  trip.sample(0,190);trip.sample(0,230);trip.sample(0,200);assert(trip.high[0]==230&&trip.low[0]==190);
+  lv_event_send(p4Nav[P4_TRIP],LV_EVENT_CLICKED,nullptr);assert(p4Page==P4_TRIP);
+  p4Trip.reset(now);
+  p4Snapshot={};p4Snapshot.connected=true;p4Snapshot.generation=95;p4Snapshot.admittedAt=now;
+  for(int i=0;i<120;i++){now+=1000;live(17,96.56f);live(0,88+i/20.f);live(16,2100);p4UpdateUi();}
+  assert(!strcmp(text(p4TripValue[0]),"2.0")&&!strcmp(text(p4TripValue[1]),"0:01:59"));
+  assert(!strcmp(text(p4TripValue[2]),"60")&&strstr(text(p4TripPeak[8]),"60 mph")&&strstr(text(p4TripPeak[7]),"2100 rpm"));
+  render("/tmp/p4-test-trip.ppm");
+  // Reconnect keeps the trip; reset takes two taps.
+  ++p4Snapshot.generation;p4Snapshot.admittedAt=now;p4UpdateUi();
+  assert(!strcmp(text(p4TripValue[0]),"2.0"));
+  lv_event_send(p4TripReset,LV_EVENT_CLICKED,nullptr);assert(p4Trip.meters>0&&strstr(text(lv_obj_get_child(p4TripReset,0)),"Tap again"));
+  lv_event_send(p4TripReset,LV_EVENT_CLICKED,nullptr);assert(p4Trip.meters==0&&!strcmp(text(p4TripValue[0]),"0.0"));
+  p4Snapshot={};now+=11000;p4UpdateUi();
+  puts("LVGL Trip: distance from fresh speed only, moving time, peaks, reconnect survival and two-tap reset PASS");
+}
+lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
+
+lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %u runnable Tests options, no browse commands, one-shot and recovery UI PASS; arena %zu / %zu bytes (max %zu)\n",p4TestCount,memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);
+size_t before=memory.free_size;for(int round=0;round<50;round++)for(const auto &g:OP_GUIDES){p4TestSelected=g.id;p4TestRevision=UINT32_MAX;p4TestRefresh();}lv_mem_monitor(&memory);assert(memory.free_size+5000>before);return 0;}

@@ -7,9 +7,10 @@ static lv_obj_t *p4SavedOpen,*p4SavedPage,*p4SavedMetric,*p4SavedRange,*p4SavedP
 static lv_obj_t *p4SavedChart,*p4SavedAlarm;
 static lv_chart_series_t *p4SavedAverage;
 static lv_coord_t p4SavedX[HISTORY_QUERY_LIMIT],p4SavedY[HISTORY_QUERY_LIMIT];
+// Lives on the More page; browsing saved history is a parked task.
 static void p4SavedAvailability(){
-  if(p4Page==0&&p4ChartsMode)lv_obj_clear_flag(p4SavedOpen,LV_OBJ_FLAG_HIDDEN);
-  else lv_obj_add_flag(p4SavedOpen,LV_OBJ_FLAG_HIDDEN);
+  if(!p4Driving())lv_obj_clear_state(p4SavedOpen,LV_STATE_DISABLED);
+  else lv_obj_add_state(p4SavedOpen,LV_STATE_DISABLED);
 }
 static p4_saved_trend::Mark p4SavedMarks[HISTORY_QUERY_LIMIT];
 static constexpr lv_coord_t P4_SAVED_SCALE=1000;
@@ -117,7 +118,7 @@ static void p4SavedBack(lv_event_t *){
   if(p4SavedPage){lv_obj_del(p4SavedPage);p4SavedPage=nullptr;}
 }
 static void p4MakeSavedPage(lv_event_t *){
-  if(p4SavedPage||p4ChartOverlay||p4Page!=0||!p4ChartsMode)return;
+  if(p4SavedPage||p4ChartOverlay||p4Page!=P4_MORE||p4Driving())return;
   p4SavedPage=p4Panel(lv_scr_act(),0,0,1024,600,0x0a1421);
   lv_obj_set_style_radius(p4SavedPage,0,0);
   lv_obj_add_flag(p4SavedPage,LV_OBJ_FLAG_CLICKABLE);

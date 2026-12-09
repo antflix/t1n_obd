@@ -42,7 +42,7 @@ static void p4TestAction(lv_event_t *event){
  }else p4SetText(p4TestStatus,"Diagnostics busy. Try again.");
 }
 static lv_obj_t *p4TestButton(lv_obj_t *parent,const char *text,int x,int width,int action,uint32_t color){
- auto *b=lv_btn_create(parent);p4PressFeedback(b);lv_obj_set_pos(b,x,282);lv_obj_set_size(b,width,52);
+ auto *b=lv_btn_create(parent);p4PressFeedback(b);lv_obj_set_pos(b,x,384);lv_obj_set_size(b,width,60);
  lv_obj_set_style_bg_color(b,lv_color_hex(color),0);
  lv_obj_set_style_bg_color(b,lv_color_hex(0x304353),LV_STATE_DISABLED);
  lv_obj_add_event_cb(b,p4TestAction,LV_EVENT_CLICKED,(void *)(intptr_t)action);
@@ -108,7 +108,7 @@ static void p4TestRefresh(){
 }
 static void p4TestBuild(lv_obj_t *parent){
  p4TestPicker=lv_dropdown_create(parent);p4PressFeedback(p4TestPicker);
- lv_obj_set_pos(p4TestPicker,12,8);lv_obj_set_size(p4TestPicker,952,52);
+ lv_obj_set_pos(p4TestPicker,0,0);lv_obj_set_size(p4TestPicker,992,56);
  lv_obj_set_style_bg_color(p4TestPicker,lv_color_hex(0x20384b),0);
  lv_obj_set_style_text_color(p4TestPicker,lv_color_hex(0xf1f6fb),0);
  lv_obj_set_style_text_font(p4TestPicker,&lv_font_montserrat_20,0);
@@ -133,18 +133,18 @@ static void p4TestBuild(lv_obj_t *parent){
  lv_obj_set_style_bg_color(list,lv_color_hex(0x17617a),LV_PART_SELECTED|LV_STATE_CHECKED);
  lv_obj_set_style_text_line_space(list,19,0);
  lv_obj_add_event_cb(p4TestPicker,p4TestSelect,LV_EVENT_VALUE_CHANGED,nullptr);
- p4TestContent=p4Panel(parent,12,70,952,202,0x101f2d);
+ p4TestContent=p4Panel(parent,0,68,992,284,0x101f2d);
  lv_obj_set_style_pad_all(p4TestContent,14,0);
  lv_obj_set_scroll_dir(p4TestContent,LV_DIR_VER);
  p4TestText=p4Label(p4TestContent,"",0,0,&lv_font_montserrat_20,0xe4eef7);
- lv_obj_set_width(p4TestText,912);
+ lv_obj_set_width(p4TestText,952);
  lv_obj_set_style_text_line_space(p4TestText,2,0);
- p4TestRun=p4TestButton(parent,"Start Test",12,268,0,0x17617a);
- p4TestEndRead=p4TestButton(parent,"End Read",12,268,5,0x375365);
- p4TestNext=p4TestButton(parent,"Next Pattern",12,268,2,0x17617a);
- p4TestRetry=p4TestButton(parent,"Retry Release",12,268,1,0x925328);
- p4TestRecover=p4TestButton(parent,"I Verified Normal Operation",296,370,3,0x375365);
- p4TestStatus=p4Label(parent,"",296,292,&lv_font_montserrat_14,0xd6ac71);lv_obj_set_width(p4TestStatus,650);
+ p4TestRun=p4TestButton(parent,"Start Test",0,280,0,0x17617a);
+ p4TestEndRead=p4TestButton(parent,"End Read",0,280,5,0x375365);
+ p4TestNext=p4TestButton(parent,"Next Pattern",0,280,2,0x17617a);
+ p4TestRetry=p4TestButton(parent,"Retry Release",0,280,1,0x925328);
+ p4TestRecover=p4TestButton(parent,"I Verified Normal Operation",296,400,3,0x375365);
+ p4TestStatus=p4Label(parent,"",296,402,&lv_font_montserrat_20,0xd6ac71);lv_obj_set_width(p4TestStatus,690);
  p4TestRevision=UINT32_MAX;p4TestRefresh();
 }
 static void p4TestLeave(){

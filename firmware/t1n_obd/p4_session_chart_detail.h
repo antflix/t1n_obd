@@ -127,7 +127,7 @@ static void p4ChartDetailClose(lv_event_t *){
 static void p4ChartDetailOpen(int metric){
   if(p4ChartOverlay||metric<0||metric>=P4_METRICS)return;
   p4ChartMetric=metric;p4ChartPick=-1;p4ChartInspecting=false;p4ChartRevision=~p4HistoryRevision;
-  p4ChartOverlay=p4Panel(lv_scr_act(),0,70,1024,530,0x08131e);
+  p4ChartOverlay=p4Panel(lv_scr_act(),0,60,1024,540,0x08131e);
   lv_obj_set_style_radius(p4ChartOverlay,0,0);lv_obj_set_style_border_width(p4ChartOverlay,0,0);
   lv_obj_add_flag(p4ChartOverlay,LV_OBJ_FLAG_CLICKABLE);
   p4Label(p4ChartOverlay,p4Names[metric],26,20,&lv_font_montserrat_24,0xeaf3f8);
