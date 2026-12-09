@@ -1,0 +1,3 @@
+The reconstructed transmission one-shot state machine passed source-table and mocked runner checks. The tests cover every precheck length boundary and disruptive value, mismatched reply type, timeout/no retry, no session/no write, stale samples, cancel before actuation, and an inconsistent saved recovery marker that must not replay an output.
+
+This change does not expose #54 to a user, attach a transport route, or establish live results. Next bind the exact EGS52 identification and F1 target to the existing isolated transport with mocks, then test the shared UI and packaging. Reference fixture: ../egs54-source/factory-table.json (EGS54_SOURCE).

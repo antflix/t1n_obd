@@ -1,0 +1,2 @@
+EGS52 source and reply boundary contract passed offline
+30 catalog cases; 18 recipes; fixed KM20 gates and cleanup; dedicated Tempmatik, OM612 and heater fan outputs; cleanup/lost reply/rejection/stale/cancel/reboot/persist failure/job isolation/wraparound PASS

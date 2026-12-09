@@ -1,0 +1,214 @@
+--- a/firmware/t1n_obd/operator_runner.h
++++ b/firmware/t1n_obd/operator_runner.h
+@@ -7,6 +7,7 @@
+ #include "operator_tempmatik.h"
+ #include "operator_engine_output.h"
+ #include "operator_hbm.h"
++#include "operator_tcm.h"
+ #include "operator_abs.h"
+ // Portable, bounded state machine. Only fixed, reviewed recipes below can send.
+ // The main diagnostic task calls tick(); display/browser callbacks only enqueue.
+@@ -17,6 +18,10 @@
+  if(!qn||!pn)return Reply::Invalid;
+  if(pn==3&&p[0]==0x7F&&p[1]==q[0])return Reply::Rejected;
+  if(q[0]==0x31&&qn>=2&&q[1]==0x23)return pn>=2&&p[1]==0x23&&(p[0]==0x71||(qn==3&&q[2]==2&&p[0]==0x73))?Reply::Accepted:Reply::Invalid;
++ if(operator_tcm::allowed(q,qn)){
++  if(q[0]==0x21)return pn>=2&&p[0]==0x61&&p[1]==q[1]?Reply::Accepted:Reply::Invalid;
++  return pn>=2&&p[0]==0x70&&p[1]==0x10?Reply::Accepted:Reply::Invalid;
++ }
+  if(operator_hbm::allowed(q,qn)){
+   if(q[0]==0x20)return pn>=1&&p[0]==0x60?Reply::Accepted:Reply::Invalid;
+   return pn>=2&&p[0]==uint8_t(q[0]+0x40)&&p[1]==q[1]?Reply::Accepted:Reply::Invalid;
+@@ -40,6 +45,7 @@
+  virtual void release()=0;
+  virtual void keepalive()=0;
+  virtual bool engineOutputSessionCurrent(int){return false;}
++ virtual bool tcmOutputSessionCurrent(){return false;}
+  virtual void teardown(){} // End the transport session, not a physical verdict.
+  virtual uint32_t afterRequest(uint32_t tickNow){return tickNow;}
+ };
+@@ -48,7 +54,7 @@
+  Reply command=Reply::Invalid,cleanup=Reply::Invalid,offReply=Reply::Invalid,releaseReply=Reply::Invalid; bool commandSent=false,stopAttempted=false,pending=false,owned=false,fresh=false,hasSample=false;
+  uint8_t sample[4]{}; uint32_t sampledAt=0; int observation=0; // 0 not checked, 1 observed, 2 not observed
+  char message[240]="Choose a test and confirm its setup.",raw[150]="",startRaw[150]="",stopRaw[150]="";
+- uint32_t absBeforeAt=0,absWheelsAt=0,absEngineAt=0;
++ uint32_t absBeforeAt=0,absWheelsAt=0,absEngineAt=0,tcmFirstAt=0,tcmLastAt=0;
+  uint8_t phase=0,stopPhase=0; bool offOk=false,releaseOk=false,engineExitPosition=false;
+  explicit Runner(IO &a):io(a){}
+  void say(const char *s){snprintf(message,sizeof(message),"%s",s);revision++;}
+@@ -65,7 +71,7 @@
+   if(owns()||!io.available())return false;
+   if(!g||!g->enabled||!setup)return false;
+   id=guide;if(++job==0)++job;state=State::Starting;owned=true;pending=false;phase=0;stopPhase=0;stopAttempted=false;
+-  absBeforeAt=absWheelsAt=absEngineAt=0;
++  absBeforeAt=absWheelsAt=absEngineAt=tcmFirstAt=tcmLastAt=0;
+   commandSent=false;fresh=false;hasSample=false;sampledAt=0;observation=0;raw[0]=startRaw[0]=stopRaw[0]=0;
+   command=cleanup=offReply=releaseReply=Reply::Invalid;deadline=now+30000;pollAt=now;trafficAt=now;
+   say("Connecting to the selected module. No output command has been sent.");return true;
+@@ -304,9 +310,47 @@
+    say(id==52?"Indicator command acknowledged. Watch the lamp; source Off follows automatically.":"Pump command acknowledged. Listen from a safe position; source Off follows automatically. Actual pulse duration is not measured.");return;
+   }
+  }
++ void tickTransmissionSolenoids(uint32_t now){
++  using namespace operator_tcm;
++  if(!io.tcmOutputSessionCurrent()){
++   finish(State::Failed,"Transmission session changed. No solenoid command sent. Return to Park.");return;
++  }
++  if((int32_t)(now-pollAt)<0)return;
++  if(phase>=1&&phase<=4){
++   const uint8_t i=phase-1;
++   uint8_t b[256];size_t n=0;command=send(request[i],sizeof(request[i]),b,n,now);
++   if(command!=Reply::Accepted||!precheck(i,b,n)){
++    finish(command==Reply::NoResponse?State::NoResponse:State::Failed,
++     i==0?"Engine-off check failed. Return to Park.":
++     i==1?"Selector must read D. Return to Park.":
++     i==2?"Transmission fault check failed. Return to Park.":
++          "Stationary wheel-speed check failed. Return to Park.");return;
++   }
++   const uint32_t at=io.afterRequest(now);
++   if(i==0)tcmFirstAt=at;
++   if(i==3)tcmLastAt=at;
++   phase++;pollAt=at+500;return;
++  }
++  if(phase!=5)return;
++  if(now-tcmLastAt>1300||now-tcmFirstAt>6500){
++   finish(State::Failed,"Stationary check expired. No solenoid command sent. Return to Park.");return;
++  }
++  // The factory sequence is one-shot. Never repeat it or substitute incline learning.
++  command=send(pulse,sizeof(pulse),now);commandSent=true;
++  snprintf(startRaw,sizeof(startRaw),"%s",raw);
++  if(command==Reply::Accepted)finish(State::Stopped,"Solenoid request acknowledged. Return to Park.");
++  else finish(command==Reply::Rejected?State::Failed:State::NoResponse,
++              "Solenoid response not confirmed. Return to Park. No repeat command was sent.");
++ }
+  void tick(uint32_t now){
+   if(!owned)return;
+   if(active()&&state!=State::Stopping&&(int32_t)(now-deadline)>=0){stop(job);return;}
++  if(id==operator_tcm::id){
++   if(state==State::Starting&&phase>0){tickTransmissionSolenoids(now);return;}
++   if(state==State::Stopping){ // A stale marker cannot authorize an ECU write for a one-shot test.
++    state=State::StopUnconfirmed;say("No command replayed. Return to Park and confirm normal operation.");return;
++   }
++  }
+   if(operator_abs::guide(id)){
+    if(state==State::Stopping||(state==State::Starting&&phase>0)){tickAbs(now);return;}
+    if(state==State::Running)return; // No repeated Start or generic keepalive.
+--- /dev/null
++++ b/firmware/t1n_obd/operator_tcm.h
+@@ -0,0 +1,22 @@
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++// EGS52 factory valve test: distinct from the incline/learning procedure.
++namespace operator_tcm {
++static constexpr int id=54;
++static constexpr uint8_t request[4][2]={{0x21,0x31},{0x21,0x30},{0x21,0x30},{0x21,0x31}};
++static constexpr uint8_t pulse[]={0x30,0x10,0x07,0x00,0x02};
++inline bool allowed(const uint8_t *q,size_t n){
++ if(n==sizeof(pulse))return !memcmp(q,pulse,n);
++ return n==2&&q[0]==0x21&&(q[1]==0x30||q[1]==0x31);
++}
++inline bool precheck(uint8_t i,const uint8_t *b,size_t n){
++ if(i>=4||n<2||b[0]!=0x61||b[1]!=request[i][1])return false;
++ if(i==0)return n>=10&&b[8]==0&&b[9]==0;
++ if(i==1)return n>=10&&(b[9]&15)==5;
++ if(i==2)return n>=24&&!(b[23]&1);
++ return n>=20&&b[18]==0&&b[19]==0;
++}
++}
+--- /dev/null
++++ b/tests/operator_tcm_source.py
+@@ -0,0 +1,91 @@
++"""Validate the recovered source table against the compiled fixed EGS52 recipe, no I/O."""
++import json
++import os
++from pathlib import Path
++import subprocess
++import tempfile
++
++root = Path(__file__).resolve().parents[1]
++ref = Path(os.environ.get("EGS54_SOURCE", root.parent / "rebuild-evidence/egs54-reference/factory-table.json"))
++data = json.loads(ref.read_text())["records"]
++assert [r["row"] for r in data] == [13, 14, 15, 16, 18, 19]
++assert [r["servicePayloadOffset"] for r in data[:4]] == [8, 9, 23, 18]
++def arr(i):
++    return "{" + ",".join(str(b) for b in bytes.fromhex(data[i]["request"])) + "}"
++queries = "{" + ",".join(arr(i) for i in range(4)) + "}"
++code = r"""
++#include "firmware/t1n_obd/operator_runner.h"
++#include <cassert>
++struct TestIo : optest::IO {
++ unsigned frames=0, releases=0;
++ bool session=true, noReply=false;
++ bool available() override { return true; }
++ bool connect(int) override { return session; }
++ bool tcmOutputSessionCurrent() override { return session; }
++ void release() override { ++releases; }
++ void keepalive() override { assert(false); }
++ bool persist(int) override { return true; }
++ optest::Reply request(const uint8_t *q,size_t n,uint8_t *out,size_t &len) override {
++  unsigned i=frames++;
++  if(i<4){
++   assert(n==2&&!memcmp(q,operator_tcm::request[i],n));
++   memset(out,0,24);out[0]=0x61;out[1]=q[1];if(i==1)out[9]=5;len=24;
++  } else {
++   assert(i==4&&n==5&&!memcmp(q,operator_tcm::pulse,n));
++   if(noReply){len=0;return optest::Reply::NoResponse;}
++   out[0]=0x70;out[1]=0x10;len=2;
++  }
++  return optest::classify(q,n,out,len);
++ }
++};
++int main(){
++ const uint8_t reads[4][2]=READS, pulse[]=PULSE, incline[]=INCLINE;
++ assert(!memcmp(reads,operator_tcm::request,sizeof(reads)));
++ assert(!memcmp(pulse,operator_tcm::pulse,sizeof(pulse)));
++ assert(operator_tcm::allowed(pulse,sizeof(pulse))&&!operator_tcm::allowed(incline,sizeof(incline)));
++ const uint8_t unsupported[]={0x21,0x32}, release[]={0x30,0x10,0x00};
++ assert(!operator_tcm::allowed(unsupported,sizeof(unsupported))&&!operator_tcm::allowed(release,sizeof(release)));
++ const size_t min[]={10,10,24,20};
++ const size_t offset[]={8,9,23,18};
++ for(uint8_t i=0;i<4;++i){
++  uint8_t b[24]={0x61,reads[i][1]};
++  if(i==1)b[9]=5;
++  assert(optest::classify(reads[i],2,b,sizeof(b))==optest::Reply::Accepted);
++  assert(operator_tcm::precheck(i,b,min[i]));
++  for(size_t n=0;n<min[i];++n)assert(!operator_tcm::precheck(i,b,n));
++  b[1]^=1;assert(!operator_tcm::precheck(i,b,sizeof(b)));
++  assert(optest::classify(reads[i],2,b,sizeof(b))==optest::Reply::Invalid);
++  b[1]^=1;
++  b[offset[i]]^=1;assert(!operator_tcm::precheck(i,b,sizeof(b)));
++ }
++ const uint8_t wrongAck[]={0x70,0x11}, ack[]={0x70,0x10,0x07}, nack[]={0x7f,0x30,0x22};
++ assert(optest::classify(pulse,5,wrongAck,sizeof(wrongAck))==optest::Reply::Invalid);
++ assert(optest::classify(pulse,5,ack,sizeof(ack))==optest::Reply::Accepted);
++ assert(optest::classify(pulse,5,nack,sizeof(nack))==optest::Reply::Rejected);
++ // Initialize the runner past its catalog check only in this offline fixture.
++ for(int scenario=0;scenario<5;scenario++){
++  TestIo io;optest::Runner r(io);r.id=54;r.owned=true;r.phase=1;r.deadline=30000;
++  r.state=optest::State::Starting;
++  for(unsigned t=1;t<=1501;t+=500)r.tick(t);
++  assert(io.frames==4);
++  io.noReply=scenario==1;if(scenario==2)io.session=false;
++  if(scenario==4){r.job=1;assert(r.stop(r.job));}
++  r.tick(scenario==3?3001:2001);r.tick(3002);
++  assert(io.frames==(scenario<2?5u:4u)&&!r.owns()&&io.releases==1);
++  if(scenario==0)assert(r.state==optest::State::Stopped&&r.commandSent);
++  if(scenario==1)assert(r.state==optest::State::NoResponse&&r.commandSent);
++  if(scenario>=2)assert(!r.commandSent);
++ }
++ {TestIo io;optest::Runner r(io);r.restore(54);assert(r.stop(r.job));r.tick(1);
++  assert(io.frames==0&&r.state==optest::State::StopUnconfirmed);}
++
++}
++""".replace("READS", queries).replace("PULSE",arr(4)).replace("INCLINE",arr(5))
++with tempfile.TemporaryDirectory(prefix="egs54-source-") as d:
++    src = Path(d)/"test.cpp"
++    src.write_text(code)
++    executable = Path(d)/"test"
++    subprocess.run(["g++","-std=c++17","-Wall","-Wextra","-Werror","-fsanitize=undefined",
++                    "-fno-sanitize-recover=all","-I",str(root),str(src),"-o",str(executable)],check=True)
++    subprocess.run([str(executable)],check=True)
++print("EGS52 source and reply boundary contract passed offline")
