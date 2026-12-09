@@ -1,0 +1,376 @@
+--- a/data/operator_tests.json
++++ b/data/operator_tests.json
+@@ -350,6 +350,34 @@
+       "enabled": false,
+       "reason": "The staged rail-voltage offset is not yet mapped to a validated 61 20 application response. Verify that layout before interpreting the two-step 21 12 / 21 20 read.",
+       "evidence": "Factory/source decoded; physical outcome requires your observation."
++    },
++    {
++      "id": 56,
++      "title": "EGR Positioner",
++      "module": "Engine",
++      "kind": "Output test",
++      "setup": "OM612 only. Park outside, selector in Park, parking brake set. Let the engine idle. Keep clear of fans, belts and linkage.",
++      "run": "Tap Start. The scanner alternates two commands over about five seconds, then releases control.",
++      "watch": "Watch accessible EGR linkage or listen for changes in idle.",
++      "stop": "No final tap is required. Check that normal operation resumes.",
++      "implication": "This is an idle observation only; movement does not verify the position under load.",
++      "enabled": true,
++      "reason": "",
++      "evidence": "ECM selector 3 rows 220/221 and common release row 191."
++    },
++    {
++      "id": 57,
++      "title": "Boost Pressure Solenoid",
++      "module": "Engine",
++      "kind": "Output test",
++      "setup": "OM612 only. Park outside, selector in Park, parking brake set. Let the engine idle. Keep clear of fans, belts and linkage.",
++      "run": "Tap Start. The scanner alternates two commands over about five seconds, then releases control.",
++      "watch": "Listen for the solenoid or watch accessible actuator linkage.",
++      "stop": "No final tap is required. Check that normal operation resumes.",
++      "implication": "This is an idle observation only; movement does not verify the position under load.",
++      "enabled": true,
++      "reason": "",
++      "evidence": "ECM selector 3 rows 225/226 and common release row 191."
+     }
+   ]
+ }
+--- a/scripts/build_operator_tests.py
++++ b/scripts/build_operator_tests.py
+@@ -3,7 +3,7 @@
+ import json,pathlib
+ ROOT=pathlib.Path(__file__).resolve().parents[1]
+ data=json.loads((ROOT/'data/operator_tests.json').read_text())
+-assert [t['id'] for t in data['tests']]==[1,2,3,4,5,6,8,9,10,11,12,13,14,15,16,17,18,20,21,28,29,30,31,32,51]
++assert [t['id'] for t in data['tests']]==[1,2,3,4,5,6,8,9,10,11,12,13,14,15,16,17,18,20,21,28,29,30,31,32,51,56,57]
+ q=lambda x:json.dumps(x,ensure_ascii=True)
+ header='#pragma once\nstruct OperatorGuide { int id; const char *title,*module,*kind,*setup,*run,*watch,*stop,*implication,*reason,*evidence; bool enabled; };\nstatic const OperatorGuide OP_GUIDES[]={\n'
+ for t in data['tests']:
+--- a/firmware/t1n_obd/39_operator_tests.ino
++++ b/firmware/t1n_obd/39_operator_tests.ino
+@@ -3,6 +3,11 @@
+ class OperatorIO final : public optest::IO {
+ public:
+  bool tempmatikRoute=false;
++ int engineOutputRoute=0;
++ bool engineOutputSessionCurrent(int id) override{
++  return operator_engine_output::guide(id)&&engineOutputRoute==id&&diagnosticSession&&cr2Connected&&
++   activeModule==MOD_ENGINE&&activeEcuAddr==moduleAddr(MOD_ENGINE);
++ }
+  bool available() override {
+ #ifdef T1N_ABS_OFF_QUALIFICATION
+   if(absQualificationOwnsUart())return false;
+@@ -10,7 +15,16 @@
+   return !busy&&!hzrFanOverrideActive&&!dtcScan.pending;
+  }
+  bool connect(int id) override {
++  engineOutputRoute=operator_engine_output::guide(id)?id:0;
+   tempmatikRoute=id==operator_tempmatik::id;
++  if(engineOutputRoute){
++   if(!engineOutputSessionCurrent(id)){
++    if(diagnosticSession)disconnectCurrentModule();
++    requestedModule=MOD_ENGINE;if(!connectModule(MOD_ENGINE))return false;
++   }
++   livePolling=false;
++   return engineOutputSessionCurrent(id);
++  }
+   const bool hvac=optest::Runner::hvacGuide(id)||tempmatikRoute,cluster=optest::Runner::clusterGuide(id);
+   if(!hvac&&!cluster&&id!=28&&id!=29)return false;
+   ModuleId module=hvac?MOD_HZR:cluster?MOD_KI:MOD_EWM;
+@@ -19,6 +33,7 @@
+  }
+  optest::Reply request(const uint8_t *q,size_t qn,uint8_t *out,size_t &on) override {
+   on=0;
++  if(engineOutputRoute&&(!engineOutputSessionCurrent(engineOutputRoute)||!operator_engine_output::allows(engineOutputRoute,q,qn)))return optest::Reply::Invalid;
+   if(tempmatikRoute&&(!diagnosticSession||activeModule!=MOD_HZR||activeEcuAddr!=moduleAddr(MOD_HZR)||
+     !operator_tempmatik::allows(q,qn)))return optest::Reply::Invalid;
+   uint8_t frame[256];size_t n=0;
+@@ -31,10 +46,10 @@
+  }
+  bool persist(int guide) override {Preferences p;if(!p.begin("t1nopt",false))return false;bool ok=p.putUChar("pending",guide)==1;p.end();
+   if(ok&&!guide){Preferences old;if(!old.begin("t1npointer",false))return false;if(old.getBool("pending",false))ok=old.putBool("pending",false)==1;old.end();}return ok;}
+- void teardown() override {if(tempmatikRoute&&diagnosticSession)disconnectCurrentModule();}
++ void teardown() override {if((tempmatikRoute||engineOutputRoute)&&diagnosticSession)disconnectCurrentModule();}
+  void release() override {
+   livePolling=false;
+-  if(tempmatikRoute){teardown();tempmatikRoute=false;}
++  if(tempmatikRoute||engineOutputRoute){teardown();tempmatikRoute=false;engineOutputRoute=0;}
+   monitorStart(MOD_ENGINE);
+  }
+  uint32_t afterRequest(uint32_t) override{return millis();}
+--- a/firmware/t1n_obd/operator_runner.h
++++ b/firmware/t1n_obd/operator_runner.h
+@@ -5,6 +5,7 @@
+ #include <string.h>
+ #include "operator_catalog.h"
+ #include "operator_tempmatik.h"
++#include "operator_engine_output.h"
+ // Portable, bounded state machine. Only fixed, reviewed recipes below can send.
+ // The main diagnostic task calls tick(); display/browser callbacks only enqueue.
+ namespace optest {
+@@ -32,6 +33,7 @@
+  virtual bool persist(int guide)=0; // 0 clears; commit BEFORE output may be sent
+  virtual void release()=0;
+  virtual void keepalive()=0;
++ virtual bool engineOutputSessionCurrent(int){return false;}
+  virtual void teardown(){} // End the transport session, not a physical verdict.
+  virtual uint32_t afterRequest(uint32_t tickNow){return tickNow;}
+ };
+@@ -40,7 +42,7 @@
+  Reply command=Reply::Invalid,cleanup=Reply::Invalid,offReply=Reply::Invalid,releaseReply=Reply::Invalid; bool commandSent=false,stopAttempted=false,pending=false,owned=false,fresh=false,hasSample=false;
+  uint8_t sample[4]{}; uint32_t sampledAt=0; int observation=0; // 0 not checked, 1 observed, 2 not observed
+  char message[240]="Choose a test and confirm its setup.",raw[150]="",startRaw[150]="",stopRaw[150]="";
+- uint8_t phase=0,stopPhase=0; bool offOk=false,releaseOk=false;
++ uint8_t phase=0,stopPhase=0; bool offOk=false,releaseOk=false,engineExitPosition=false;
+  explicit Runner(IO &a):io(a){}
+  void say(const char *s){snprintf(message,sizeof(message),"%s",s);revision++;}
+  bool owns()const{return owned||pending;}
+@@ -132,9 +134,68 @@
+    if(command!=Reply::Accepted)stop(job);
+   }
+  }
++ void tickEngineOutput(uint32_t now){
++  using namespace operator_engine_output;
++  if(state==State::Stopping){
++   if(stopPhase==0){
++    stopPhase=1;
++    engineExitPosition=commandSent&&command==Reply::Accepted&&io.engineOutputSessionCurrent(id);
++    if(!io.connect(id)){
++     io.teardown();cleanup=Reply::NoResponse;state=State::StopUnconfirmed;
++     say("Could not reach the engine controller for release. Check normal operation before continuing.");
++    }
++    return;
++   }
++   if(stopPhase==1){
++    stopPhase=2;
++    // The factory key-abort branch emits the second position. Do not replay
++    // it in a recovery session or after losing the original reply/session.
++    if(engineExitPosition&&io.engineOutputSessionCurrent(id)){
++     offReply=send(position(id,1),5,now);
++     snprintf(stopRaw,sizeof(stopRaw),"second position: %.119s",raw);return;
++    }
++   }
++   cleanup=releaseReply=send(operator_engine_output::release,sizeof(operator_engine_output::release),now);
++   const size_t used=strlen(stopRaw);
++   snprintf(stopRaw+used,sizeof(stopRaw)-used,"%.3srelease: %.111s",used?" / ":"",raw);
++   io.teardown();
++   if(cleanup!=Reply::Accepted){
++    state=State::StopUnconfirmed;
++    say("Engine test release was not confirmed. Check normal operation or retry release.");
++    return;
++   }
++   if(command!=Reply::Accepted){
++    finish(command==Reply::NoResponse?State::NoResponse:State::Failed,
++     "Engine test communication failed; release was acknowledged. No physical result is available.");
++    return;
++   }
++   finish(State::Stopped,"Engine output window ended. Verify normal operation; no position is measured.");
++   return;
++  }
++  if(state==State::Starting&&phase==1){
++   if(!io.persist(id)){finish(State::Failed,"Could not save recovery state. No output command was sent.");return;}
++   pending=true;
++   command=send(position(id,0),5,now);
++   commandSent=true;snprintf(startRaw,sizeof(startRaw),"%s",raw);
++   if(command!=Reply::Accepted){stop(job);return;}
++   phase=2;state=State::Running;
++   const uint32_t replyAt=io.afterRequest(now);
++   deadline=replyAt+windowMs;pollAt=replyAt+positionMs;
++   say("Observe movement or sound. The second setting is a commanded position, not Off.");
++   return;
++  }
++  if(state==State::Running&&phase<=5&&(int32_t)(now-pollAt)>=0){
++   command=send(position(id,(phase-2)%2),5,now);phase++;
++   pollAt=io.afterRequest(now)+positionMs;
++   if(command!=Reply::Accepted)stop(job);
++  }
++ }
+  void tick(uint32_t now){
+   if(!owned)return;
+   if(active()&&state!=State::Stopping&&(int32_t)(now-deadline)>=0){stop(job);return;}
++  if(operator_engine_output::guide(id)&&(state==State::Stopping||(state==State::Starting&&phase==1)||state==State::Running)){
++   tickEngineOutput(now);return;
++  }
+   if(id==operator_tempmatik::id&&(state==State::Stopping||(state==State::Starting&&phase==1)||state==State::Running)){
+    tickTempmatik(now);return;
+   }
+--- /dev/null
++++ b/firmware/t1n_obd/operator_engine_output.h
+@@ -0,0 +1,20 @@
++#pragma once
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++
++// OM612 / selector 3 paths only: ECM 220/221, 225/226 and common row 191.
++// The second value is a commanded position, not release.
++namespace operator_engine_output {
++constexpr int egrId=56, boostId=57;
++constexpr uint8_t egr[2][5]={{0x30,0x11,0x07,0x01,0xf4},{0x30,0x11,0x07,0x25,0x1c}};
++constexpr uint8_t boost[2][5]={{0x30,0x12,0x07,0x01,0xf4},{0x30,0x12,0x07,0x25,0x1c}};
++constexpr uint8_t release[]={0x30,0x54,0x00};
++constexpr uint32_t windowMs=5000,positionMs=1000;
++inline bool guide(int id){return id==egrId||id==boostId;}
++inline const uint8_t *position(int id,unsigned index){return id==egrId?egr[index]:boost[index];}
++inline bool allows(int id,const uint8_t *cmd,size_t n){
++ return guide(id)&&((n==sizeof(release)&&!memcmp(cmd,release,n))||
++  (n==sizeof(egr[0])&&(!memcmp(cmd,position(id,0),n)||!memcmp(cmd,position(id,1),n))));
++}
++}
+--- a/tests/operator_runner.cpp
++++ b/tests/operator_runner.cpp
+@@ -7,18 +7,19 @@
+ #include <iomanip>
+ using namespace optest;
+ struct Fake final:IO {
+- std::string mode="normal";std::vector<std::string> writes;int saved=0,releases=0,teardowns=0;bool usable=true;uint32_t replyDelay=0;
++ std::string mode="normal";std::vector<std::string> writes;int saved=0,releases=0,teardowns=0;bool usable=true,sameEngineSession=true;uint32_t replyDelay=0;
+  bool available()override{return usable;}
++ bool engineOutputSessionCurrent(int id)override{return sameEngineSession&&operator_engine_output::guide(id);}
+  bool connect(int)override{return mode!="disconnected"&&mode!="cleanup_disconnected";}
+  bool persist(int n)override{if(mode=="persist_failed"||(mode=="clear_failed"&&!n))return false;saved=n;return true;}
+  uint32_t afterRequest(uint32_t now)override{return now+replyDelay;}
+- void teardown()override{teardowns++;}void release()override{releases++;}void keepalive()override{}
++ void teardown()override{teardowns++;sameEngineSession=false;}void release()override{releases++;}void keepalive()override{}
+  Reply request(const uint8_t *q,size_t n,uint8_t *out,size_t &size)override{
+   std::ostringstream s;for(size_t i=0;i<n;i++){if(i)s<<' ';s<<std::hex<<std::uppercase<<std::setfill('0')<<std::setw(2)<<int(q[i]);}writes.push_back(s.str());auto p=s.str();size=0;
+-  bool on=(p.rfind("30 10 07 FF ",0)==0&&p!="30 10 07 FF 00")||p=="31 23 01 00 00 00 00 00"||p=="31 23 02"||p=="31 23 06"||p=="31 23 03 00"||p=="31 23 03 01"||p=="2F 00 04 01"||p=="31 01";
++  bool on=(p.rfind("30 10 07 FF ",0)==0&&p!="30 10 07 FF 00")||p=="31 23 01 00 00 00 00 00"||p=="31 23 02"||p=="31 23 06"||p=="31 23 03 00"||p=="31 23 03 01"||p=="2F 00 04 01"||p=="31 01"||(n==5&&operator_engine_output::allows(saved,q,n));
+   if(mode=="start_missing"&&on)return Reply::NoResponse;
+   if(mode=="stop_missing"&&(p=="32 23 01"||p=="30 10 07 FF 00"||p=="2F 00 04 00"||p=="32 01"))return Reply::NoResponse;
+-  if(mode=="release_missing"&&p=="30 10 00")return Reply::NoResponse;
++  if(mode=="release_missing"&&(p=="30 10 00"||p=="30 54 00"))return Reply::NoResponse;
+   if(mode=="stale"&&(p=="2A 01 01"||p=="21 01"))return Reply::NoResponse;
+   if(mode=="rejected"&&on){out[0]=0x7F;out[1]=q[0];out[2]=0x22;size=3;return classify(q,n,out,size);}
+   if(n==2&&operator_tempmatik::allows(q,n)){
+@@ -43,7 +44,7 @@
+   assert(r.stop(r.job));cleanup(r);assert(r.state==State::Stopped);assert(!r.owns());assert(!f.saved);assert(r.observe(r.job,2));assert(r.observation==2);
+   if(Runner::hvacGuide(g.id)){assert(f.writes[f.writes.size()-2]=="30 10 07 FF 00");assert(f.writes.back()=="30 10 00");}
+   if(g.id==29)assert(f.writes.size()==1);
+- }assert(enabled==13);
++ }assert(enabled==15);
+  const char *starts[]={"30 10 07 FF 02","30 10 07 FF 04","30 10 07 FF 08","30 10 07 FF 10","30 10 07 FF 20","30 10 07 FF 40"};
+  for(int id=1;id<=6;++id){
+   Fake f;f.replyDelay=800;Runner r(f);initial(r,id);
+@@ -92,7 +93,39 @@
+   r.stop(r.job);cleanup(r);assert((f.writes==std::vector<std::string>{"32 01"})&&!r.owns());}
+  {Fake f;Runner r(f);initial(r,8,0xfffffff0);r.tick(0x3d9);
+   assert(r.state==State::Running&&f.writes.size()==2&&f.writes[1]=="21 01");}
+- std::cout<<"25 catalog cases; 13 recipes; dedicated Tempmatik timing/shape; cleanup/lost reply/rejection/stale/cancel/reboot/persist failure/job isolation/wraparound PASS\n";
++ for(int id:{56,57}){
++  const std::string prefix=id==56?"30 11 07":"30 12 07",first=prefix+" 01 F4",second=prefix+" 25 1C";
++  {Fake f;f.replyDelay=90;Runner r(f);initial(r,id);
++   assert(r.state==State::Running&&r.deadline==5091&&f.saved==id);
++   assert((f.writes==std::vector<std::string>{first}));
++   r.tick(1090);assert(f.writes.size()==1);
++   for(auto t:{1091,2181,3271,4361})r.tick(t);
++   r.tick(5090);assert(r.state==State::Running);
++   r.tick(5091);assert(r.state==State::Stopping);
++   cleanup(r,5092);
++   assert((f.writes==std::vector<std::string>{first,first,second,first,second,second,"30 54 00"}));
++   assert(!r.owns()&&f.saved==0&&f.teardowns==1&&f.releases==1);
++  }
++  for(const char *failure:{"start_missing","rejected"}){
++   Fake f;f.mode=failure;Runner r(f);initial(r,id);
++   assert(r.state==State::Stopping);
++   f.mode="normal";cleanup(r);
++   assert((f.writes==std::vector<std::string>{first,"30 54 00"})&&!r.owns());
++  }
++  {Fake f;Runner r(f);initial(r,id);f.sameEngineSession=false;
++   assert(r.stop(r.job));cleanup(r);assert((f.writes==std::vector<std::string>{first,"30 54 00"})&&!r.owns());
++  }
++  {Fake f;Runner r(f);initial(r,id);f.mode="release_missing";r.stop(r.job);cleanup(r);
++   assert(r.state==State::StopUnconfirmed&&f.saved==id&&f.teardowns==1);
++   f.mode="normal";r.stop(r.job);cleanup(r,100);
++   assert((f.writes==std::vector<std::string>{first,second,"30 54 00","30 54 00"})&&!r.owns());
++  }
++  {Fake f;Runner r(f);r.restore(id);f.saved=id;
++   r.tick(0);assert(f.writes.empty());r.stop(r.job);cleanup(r);
++   assert((f.writes==std::vector<std::string>{"30 54 00"})&&!r.owns());
++  }
++ }
++ std::cout<<"27 catalog cases; 15 recipes; dedicated Tempmatik and OM612 outputs; cleanup/lost reply/rejection/stale/cancel/reboot/persist failure/job isolation/wraparound PASS\n";
+ }
+ static void status(const Runner &r,const Fake &f,bool ok){
+  std::cout<<"{\"ok\":"<<(ok?"true":"false")<<",\"id\":"<<r.id<<",\"job\":"<<r.job<<",\"state\":"<<std::quoted(name(r.state))<<",\"pending\":"<<(r.owns()?"true":"false")<<",\"active\":"<<(r.active()?"true":"false")<<",\"message\":"<<std::quoted(r.message)<<",\"command\":"<<std::quoted(r.commandSent?name(r.command):"not sent")<<",\"cleanup\":"<<std::quoted(r.stopAttempted?name(r.cleanup):"not attempted")<<",\"startReply\":"<<std::quoted(r.startRaw)<<",\"stopReply\":"<<std::quoted(r.stopRaw)<<",\"observation\":"<<r.observation<<",\"fresh\":"<<(r.fresh?"true":"false")<<",\"hasSample\":"<<(r.hasSample?"true":"false")<<",\"sample\":{\"selectorRaw\":"<<int(r.sample[0])<<",\"supplyV\":"<<r.sample[1]*.0692<<",\"actualLamp\":false,\"guidedLampCommand\":true,\"plus\":true,\"minus\":true},\"writes\":[";
+--- a/tests/operator_sources.py
++++ b/tests/operator_sources.py
+@@ -6,7 +6,7 @@
+  sha,name=line.split(maxsplit=1);assert hashlib.sha256((ref/name.lstrip('*')).read_bytes()).hexdigest()==sha,name
+ catalog=json.loads((R/'data/operator_tests.json').read_text())['tests'];paths=json.loads((ref/'path-catalog.json').read_text())
+ ids=[1,3,9,10,11,12,13,14,15,16,17,18,20,21,28,29,30,31,32,51]
+-assert [g['id'] for g in catalog]==sorted(ids+[2,4,5,6,8]) and sorted(map(int,paths))==ids
++assert [g['id'] for g in catalog]==sorted(ids+[2,4,5,6,8,56,57]) and sorted(map(int,paths))==ids
+ rows=0;slots=0
+ for key,path in paths.items():
+  if 'guided_reference' in path:continue
+--- a/tests/operator_http.py
++++ b/tests/operator_http.py
+@@ -46,6 +46,14 @@
+  assert(operatorIO.writes.back()=="21 01");
+  operatorRun.tick(90031);cleanup(operatorRun,90032);
+  assert(operatorIO.writes.back()=="32 01"&&!operatorRun.owns());
++ for(int id:{56,57}){
++  web.args={{"action","start"},{"id",std::to_string(id)},{"confirmed","yes"}};
++  post();assert(web.code==200);
++  operatorRun.tick(0);operatorRun.tick(1);
++  assert(operatorIO.writes.back()==(id==56?"30 11 07 01 F4":"30 12 07 01 F4"));
++  operatorRun.tick(5001);cleanup(operatorRun,5002);
++  assert(operatorIO.writes.back()=="30 54 00"&&!operatorRun.owns());
++ }
+  std::cout<<"Production Tests HTTP: GET read-only, exact scope/reasons, setup, busy/job conflicts, no raw API, Stop and cleanup PASS\n";
+ }
+ '''
+--- a/tests/operator_tempmatik_transport.py
++++ b/tests/operator_tempmatik_transport.py
+@@ -11,15 +11,17 @@
+ #include "firmware/t1n_obd/operator_runner.h"
+ enum ModuleId {MOD_HZR,MOD_KI,MOD_EWM,MOD_ENGINE};
+ ModuleId activeModule=MOD_ENGINE,requestedModule=MOD_ENGINE;
+-bool diagnosticSession=true,livePolling=true,busy=false,hzrFanOverrideActive=false;
++bool diagnosticSession=true,cr2Connected=true,livePolling=true,busy=false,hzrFanOverrideActive=false;
+ struct {bool pending=false;} dtcScan;
+ uint8_t activeEcuAddr=0x12;
+ uint8_t moduleAddr(ModuleId m){return m==MOD_HZR?0x50:m==MOD_ENGINE?0x12:0x20;}
+ unsigned frames=0,ends=0,resumes=0;
+-void disconnectCurrentModule(){assert(diagnosticSession);diagnosticSession=false;ends++;}
+-bool connectModule(ModuleId m){activeModule=m;activeEcuAddr=moduleAddr(m);return diagnosticSession=true;}
++void disconnectCurrentModule(){assert(diagnosticSession);diagnosticSession=false;cr2Connected=false;ends++;}
++bool connectModule(ModuleId m){activeModule=m;activeEcuAddr=moduleAddr(m);cr2Connected=m==MOD_ENGINE;return diagnosticSession=true;}
+ bool sendKwpPayload(const uint8_t *q,size_t n,uint8_t *out,size_t &len,unsigned){
+- assert(activeModule==MOD_HZR&&activeEcuAddr==0x50&&diagnosticSession&&busy&&n==2);
++ assert(diagnosticSession&&busy);
++ if(activeModule==MOD_HZR)assert(activeEcuAddr==0x50&&n==2);
++ else assert(activeModule==MOD_ENGINE&&cr2Connected&&activeEcuAddr==0x12&&q[0]==0x30);
+  ++frames;out[0]=q[0]+0x40;out[1]=q[1];len=2;return true;
+ }
+ bool responsePayload(const uint8_t *frame,size_t n,const uint8_t *&p,size_t &pn){p=frame;pn=n;return true;}
+@@ -49,6 +51,22 @@
+  io.teardown();assert(ends==2&&!diagnosticSession);
+  assert(io.request(start,sizeof(start),out,len)==optest::Reply::Invalid&&frames==1);
+  io.release();assert(ends==2&&resumes==1);
++ const auto &egr=operator_engine_output::egr;
++ const auto &boost=operator_engine_output::boost;
++ const auto &restore=operator_engine_output::release;
++ assert(io.connect(56)&&io.engineOutputSessionCurrent(56));
++ assert(!io.engineOutputSessionCurrent(57));
++ assert(io.request(boost[0],sizeof(boost[0]),out,len)==optest::Reply::Invalid&&frames==1);
++ assert(io.request(egr[0],sizeof(egr[0]),out,len)==optest::Reply::Accepted&&frames==2);
++ cr2Connected=false;
++ assert(io.request(egr[1],sizeof(egr[1]),out,len)==optest::Reply::Invalid&&frames==2);
++ assert(io.connect(56)&&ends==3&&io.engineOutputSessionCurrent(56));
++ assert(io.request(restore,sizeof(restore),out,len)==optest::Reply::Accepted&&frames==3);
++ io.teardown();io.release();assert(ends==4&&resumes==2);
++ assert(io.connect(57)&&io.engineOutputSessionCurrent(57));
++ assert(io.request(egr[1],sizeof(egr[1]),out,len)==optest::Reply::Invalid&&frames==3);
++ assert(io.request(boost[1],sizeof(boost[1]),out,len)==optest::Reply::Accepted&&frames==4);
++ io.teardown();io.release();assert(ends==5&&resumes==3);
+ }
+ '''
+ with tempfile.TemporaryDirectory() as folder:
+@@ -58,4 +76,4 @@
+                     "-fsanitize=undefined", "-fno-sanitize-recover=all",
+                     "-I", str(root), str(temp / "test.cpp"), "-o", str(temp / "test")], check=True)
+     subprocess.run([str(temp / "test")], check=True)
+-print("Tempmatik production adapter: HVAC route only, wrong module/address rejected, no unrelated write, session teardown PASS")
++print("Production adapter: HVAC/CR2 route isolation, wrong module/address and cross-recipe writes rejected, teardown PASS")
