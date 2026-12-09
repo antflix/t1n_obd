@@ -91,8 +91,8 @@ class ReleaseTests(unittest.TestCase):
 
     def build_fake_candidate(self, out, extras=()):
         app, bundle = out/"app.bin", out/"web.zip"
-        app.write_bytes(b"mock")
         assets = {name:name.encode() for name in (*provision_sd.FILES[:-1], *release.FLASH_TEST_ASSETS, *extras)}
+        app.write_bytes(b"mock" + b"\0".join(assets[n] for n in release.FLASH_TEST_ASSETS))
         with zipfile.ZipFile(bundle,"w") as z:
             for name, data in assets.items():
                 z.writestr(name, data)
@@ -151,6 +151,39 @@ class ReleaseTests(unittest.TestCase):
             with patch.object(release,"run") as run:
                 with self.assertRaisesRegex(RuntimeError,"asset contract"):
                     release.deploy(app,bundle,proof,out)
+                run.assert_not_called()
+
+    def test_cross_build_pair_rejected_even_when_each_hash_matches_proof(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            app, bundle, proof = self.build_fake_candidate(out)
+            app.write_bytes(app.read_bytes().replace(b"www/operator-tests.json", b"other catalog"))
+            proof["app"] = release.digest(app)
+            with patch.object(release, "run", side_effect=subprocess.CalledProcessError(7, ["curl"])) as run:
+                with self.assertRaisesRegex(RuntimeError, "not in the firmware"):
+                    release.deploy(app, bundle, proof, out)
+                run.assert_not_called()
+            self.assertFalse((out/"ota-attempted").exists())
+
+    def test_cached_pair_revalidated_without_rebuild_or_scanner_contact(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d)
+            app, bundle, _ = self.build_fake_candidate(out)
+            (out/"build").mkdir()
+            app = app.rename(out/"build/t1n_obd.ino.bin")
+            archive = out/"source.tar"
+            archive.write_bytes(b"mock source")
+            manifest = out/"build.json"
+            def cache():
+                manifest.write_text(json.dumps({"commit":"mock", "app":release.digest(app),
+                    "web":release.digest(bundle), "source":release.digest(archive)}))
+            cache()
+            with patch.object(release,"run") as run:
+                self.assertEqual(release.build("mock",out),(app,bundle))
+                app.write_bytes(b"other firmware")
+                cache()
+                with self.assertRaisesRegex(RuntimeError, "not in the firmware"):
+                    release.build("mock",out)
                 run.assert_not_called()
 
     def test_excludes_local_private_and_generated_files(self):

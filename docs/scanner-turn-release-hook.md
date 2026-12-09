@@ -12,6 +12,11 @@ commit into durable home storage. It never force-pushes. The tool-only branch
 does not build firmware. The publisher only accepts an exact queued branch
 tip, and cannot deploy. Scheduled work runs the checkpoint without upload.
 
+Fresh builds and cached bundles are checked offline: the ZIP manifest has
+to match the packaged files, and the Tests assets served from flash have to
+match the bytes embedded in the firmware. This checks packaging, not device
+behavior or release approval.
+
 Direct release jobs set --allow-upload only after independently qualifying
 the build. The worker requires approved.json in the commit's release directory
 with commit, version, from, profile, app and web hashes. Bundle hashes,
