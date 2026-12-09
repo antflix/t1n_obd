@@ -1,0 +1,3 @@
+# Native session chart detail
+Health → Charts → tap a metric tile. Uses the built-in [LVGL 8.3 XY chart and cursor](https://docs.lvgl.io/8.3/_downloads/39cea4971f327964c804e4e6bc96bfb4/LVGL.pdf#page=655). The scrubber reports the selected retained point's actual elapsed time and value. The plotted time spacing stays accurate after thinning, missing samples are gaps, and an isolated point has a dot. CSV and the Values-mode measurement picker are unchanged.
+Apply after the native session CSV checkpoint. The real framebuffer test exercises touch, drag, missing points, data generation changes, repeated opens, and no-UI-memory startup. The PNG contains synthetic test data. No scanner contact or firmware installation.

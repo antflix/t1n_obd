@@ -1,0 +1,250 @@
+--- a/firmware/t1n_obd/p4_lvgl_dashboard.h
++++ b/firmware/t1n_obd/p4_lvgl_dashboard.h
+@@ -195,9 +195,11 @@
+   }
+   p4ClosePicker(nullptr);
+ }
++static void p4ChartDetailOpen(int metric);
+ static void p4CardTapped(lv_event_t *event) {
+   if(p4Page!=0 || p4Picker) return;
+   p4PickerSlot=(int)(intptr_t)lv_event_get_user_data(event);
++  if(p4ChartsMode){p4ChartDetailOpen(p4Choice[p4PickerSlot]);return;}
+   p4Picker=p4Panel(lv_scr_act(),190,55,644,490,0x101f2d);
+   lv_obj_set_style_border_color(p4Picker,lv_color_hex(0x4389a0),0);
+   p4Label(p4Picker,"Choose a measurement",24,19,&lv_font_montserrat_24,0xeaf3f8);
+@@ -288,6 +290,7 @@
+   return session_csv::hasData(out);
+ }
+ #include "p4_session_csv_page.h"
++#include "p4_session_chart_detail.h"
+ static void p4DrawHistory(int slot,int metric) {
+   float lo=INFINITY,hi=-INFINITY;
+   for(int n=0;n<p4HistoryCount;n++) { float v=p4History[n][metric]; if(isfinite(v)) { if(v<lo)lo=v; if(v>hi)hi=v; } }
+@@ -306,7 +309,7 @@
+   const P4AlertsSnapshot alerts=p4ReadAlerts();
+   if(p4Page==3){p4AlertsRefresh(alerts);p4AudibleRefresh();}
+   P4Snapshot s; portENTER_CRITICAL(&p4SnapshotLock); s=p4Snapshot; portEXIT_CRITICAL(&p4SnapshotLock);
+-  uint32_t now=millis(); char value[48],detail[80]; p4Capture(s,now);p4CsvRefresh();
++  uint32_t now=millis(); char value[48],detail[80]; p4Capture(s,now);p4CsvRefresh();p4ChartDetailRefresh();
+   const P4Metric &coolant=s.metric[0];
+   bool hot=s.connected&&p4Fresh(coolant,now)&&(int32_t)(coolant.updated-p4SessionStarted)>=0&&coolant.value>105;
+   bool critical=hot&&coolant.value>115;
+@@ -337,7 +340,7 @@
+     if(lv_obj_get_style_text_color(p4Values[page][slot],0).full!=desired.full) lv_obj_set_style_text_color(p4Values[page][slot],desired,0);
+   }
+   if(p4ChartsMode&&p4DrawnRevision!=p4HistoryRevision) { for(int slot=0;slot<6;slot++) p4DrawHistory(slot,p4Choice[slot]); p4DrawnRevision=p4HistoryRevision; }
+-  if(p4Page==0)p4SetText(p4Footer,p4ChartsMode?"Session charts  |  Tap a tile to change":"Tap a tile to change its measurement");
++  if(p4Page==0)p4SetText(p4Footer,p4ChartsMode?"Session charts  |  Tap a tile to inspect":"Tap a tile to change its measurement");
+   else if(p4Page==1)p4SetText(p4Footer,"Current engine measurements");
+   else if(p4Page==2)p4SetText(p4Footer,"Finish setup, then tap Start Test");
+   else p4SetText(p4Footer,"Acknowledged alerts stay visible until readings recover");
+--- /dev/null
++++ b/firmware/t1n_obd/p4_session_chart_detail.h
+@@ -0,0 +1,156 @@
++// Display-task only. The LVGL XY chart plots the same retained samples exported to CSV.
++static lv_obj_t *p4ChartOverlay,*p4ChartDetail,*p4ChartReading,*p4ChartTime,*p4ChartMin,*p4ChartMax,*p4ChartDuration,*p4ChartClose;
++static lv_chart_series_t *p4ChartDetailSeries;
++static lv_chart_cursor_t *p4ChartCursor;
++static lv_coord_t p4ChartX[P4_POINTS],p4ChartY[P4_POINTS];
++static int p4ChartMetric=-1,p4ChartPick=-1;
++static uint32_t p4ChartRevision,p4ChartGeneration,p4ChartTarget;
++static bool p4ChartInspecting;
++static constexpr int p4ChartScale=1000;
++
++static void p4ChartSetReading() {
++  char reading[44],time[56];
++  const int n=p4ChartPick;
++  if(n<0 || n>=p4HistoryCount) {
++    p4SetText(p4ChartReading,"No readings yet");
++    p4SetText(p4ChartTime,"Connect to start a session");
++    return;
++  }
++  const float value=p4History[n][p4ChartMetric];
++  if(isfinite(value))p4Format(p4ChartMetric,value,reading,sizeof(reading));
++  else snprintf(reading,sizeof(reading),"No reading");
++  const unsigned long sec=p4HistoryElapsed[n]/1000u;
++  snprintf(time,sizeof(time),"%02lu:%02lu:%02lu into session",sec/3600ul,(sec/60ul)%60ul,sec%60ul);
++  p4SetText(p4ChartReading,reading);p4SetText(p4ChartTime,time);
++  if(isfinite(value))lv_chart_set_cursor_point(p4ChartDetail,p4ChartCursor,p4ChartDetailSeries,n);
++}
++static int p4ChartNearest(uint32_t target){
++  uint32_t dist=UINT32_MAX;int best=-1;
++  for(int n=0;n<p4HistoryCount;n++){
++    const uint32_t time=p4HistoryElapsed[n],d=time>target?time-target:target-time;
++    if(d<dist){dist=d;best=n;}
++  }
++  return best;
++}
++static void p4ChartDetailRefresh(){
++  if(!p4ChartOverlay||p4ChartRevision==p4HistoryRevision)return;
++  p4ChartRevision=p4HistoryRevision;
++  if(p4ChartGeneration!=p4HistoryGeneration){p4ChartGeneration=p4HistoryGeneration;p4ChartInspecting=false;}
++  char low[38]="--",high[38]="--",duration[38];
++  float lo=INFINITY,hi=-INFINITY;
++  for(int n=0;n<p4HistoryCount;n++){
++    const float v=p4History[n][p4ChartMetric];
++    if(isfinite(v)){if(v<lo)lo=v;if(v>hi)hi=v;}
++  }
++  if(isfinite(lo)){p4Format(p4ChartMetric,lo,low,sizeof(low));p4Format(p4ChartMetric,hi,high,sizeof(high));}
++  p4SetText(p4ChartMin,low);p4SetText(p4ChartMax,high);
++  const uint32_t elapsed=p4HistoryCount?p4HistoryElapsed[p4HistoryCount-1]:0;
++  const unsigned long sec=elapsed/1000u;
++  snprintf(duration,sizeof(duration),"%02lu:%02lu:%02lu",sec/3600ul,(sec/60ul)%60ul,sec%60ul);
++  p4SetText(p4ChartDuration,duration);
++  lv_coord_t *x=lv_chart_get_x_array(p4ChartDetail,p4ChartDetailSeries);
++  lv_coord_t *y=lv_chart_get_y_array(p4ChartDetail,p4ChartDetailSeries);
++  for(int n=0;n<P4_POINTS;n++){
++    x[n]=n<p4HistoryCount&&elapsed?(uint64_t(p4HistoryElapsed[n])*p4ChartScale)/elapsed:0;
++    const float v=n<p4HistoryCount?p4History[n][p4ChartMetric]:NAN;
++    const double span=double(hi)-lo;
++    y[n]=!isfinite(v)?LV_CHART_POINT_NONE:span<0.0001?500:30+int((double(v)-lo)*940/span);
++  }
++  p4ChartPick=p4ChartInspecting?p4ChartNearest(p4ChartTarget):int(p4HistoryCount)-1;
++  lv_point_t off={-100,-100};
++  lv_chart_set_cursor_pos(p4ChartDetail,p4ChartCursor,&off);
++  p4ChartSetReading();
++  lv_chart_refresh(p4ChartDetail);
++}
++static void p4ChartSelect(unsigned fraction){
++  if(!p4ChartOverlay||!p4HistoryCount)return;
++  if(fraction>p4ChartScale)fraction=p4ChartScale;
++  const uint32_t target=uint64_t(p4HistoryElapsed[p4HistoryCount-1])*fraction/p4ChartScale;
++  const int best=p4ChartNearest(target);
++  if(best<0)return;
++  p4ChartInspecting=true;p4ChartTarget=p4HistoryElapsed[best];
++  if(best==p4ChartPick)return;
++  p4ChartPick=best;
++  lv_point_t off={-100,-100};
++  lv_chart_set_cursor_pos(p4ChartDetail,p4ChartCursor,&off);
++  p4ChartSetReading();
++}
++// The stock scatter widget draws line segments, but a lone valid reading
++// between gaps has no line. Draw just those isolated sample markers.
++static void p4ChartDrawIsolated(lv_event_t *event){
++  lv_draw_ctx_t *ctx=lv_event_get_draw_ctx(event);if(!ctx)return;
++  lv_area_t area;lv_obj_get_coords(p4ChartDetail,&area);
++  lv_draw_rect_dsc_t dsc;lv_draw_rect_dsc_init(&dsc);
++  dsc.bg_color=lv_color_hex(0x42c3df);dsc.bg_opa=LV_OPA_COVER;dsc.radius=LV_RADIUS_CIRCLE;
++  for(int n=0;n<p4HistoryCount;n++){
++    if(p4ChartY[n]==LV_CHART_POINT_NONE ||
++      (n>0&&p4ChartY[n-1]!=LV_CHART_POINT_NONE) ||
++      (n+1<p4HistoryCount&&p4ChartY[n+1]!=LV_CHART_POINT_NONE))continue;
++    lv_point_t p;lv_chart_get_point_pos_by_id(p4ChartDetail,p4ChartDetailSeries,n,&p);
++    const int x=area.x1+p.x,y=area.y1+p.y;
++    const lv_area_t dot={lv_coord_t(x-3),lv_coord_t(y-3),lv_coord_t(x+3),lv_coord_t(y+3)};
++    lv_draw_rect(ctx,&dsc,&dot);
++  }
++}
++static void p4ChartTouch(lv_event_t *){
++  lv_indev_t *indev=lv_indev_get_act(); if(!indev)return;
++  lv_area_t area;lv_obj_get_content_coords(p4ChartDetail,&area);
++  lv_point_t point{};lv_indev_get_point(indev,&point);
++  if(area.x2<=area.x1)return;
++  const int px=point.x<area.x1?area.x1:point.x>area.x2?area.x2:point.x;
++  p4ChartSelect(unsigned(px-area.x1)*p4ChartScale/(area.x2-area.x1));
++}
++static void p4ChartDetailClose(lv_event_t *){
++  if(!p4ChartOverlay)return;
++  lv_obj_del(p4ChartOverlay);p4ChartOverlay=nullptr;p4ChartMetric=-1;
++}
++static void p4ChartDetailOpen(int metric){
++  if(p4ChartOverlay||metric<0||metric>=P4_METRICS)return;
++  p4ChartMetric=metric;p4ChartPick=-1;p4ChartInspecting=false;p4ChartRevision=~p4HistoryRevision;
++  p4ChartOverlay=p4Panel(lv_scr_act(),0,70,1024,530,0x08131e);
++  lv_obj_set_style_radius(p4ChartOverlay,0,0);lv_obj_set_style_border_width(p4ChartOverlay,0,0);
++  lv_obj_add_flag(p4ChartOverlay,LV_OBJ_FLAG_CLICKABLE);
++  p4Label(p4ChartOverlay,p4Names[metric],26,20,&lv_font_montserrat_24,0xeaf3f8);
++  p4ChartReading=p4Label(p4ChartOverlay,"",27,62,&lv_font_montserrat_28,0x6be0ee);
++  p4ChartTime=p4Label(p4ChartOverlay,"",28,104,&lv_font_montserrat_14,0xa4bacb);
++  p4ChartClose=p4CsvAction(p4ChartOverlay,"Back",826,18,170,56,p4ChartDetailClose);
++  p4ChartDetail=lv_chart_create(p4ChartOverlay);
++  if(!p4ChartDetail){p4ChartDetailClose(nullptr);return;}
++  lv_obj_set_pos(p4ChartDetail,143,155);lv_obj_set_size(p4ChartDetail,835,252);
++  lv_obj_clear_flag(p4ChartDetail,LV_OBJ_FLAG_SCROLLABLE);
++  lv_obj_add_flag(p4ChartDetail,LV_OBJ_FLAG_CLICKABLE);
++  lv_obj_set_style_pad_all(p4ChartDetail,4,0);
++  lv_obj_set_style_bg_color(p4ChartDetail,lv_color_hex(0x101f2c),0);
++  lv_obj_set_style_border_width(p4ChartDetail,0,0);lv_obj_set_style_radius(p4ChartDetail,8,0);
++  lv_obj_set_style_line_color(p4ChartDetail,lv_color_hex(0x2c4254),LV_PART_MAIN);
++  lv_obj_set_style_line_width(p4ChartDetail,1,LV_PART_MAIN);
++  lv_obj_set_style_line_width(p4ChartDetail,3,LV_PART_ITEMS);
++  lv_obj_set_style_size(p4ChartDetail,0,LV_PART_INDICATOR);
++  lv_obj_set_style_line_width(p4ChartDetail,2,LV_PART_CURSOR);
++  lv_obj_set_style_bg_opa(p4ChartDetail,LV_OPA_TRANSP,LV_PART_CURSOR);
++  lv_chart_set_type(p4ChartDetail,LV_CHART_TYPE_SCATTER);
++  lv_chart_set_point_count(p4ChartDetail,P4_POINTS);
++  lv_chart_set_range(p4ChartDetail,LV_CHART_AXIS_PRIMARY_X,0,p4ChartScale);
++  lv_chart_set_range(p4ChartDetail,LV_CHART_AXIS_PRIMARY_Y,0,p4ChartScale);
++  lv_chart_set_div_line_count(p4ChartDetail,5,5);
++  p4ChartDetailSeries=lv_chart_add_series(p4ChartDetail,lv_color_hex(0x42c3df),LV_CHART_AXIS_PRIMARY_Y);
++  if(!p4ChartDetailSeries){p4ChartDetailClose(nullptr);return;}
++  // LVGL 8.3 allocates scatter X data but does not release it in the
++  // destructor. Adopt fixed caller-owned arrays so reopen stays bounded.
++  p4ChartDetailSeries->x_ext_buf_assigned=false;
++  lv_chart_set_ext_x_array(p4ChartDetail,p4ChartDetailSeries,p4ChartX);
++  lv_chart_set_ext_y_array(p4ChartDetail,p4ChartDetailSeries,p4ChartY);
++  p4ChartCursor=lv_chart_add_cursor(p4ChartDetail,lv_color_hex(0xc4f0f5),lv_dir_t(LV_DIR_TOP|LV_DIR_BOTTOM));
++  if(!p4ChartCursor){p4ChartDetailClose(nullptr);return;}
++  lv_obj_add_event_cb(p4ChartDetail,p4ChartTouch,LV_EVENT_PRESSING,nullptr);
++  lv_obj_add_event_cb(p4ChartDetail,p4ChartTouch,LV_EVENT_PRESSED,nullptr);
++  lv_obj_add_event_cb(p4ChartDetail,p4ChartDrawIsolated,LV_EVENT_DRAW_POST,nullptr);
++  p4Label(p4ChartOverlay,"HIGH",28,146,&lv_font_montserrat_14,0xa4bacb);
++  p4ChartMax=p4Label(p4ChartOverlay,"",28,165,&lv_font_montserrat_14,0xeaf3f8);
++  p4Label(p4ChartOverlay,"LOW",28,366,&lv_font_montserrat_14,0xa4bacb);
++  p4ChartMin=p4Label(p4ChartOverlay,"",28,385,&lv_font_montserrat_14,0xeaf3f8);
++  p4Label(p4ChartOverlay,"00:00:00",149,417,&lv_font_montserrat_14,0xa4bacb);
++  p4ChartDuration=p4Label(p4ChartOverlay,"",888,417,&lv_font_montserrat_14,0xa4bacb);
++  p4Label(p4ChartOverlay,"Touch or drag along the chart to inspect a sample.",149,463,&lv_font_montserrat_14,0xa4bacb);
++  p4ChartDetailRefresh();
++}
+--- a/tests/native_p4/prepare.py
++++ b/tests/native_p4/prepare.py
+@@ -48,7 +48,8 @@
+ static lv_disp_draw_buf_t p4DrawBuffer;static lv_disp_drv_t p4DisplayDriver;static lv_indev_drv_t p4InputDriver;
+ static lv_color_t pixels[1024*8],*p4Pixels=pixels,frame[1024*600];
+ static bool p4BeginBus(){return true;}
+-static void p4TouchRead(lv_indev_drv_t*,lv_indev_data_t *d){d->state=LV_INDEV_STATE_RELEASED;}
++static bool nativeTouch=false;static lv_point_t nativePoint{};
++static void p4TouchRead(lv_indev_drv_t*,lv_indev_data_t *d){d->point=nativePoint;d->state=nativeTouch?LV_INDEV_STATE_PRESSED:LV_INDEV_STATE_RELEASED;}
+ static void p4Flush(lv_disp_drv_t *d,const lv_area_t *a,lv_color_t *c){for(int y=a->y1;y<=a->y2;y++)for(int x=a->x1;x<=a->x2;x++)if(x>=0&&x<1024&&y>=0&&y<600)frame[y*1024+x]=*c++;lv_disp_flush_ready(d);}
+ '''
+ main='''
+@@ -207,6 +208,38 @@
+   assert(!p4CsvKey[0]&&lv_obj_has_state(p4CsvMake,LV_STATE_DISABLED));
+   lv_event_send(p4CsvClose,LV_EVENT_CLICKED,nullptr);assert(lv_obj_has_flag(p4CsvPage,LV_OBJ_FLAG_HIDDEN)&&queued==before);
+   puts("LVGL session CSV: Health Charts entry, metric selection, no-data buttons, genuine snapshot serialization, expiry and reconnect PASS");
++  now+=15000;p4Snapshot.metric[0]={82.f,now,true};p4UpdateUi();
++  now+=5000;p4Snapshot.metric[0]={88.f,now,true};p4UpdateUi();
++  now+=30000;p4Snapshot.metric[0].valid=false;p4UpdateUi();
++  now+=5000;p4Snapshot.metric[0]={93.f,now,true};p4UpdateUi();
++  lv_event_send(lv_obj_get_parent(p4Charts[0]),LV_EVENT_CLICKED,nullptr);
++  assert(p4ChartOverlay&&p4ChartMetric==0&&p4ChartPick==3);
++  auto *x=lv_chart_get_x_array(p4ChartDetail,p4ChartDetailSeries);
++  auto *y=lv_chart_get_y_array(p4ChartDetail,p4ChartDetailSeries);
++  assert(x[0]==0&&x[1]==125&&x[2]==875&&x[3]==1000);
++  assert(y[0]==30&&y[1]>30&&y[2]==LV_CHART_POINT_NONE&&y[3]==970);
++  assert(!strcmp(lv_label_get_text(p4ChartReading),"199 F"));
++  lv_obj_update_layout(p4ChartDetail);
++  lv_area_t plot;lv_obj_get_content_coords(p4ChartDetail,&plot);
++  nativePoint={lv_coord_t(plot.x1+(plot.x2-plot.x1)*7/8),lv_coord_t((plot.y1+plot.y2)/2)};nativeTouch=true;
++  lv_tick_inc(35);lv_timer_handler();
++  assert(p4ChartPick==2&&!strcmp(lv_label_get_text(p4ChartReading),"No reading"));
++  nativePoint.x=plot.x1+(plot.x2-plot.x1)/8;
++  lv_tick_inc(35);lv_timer_handler();
++  assert(p4ChartPick==1&&!strcmp(lv_label_get_text(p4ChartTime),"00:00:05 into session"));
++  nativeTouch=false;lv_tick_inc(35);lv_timer_handler();
++  render("/tmp/p4-test-chart-detail.ppm");
++  now+=5000;p4Snapshot.metric[0]={94.f,now,true};p4UpdateUi();
++  assert(p4ChartPick==1);
++  ++p4Snapshot.generation;p4Snapshot.metric[0].valid=false;p4UpdateUi();
++  assert(p4HistoryCount==1&&p4ChartPick==0&&!p4ChartInspecting);
++  lv_event_send(p4ChartClose,LV_EVENT_CLICKED,nullptr);
++  assert(!p4ChartOverlay&&queued==before&&!lv_obj_has_flag(p4CsvButton,LV_OBJ_FLAG_HIDDEN));
++  lv_mem_monitor_t chartMem;lv_mem_monitor(&chartMem);const size_t chartFree=chartMem.free_size;
++  for(int i=0;i<30;i++){p4ChartDetailOpen(0);p4ChartDetailClose(nullptr);}
++  lv_mem_monitor(&chartMem);assert(chartMem.free_size+1000>=chartFree);
++  puts("LVGL XY session chart: real elapsed, gaps, inspect, reconnect, stable repeated opens PASS");
++
+ }
+
+ lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %u runnable output options, no browse commands, one-shot and recovery UI PASS; arena %zu / %zu bytes (max %zu)\\n",p4TestCount,memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);

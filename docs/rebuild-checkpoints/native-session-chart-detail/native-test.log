@@ -1,0 +1,13 @@
+LVGL native: sound entry, full-scale controls, simulated failure recovery, and critical visual alert unchanged PASS
+Session CSV snapshot: retained timestamps and thinning, wrap, gaps, displayed units and fresh session boundary PASS
+LVGL session CSV: Health Charts entry, metric selection, no-data buttons, genuine snapshot serialization, expiry and reconnect PASS
+LVGL XY session chart: real elapsed, gaps, inspect, reconnect, stable repeated opens PASS
+LVGL native: 17 runnable output options, no browse commands, one-shot and recovery UI PASS; arena 62224 / 131072 bytes (max 25205)
+LVGL native: sound entry, full-scale controls, simulated failure recovery, and critical visual alert unchanged PASS
+Session CSV snapshot: retained timestamps and thinning, wrap, gaps, displayed units and fresh session boundary PASS
+LVGL session CSV: Health Charts entry, metric selection, no-data buttons, genuine snapshot serialization, expiry and reconnect PASS
+LVGL XY session chart: real elapsed, gaps, inspect, reconnect, stable repeated opens PASS
+LVGL native: 17 runnable output options, no browse commands, one-shot and recovery UI PASS; arena 62224 / 131072 bytes (max 25205)
+Dashboard memory unavailable; scanner remains online
+Dashboard memory exhaustion: no lv_init or crash PASS
+Software framebuffer screenshots saved; no physical-display verification implied.
