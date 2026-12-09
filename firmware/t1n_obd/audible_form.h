@@ -1,6 +1,8 @@
 #pragma once
 #include "audible_bridge.h"
 namespace audible {
+// Action and five settings fields, followed by six fields per custom rule.
+constexpr int SaveFormFields=6+6*CustomCount;
 inline bool unsignedField(const char *s,uint32_t &out){
  if(!s||!*s||strlen(s)>10)return false;
  uint64_t n=0;for(;*s;s++){if(*s<'0'||*s>'9')return false;n=n*10+(*s-'0');if(n>UINT32_MAX)return false;}

@@ -40,7 +40,7 @@ static void audibleStatus(){
 static void audibleAction(){
  // Fixed form protocol. No JSON heap parser, implicit coercion or raw commands.
  auto reject=[](int status,const char *error){web.send(status,"application/json",String("{\"error\":\"")+error+"\"}");};
- if(web.args()>34){reject(400,"Too many fields");return;}
+ if(web.args()>audible::SaveFormFields){reject(400,"Too many fields");return;}
  size_t total=0;
  for(int i=0;i<web.args();i++){
   if(web.argName(i).length()>23||web.arg(i).length()>20){reject(400,"Field too long");return;}
@@ -50,7 +50,7 @@ static void audibleAction(){
  if(total>1024){reject(400,"Form too large");return;}
  const String action=web.arg("action");audible::Request r;
  if(action=="save"){
-  if(web.args()!=34){reject(400,"Complete settings required");return;}
+  if(web.args()!=audible::SaveFormFields){reject(400,"Complete settings required");return;}
   // Keep returned c_str valid for each parse call; no pointer survives get().
   String field;
   if(!audible::parseForm([&](const char*key){field=web.arg(key);return field.c_str();},r)){reject(400,"Invalid settings");return;}
