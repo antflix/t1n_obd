@@ -6,14 +6,14 @@ static uint32_t hzrFanStopAtMs = 0;
 static String hzrFanLastFeedback = "No fan test has been run";
 
 bool hzrRequest(const uint8_t *cmd, size_t len, uint8_t expected, String &out,
-                uint8_t *fanBit = nullptr) {
+                uint8_t *fanBit = nullptr, uint8_t bitMask = 0x04, uint32_t timeoutMs = 950) {
   if (activeModule != MOD_HZR || !diagnosticSession || busy) {
     out = "Connect HVAC / HZRKL (OBD15) first; scanner must be idle.";
     return false;
   }
   uint8_t response[256]; size_t responseLen=0;
   busy = true;
-  bool sent = sendKwpPayload(cmd,len,response,responseLen,950);
+  bool sent = sendKwpPayload(cmd,len,response,responseLen,timeoutMs);
   busy = false;
   if (!sent) { out="No confirmed reply: "+lastError+" / "+lastRxHex; return false; }
   const uint8_t *p=nullptr; size_t n=0;
@@ -33,7 +33,7 @@ bool hzrRequest(const uint8_t *cmd, size_t len, uint8_t expected, String &out,
   }
   if (fanBit) {
     if (n<3 || p[1]!=0x64) {out="Response did not contain 21 64 status: "+bytesHex(p,n);return false;}
-    *fanBit = (p[2] & 0x04) ? 1 : 0;
+    *fanBit = (p[2] & bitMask) ? 1 : 0;
   }
   out = "Positive ECU response: "+bytesHex(p,n);
   return true;
@@ -108,4 +108,42 @@ void hzrFanTick() {
 String hzrFanFeedbackJson() {
   return "{\"active\":"+String(hzrFanOverrideActive?1:0)+
     ",\"message\":\""+jsonEscape(hzrFanLastFeedback)+"\"}";
+}
+
+// Single user-requested cabin blower pulse. This runs while the HTTP handler
+// exclusively owns the scheduler; no polling occurs during the override.
+bool hzrBlowerPulse(String &out) {
+  if(activeModule!=MOD_HZR || !diagnosticSession || busy || hzrFanOverrideActive){
+    out="HVAC is not ready or another diagnostic test is active."; return false;
+  }
+  const uint8_t status[]={0x21,0x64};
+  const uint8_t on[]={0x30,0x10,0x07,0xFF,0x02};
+  const uint8_t off[]={0x30,0x10,0x07,0xFF,0x00};
+  const uint8_t release[]={0x30,0x10,0x00};
+  uint8_t baseline=0, commanded=0; String response;
+  livePolling=false;
+  if(!hzrRequest(status,sizeof(status),0x61,response,&baseline,0x02)){
+    out="Baseline read failed; blower was not commanded. "+response; return false;
+  }
+  out=String("Baseline blower command: ")+(baseline?"ON":"OFF")+".\n";
+  // Set ownership before ON; if its reply is lost the ECU may still act.
+  hzrFanOverrideActive=true;
+  const uint32_t started=millis();
+  bool onOk=hzrRequest(on,sizeof(on),0x70,response);
+  out+=String("ON response: ")+(onOk?"accepted. ":"unconfirmed. ")+response+"\n";
+  if(onOk && (uint32_t)(millis()-started)<1200){
+    bool readOk=hzrRequest(status,sizeof(status),0x61,response,&commanded,0x02,350);
+    out+=readOk ? String("Commanded blower state: ")+(commanded?"ON":"OFF")+" (not proof of physical airflow).\n" : "Commanded-state read unavailable.\n";
+  }
+  // A timed-out ON may still have been received: go straight to OFF.
+  if(onOk){uint32_t target=started+2000;while((int32_t)(target-millis())>0)delay(1);}
+  bool offOk=hzrRequest(off,sizeof(off),0x70,response);
+  out+=String("OFF response: ")+(offOk?"accepted. ":"unconfirmed. ")+response+"\n";
+  bool releaseOk=hzrRequest(release,sizeof(release),0x70,response);
+  out+=String("Return to normal control: ")+(releaseOk?"accepted. ":"NOT CONFIRMED. ")+response+"\n";
+  if(!releaseOk)out+="Check the blower and dash control; cycle ignition off if it remains overridden.";
+  else out+="Check that the dashboard knob controls the blower normally.";
+  hzrFanOverrideActive=false;
+  activity("HVAC cabin blower test: ON "+String(onOk?"acknowledged":"unconfirmed")+", OFF "+String(offOk?"acknowledged":"unconfirmed")+", release "+String(releaseOk?"acknowledged":"UNCONFIRMED"));
+  return onOk && offOk && releaseOk;
 }

@@ -1,0 +1,531 @@
+diff --git a/data/operator_tests.json b/data/operator_tests.json
+index 5ddf13b..cf83961 100644
+--- a/data/operator_tests.json
++++ b/data/operator_tests.json
+@@ -62,14 +62,14 @@
+       "title": "Warning Buzzer",
+       "module": "Cluster",
+       "kind": "Output test",
+-      "setup": "Park, key RUN, engine off. Confirm the cluster buzzer is quiet.",
+-      "run": "Select Warning Buzzer and click Run Test.",
++      "setup": "Park and set the parking brake. Key RUN, engine off. Confirm the cluster buzzer is quiet.",
++      "run": "Click Run Test once. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.",
+       "watch": "Listen for a tone from the cluster.",
+-      "stop": "Click Stop Test once you can tell whether it sounded. Confirm it goes quiet.",
+-      "implication": "Confirm the cluster replied. Compare with the normal headlight reminder.",
+-      "enabled": false,
+-      "reason": "The eight-byte buzzer request has a history-dependent tail. A verified cold-entry model is needed before this scanner can send it.",
+-      "evidence": "Factory/source decoded; physical outcome requires your observation."
++      "stop": "Click Stop Test once you can tell whether it sounded. Confirm it goes quiet. If Stop is unconfirmed, retry Stop or explicitly confirm the buzzer is quiet and normal cluster operation has returned.",
++      "implication": "Record whether you heard the tone and whether it stopped. A command reply does not prove sound or silence. If silent, compare with the normal headlight reminder.",
++      "enabled": true,
++      "reason": "",
++      "evidence": "Pinned DRB direct-first-selection, no-scan Start and factory Stop decoded. This scanner sends that fixed cold-entry payload; later DRB scratch histories are not replayed. Audible response and silence after Stop are not physically verified."
+     },
+     {
+       "id": 10,
+diff --git a/docs/buzzer-offline-patch.md b/docs/buzzer-offline-patch.md
+new file mode 100644
+index 0000000..5aad447
+--- /dev/null
++++ b/docs/buzzer-offline-patch.md
+@@ -0,0 +1,66 @@
++# Proposed cluster warning buzzer increment
++
++Prepared only in this isolated copy. No network/service calls, device access,
++upload, deployment or live tests were performed. Sound and silence after Stop
++remain physically unverified.
++
++The pinned [cold-entry audit](reference/buzzer-cold-entry-source.md) establishes
++the factory **direct first selection without entering the scan page**. Scratch
++starts zero-filled, the intervening wake/identity/optional keepalive preserve
++indexes 4–7, and packet 776 writes indexes 0–3. Thus this specific Start is
++`31 23 01 00 00 00 00 00`, compact frame
++`88 69 F1 31 23 01 00 00 00 00 00 37`.
++
++[The factory catalog](reference/path-catalog.json), path 9, IC row 67, confirms
++packet 776's four-byte template and eight-byte transport input. Its dynamic
++payload stays unresolved in that immutable reference: this patch does not
++generalize the cold case to other factory host histories. Row 68, packet 469,
++defines the fixed three-byte Stop `32 23 01`, including the paired cleanup on
++the saved timeout branch. It matches the existing cluster cleanup exactly.
++All 13 reference manifest hashes match. The raw PE/disassembly and the replay's
++`scratch_replay` dependency are absent here; this increment relies on the saved,
++pinned audit and catalog, not a fresh executable audit or an invented replay.
++
++Guide 9 now uses a completely initialized eight-byte array on every invocation,
++including after previous scanner jobs. It does not emulate retained factory
++scratch, scan tails or the separate three-byte Xentry Start. The existing KI
++route, framing, 20-second cluster deadline, durable pending marker, Stop/cancel,
++cleanup, retry and explicit physical recovery behavior are reused. Connection
++or persistence failure sends no output. Lost/rejected/invalid Start replies
++trigger cleanup without repeating Start. Unconfirmed cleanup blocks successor
++jobs; restart never replays Start. ACKs leave physical observation unchecked.
++
++Both scanner UIs consume the same enabled guide and instructions. UI code and
++embedded browser JS/CSS remain unchanged. The buzzer uses the existing cluster
++Stop Test control to interrupt; the existing Abort presentation for other
++one-shot outputs remains intact. `--catalog-only` regenerates the shared data
++without refreshing unrelated embedded browser assets that were stale in the
++baseline.
++
++Offline commands run successfully:
++
++```sh
++python3 scripts/build_operator_tests.py --catalog-only
++g++ -std=c++17 -Wall -Wextra -Werror tests/operator_runner.cpp -o /tmp/operator_runner_fixture
++/tmp/operator_runner_fixture
++python3 tests/operator_buzzer_source.py
++python3 tests/operator_http.py
++node tests/operator_tests_view.cjs
++git diff --check
++```
++
++The source fixture compares actual fake-runner bytes and the production compact
++framer against the pinned cold Start/frame and factory Stop, and checks all
++shared catalog copies. Runner/HTTP/DOM fixtures cover the deadline, pending
++before output, failed connection/persistence, lost/invalid/rejected replies,
++early cancel, Stop/recovery, no hidden retry, reboot, job isolation and prior-job
++independence. The native UI fixture's enabled count is updated to ten.
++
++The legacy aggregate `python3 tests/operator_sources.py` cannot run in this
++isolated layout: it expects `docs/operator-tests/reference/SHA256SUMS.txt`;
++the references here are under `docs/reference/`. Its additional ATC source
++`atc-output-reference.json` is also absent. The dedicated buzzer source fixture
++passes using only the supplied pinned references. Native LVGL rendering/full
++firmware build and flash-size checks were not run: LVGL/build dependencies and a
++firmware build configuration are not supplied here (`pkg-config --cflags --libs
++lvgl` fails). No physical verification is claimed.
+diff --git a/firmware/sdcard/operator-tests.json b/firmware/sdcard/operator-tests.json
+index 1323705..9f8e505 100644
+--- a/firmware/sdcard/operator-tests.json
++++ b/firmware/sdcard/operator-tests.json
+@@ -1 +1 @@
+-{"schemaVersion":1,"tests":[{"id":1,"title":"Blower Stage 1","module":"HVAC","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Vents open, blower and A/C off.","run":"Run sends one short pulse, approximately two seconds; Stop can end it earlier. The override mask can temporarily affect other HVAC outputs.","watch":"Low-speed fan sound and air at a dash vent.","stop":"The blower pulse ends automatically. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","implication":"If HIGH works but 1 does not, check the low-speed resistor and connector. If both fail, check blower power, ground and motor.","enabled":true,"reason":"","evidence":"Blower airflow field-confirmed. Off and return to normal control are separate commands."},{"id":3,"title":"Recirculated Air","module":"HVAC","kind":"Output test","setup":"Park outside, set the brake, and leave the engine idling for vacuum. A/C off, blower medium, dash vents open, fresh air selected.","run":"Run requests recirculation once, for up to 20 seconds. Stop sooner after observing the flap. The override mask can temporarily affect other HVAC outputs.","watch":"You may hear the flap move or the blower pitch change. The button light alone does not show movement.","stop":"Click Stop Test. Use the dash button to confirm fresh air and recirc both work. Firmware always sends Off followed by return to normal control, including after a lost reply.","implication":"If the request changes but the flap does not, check the vacuum supply, actuator hose and flap.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":4,"title":"Coolant Circulation Pump","module":"HVAC","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Leave the A/C and blower off. Listen from a safe position.","run":"Tap Run Test once for a short pulse. Observe the part; no tool reading is needed.","watch":"Listen for the electric pump to hum briefly.","stop":"The scanner sends Off and returns control after the pulse. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","implication":"A hum shows the pump responded; it does not establish coolant flow.","enabled":true,"reason":"","evidence":"DRB ATC rows 45/46. The exact commands are decoded; physical response on this van is not yet confirmed."},{"id":5,"title":"Coolant Valve","module":"HVAC","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Leave the A/C and blower off. Listen from a safe position.","run":"Tap Run Test once for a short pulse. Observe the part; no tool reading is needed.","watch":"Listen for a click from the valve during the pulse or as it releases.","stop":"The scanner sends Off and returns control after the pulse. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","implication":"A click shows movement, not coolant flow. If it is silent, do not assume a failed valve from the command reply alone.","enabled":true,"reason":"","evidence":"DRB ATC rows 47/48. The exact commands are decoded; physical response on this van is not yet confirmed."},{"id":9,"title":"Warning Buzzer","module":"Cluster","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the cluster buzzer is quiet.","run":"Select Warning Buzzer and click Run Test.","watch":"Listen for a tone from the cluster.","stop":"Click Stop Test once you can tell whether it sounded. Confirm it goes quiet.","implication":"Confirm the cluster replied. Compare with the normal headlight reminder.","enabled":false,"reason":"The eight-byte buzzer request has a history-dependent tail. A verified cold-entry model is needed before this scanner can send it.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":10,"title":"Instrument Pointer","module":"Cluster","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Note where the needles sit.","run":"Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Needles go to zero, then sweep to full scale in about six seconds.","stop":"The needles should return on their own. No tap is needed to finish. If recovery is shown, confirm what the needles actually did.","implication":"Note which needle sticks. If none move, check that the cluster replied.","enabled":true,"reason":"","evidence":"On this van, Start replied 73 23 and needles swept and returned. Stop acknowledgment is not established. Needles returned recovery is a physical confirmation, never a Stop reply."},{"id":11,"title":"Indicator Lamps","module":"Cluster","kind":"Output test","setup":"Park, key RUN, engine off. Let the normal bulb check finish.","run":"Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Dash warning lamps change. SRS is not included.","stop":"Click Stop Test. Confirm the lamps return to their starting state.","implication":"Note which lamp didn\u2019t change. A lit lamp does not test the system behind it.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":12,"title":"Instrument Lcd","module":"Cluster","kind":"Output test","setup":"Park, key RUN, engine off. Note the normal odometer or trip display.","run":"Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Two display patterns. The second pattern isn\u2019t Stop.","stop":"Click Stop Test after both patterns. Confirm the odometer or trip display returns.","implication":"Note any missing or stuck segments.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":13,"title":"Driver Door","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the original CTM and driver lock. Keep the key with you and a window open.","run":"Select Driver Door and click Run Test.","watch":"Look for the driver\u2019s lock to move.","stop":"Click Stop Test. Check the driver\u2019s lock with the normal control.","implication":"If the other locks work, check this door\u2019s linkage and actuator.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":14,"title":"Passenger/Other Doors","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Identify the passenger, sliding and rear locks fitted. Keep the key with you and a window open.","run":"Select Passenger/Other Doors and click Run Test.","watch":"Check each fitted lock for movement.","stop":"Click Stop Test. Check each affected lock with the normal control.","implication":"Note which lock failed to move. Check the local actuator or door contacts if the others move.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":15,"title":"Master Lock Drv Led","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Identify the driver-side LED on the original master-lock switch and note its state.","run":"Select Master Lock DRV LED and click Run Test.","watch":"Look for that LED to change.","stop":"Click Stop Test. Check that the LED returns to its normal indication.","implication":"Compare with the LED during normal locking and check the switch circuit.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":16,"title":"Master Lock Pass Led","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Identify the fitted passenger-side LED on the original master-lock switch and note its state.","run":"Select Master Lock Pass LED and click Run Test.","watch":"Look for that LED to change.","stop":"Click Stop Test. Check that the LED returns to its normal indication.","implication":"Check the passenger indicator and its circuit if the driver-side LED works.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":17,"title":"Display Light","module":"Original radio","kind":"Output test","setup":"Park, key RUN, engine off. Confirm an original diagnostic radio and leave the dimmer steady.","run":"Select Display Light and click Run Test.","watch":"Look for a change in actual display brightness.","stop":"Click Stop Test. Check that normal dimming responds afterward.","implication":"Compare normal dimmer response and verify the radio identity.","enabled":false,"reason":"Identify a fitted original diagnostic radio and verify its session and exit route. Aftermarket radios are not supported.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":18,"title":"Distance Display Actuation","module":"Rear parking assist","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the original optional RFH module and its distance display.","run":"Click Run Test, or press Enter at the original prompt.","watch":"Use the arrows to change the simulated distance. Check that the display follows.","stop":"Press Back to end the simulation. Check that the display returns to normal.","implication":"Record the set value and the displayed value. Check RFH and display faults.","enabled":false,"reason":"Identify a fitted factory RFH and distance display, then verify its connection and 30 11 00 release route. This is a display simulation, not a sensor test.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":20,"title":"Turn Signal Lamps","module":"SSM","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the original optional SSM and switch hazards and indicators off.","run":"Select Turn Signal Lamps and click Run Test.","watch":"Check the exterior turn lamps for a change.","stop":"Click Stop Test. Check that ordinary signals and hazards work again.","implication":"Record which lamps responded. If the test timed out, verify ordinary signal operation before driving.","enabled":false,"reason":"A fitted, disarmed SSM and its diagnostic session have not been established. Verify the SSM route and four-byte Off before enabling.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":21,"title":"Indicator Display","module":"SSM","kind":"Output test","setup":"Park with the factory alarm disarmed. Key RUN, engine off. Find the LED on the towing/intrusion switch.","run":"Click Run Test.","watch":"Look for the switch LED to turn on and off, not a dash-cluster lamp.","stop":"Click Stop Test and check that the switch LED returns to its starting state.","implication":"Confirm the optional SSM replied. Check the switch LED circuit if it did.","enabled":false,"reason":"A fitted, disarmed SSM and towing/intrusion switch LED have not been established. Verify the SSM route and four-byte Off before enabling.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":28,"title":"Reversing Lamp","module":"Shift lever","kind":"Output test","setup":"Secure the parked van. Key RUN, engine off, selector in Park. Arrange a rear view or reflection.","run":"Run reads the baseline first. Select Turn lamps ON only after a fresh shifter reply. Stop sends Off before leaving.","watch":"Look at both white reversing lamps. Compare actual light with the displayed state.","stop":"Stop Test sends Off before leaving. Confirm both reversing lamps go out, then choose All tests.","implication":"Record the mismatch. If only one lamp responds, check that bulb or socket first.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":29,"title":"Actual Values","module":"Shift lever","kind":"Read only","setup":"Park, leave the selector in Park and switch ignition to RUN with the engine off. Open Actual Values.","run":"Run starts a read-only update for up to 30 seconds. Stop read / Back ends it without an output command.","watch":"Fresh supply voltage, raw selector value and literal input/output flags. An unknown selector is not called Park. Leave the selector in Park.","stop":"Click Back after recording the values.","implication":"Check for a fresh reply. Record any mismatch between the displayed position and the lever.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":30,"title":"Read Coding","module":"Transmission","kind":"Read only","setup":"Park with ignition RUN and engine off. Select Read Coding on the responding TCM.","run":"Click Run Test to read the record.","watch":"Coding data or Not Coded.","stop":"Click Back after recording the result.","implication":"Check module identity and communication if the read fails.","enabled":false,"reason":"EGS communication exists, but identity 1A 86 has not been mapped to the DRB variant selector. Verify that mapping and the coding response layout before choosing the newer or legacy read.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":31,"title":"Read Data Set","module":"Transmission","kind":"Read only","setup":"Park with ignition RUN and engine off. Select Read Data Set on the responding TCM.","run":"Click Run Test and let the reads finish.","watch":"Manufacturer data, program set, data set and CVN.","stop":"On the final prompt, click Back after recording the results.","implication":"Save partial results and note which field failed. Check module identity and communication.","enabled":false,"reason":"EGS communication exists, but the DRB variant selector and complete dataset response layouts are not mapped. Verify both before selecting the newer or older read path.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":32,"title":"Read Faults","module":"Shift lever","kind":"Read only","setup":"Keep the van stationary, ignition RUN and engine off. Choose a shifter fault-read screen.","run":"Click Run Test to retrieve faults.","watch":"Codes and descriptions, or a no-fault result after a successful read. Record the screen name too.","stop":"Click Back after recording the result. Leave the fault memory intact.","implication":"Record a failed read as a communication failure.","enabled":false,"reason":"The shifter A1 response has no verified complete wire-to-record envelope for these two factory views. Map it before reporting codes or No faults; no erase is sent.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":51,"title":"Fuel Rail Pressure Sensor","module":"Engine","kind":"Read only","setup":"Select the matching guided sensor check. Turn the key ON and leave the engine OFF.","run":"Click Run Test, then accept the second prompt for the sensor reading.","watch":"The reported sensor voltage. Expected: 0.46\u20130.54 V, key on and engine off.","stop":"Click Back to leave or cancel before continuing at either prompt.","implication":"Record the out-of-range value or failed read. Consult the matched sensor diagnostic procedure.","enabled":false,"reason":"The staged rail-voltage offset is not yet mapped to a validated 61 20 application response. Verify that layout before interpreting the two-step 21 12 / 21 20 read.","evidence":"Factory/source decoded; physical outcome requires your observation."}]}
+\ No newline at end of file
++{"schemaVersion":1,"tests":[{"id":1,"title":"Blower Stage 1","module":"HVAC","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Vents open, blower and A/C off.","run":"Run sends one short pulse, approximately two seconds; Stop can end it earlier. The override mask can temporarily affect other HVAC outputs.","watch":"Low-speed fan sound and air at a dash vent.","stop":"The blower pulse ends automatically. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","implication":"If HIGH works but 1 does not, check the low-speed resistor and connector. If both fail, check blower power, ground and motor.","enabled":true,"reason":"","evidence":"Blower airflow field-confirmed. Off and return to normal control are separate commands."},{"id":3,"title":"Recirculated Air","module":"HVAC","kind":"Output test","setup":"Park outside, set the brake, and leave the engine idling for vacuum. A/C off, blower medium, dash vents open, fresh air selected.","run":"Run requests recirculation once, for up to 20 seconds. Stop sooner after observing the flap. The override mask can temporarily affect other HVAC outputs.","watch":"You may hear the flap move or the blower pitch change. The button light alone does not show movement.","stop":"Click Stop Test. Use the dash button to confirm fresh air and recirc both work. Firmware always sends Off followed by return to normal control, including after a lost reply.","implication":"If the request changes but the flap does not, check the vacuum supply, actuator hose and flap.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":4,"title":"Coolant Circulation Pump","module":"HVAC","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Leave the A/C and blower off. Listen from a safe position.","run":"Tap Run Test once for a short pulse. Observe the part; no tool reading is needed.","watch":"Listen for the electric pump to hum briefly.","stop":"The scanner sends Off and returns control after the pulse. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","implication":"A hum shows the pump responded; it does not establish coolant flow.","enabled":true,"reason":"","evidence":"DRB ATC rows 45/46. The exact commands are decoded; physical response on this van is not yet confirmed."},{"id":5,"title":"Coolant Valve","module":"HVAC","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Leave the A/C and blower off. Listen from a safe position.","run":"Tap Run Test once for a short pulse. Observe the part; no tool reading is needed.","watch":"Listen for a click from the valve during the pulse or as it releases.","stop":"The scanner sends Off and returns control after the pulse. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","implication":"A click shows movement, not coolant flow. If it is silent, do not assume a failed valve from the command reply alone.","enabled":true,"reason":"","evidence":"DRB ATC rows 47/48. The exact commands are decoded; physical response on this van is not yet confirmed."},{"id":9,"title":"Warning Buzzer","module":"Cluster","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Confirm the cluster buzzer is quiet.","run":"Click Run Test once. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Listen for a tone from the cluster.","stop":"Click Stop Test once you can tell whether it sounded. Confirm it goes quiet. If Stop is unconfirmed, retry Stop or explicitly confirm the buzzer is quiet and normal cluster operation has returned.","implication":"Record whether you heard the tone and whether it stopped. A command reply does not prove sound or silence. If silent, compare with the normal headlight reminder.","enabled":true,"reason":"","evidence":"Pinned DRB direct-first-selection, no-scan Start and factory Stop decoded. This scanner sends that fixed cold-entry payload; later DRB scratch histories are not replayed. Audible response and silence after Stop are not physically verified."},{"id":10,"title":"Instrument Pointer","module":"Cluster","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Note where the needles sit.","run":"Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Needles go to zero, then sweep to full scale in about six seconds.","stop":"The needles should return on their own. No tap is needed to finish. If recovery is shown, confirm what the needles actually did.","implication":"Note which needle sticks. If none move, check that the cluster replied.","enabled":true,"reason":"","evidence":"On this van, Start replied 73 23 and needles swept and returned. Stop acknowledgment is not established. Needles returned recovery is a physical confirmation, never a Stop reply."},{"id":11,"title":"Indicator Lamps","module":"Cluster","kind":"Output test","setup":"Park, key RUN, engine off. Let the normal bulb check finish.","run":"Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Dash warning lamps change. SRS is not included.","stop":"Click Stop Test. Confirm the lamps return to their starting state.","implication":"Note which lamp didn\u2019t change. A lit lamp does not test the system behind it.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":12,"title":"Instrument Lcd","module":"Cluster","kind":"Output test","setup":"Park, key RUN, engine off. Note the normal odometer or trip display.","run":"Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Two display patterns. The second pattern isn\u2019t Stop.","stop":"Click Stop Test after both patterns. Confirm the odometer or trip display returns.","implication":"Note any missing or stuck segments.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":13,"title":"Driver Door","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the original CTM and driver lock. Keep the key with you and a window open.","run":"Select Driver Door and click Run Test.","watch":"Look for the driver\u2019s lock to move.","stop":"Click Stop Test. Check the driver\u2019s lock with the normal control.","implication":"If the other locks work, check this door\u2019s linkage and actuator.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":14,"title":"Passenger/Other Doors","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Identify the passenger, sliding and rear locks fitted. Keep the key with you and a window open.","run":"Select Passenger/Other Doors and click Run Test.","watch":"Check each fitted lock for movement.","stop":"Click Stop Test. Check each affected lock with the normal control.","implication":"Note which lock failed to move. Check the local actuator or door contacts if the others move.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":15,"title":"Master Lock Drv Led","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Identify the driver-side LED on the original master-lock switch and note its state.","run":"Select Master Lock DRV LED and click Run Test.","watch":"Look for that LED to change.","stop":"Click Stop Test. Check that the LED returns to its normal indication.","implication":"Compare with the LED during normal locking and check the switch circuit.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":16,"title":"Master Lock Pass Led","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Identify the fitted passenger-side LED on the original master-lock switch and note its state.","run":"Select Master Lock Pass LED and click Run Test.","watch":"Look for that LED to change.","stop":"Click Stop Test. Check that the LED returns to its normal indication.","implication":"Check the passenger indicator and its circuit if the driver-side LED works.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":17,"title":"Display Light","module":"Original radio","kind":"Output test","setup":"Park, key RUN, engine off. Confirm an original diagnostic radio and leave the dimmer steady.","run":"Select Display Light and click Run Test.","watch":"Look for a change in actual display brightness.","stop":"Click Stop Test. Check that normal dimming responds afterward.","implication":"Compare normal dimmer response and verify the radio identity.","enabled":false,"reason":"Identify a fitted original diagnostic radio and verify its session and exit route. Aftermarket radios are not supported.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":18,"title":"Distance Display Actuation","module":"Rear parking assist","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the original optional RFH module and its distance display.","run":"Click Run Test, or press Enter at the original prompt.","watch":"Use the arrows to change the simulated distance. Check that the display follows.","stop":"Press Back to end the simulation. Check that the display returns to normal.","implication":"Record the set value and the displayed value. Check RFH and display faults.","enabled":false,"reason":"Identify a fitted factory RFH and distance display, then verify its connection and 30 11 00 release route. This is a display simulation, not a sensor test.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":20,"title":"Turn Signal Lamps","module":"SSM","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the original optional SSM and switch hazards and indicators off.","run":"Select Turn Signal Lamps and click Run Test.","watch":"Check the exterior turn lamps for a change.","stop":"Click Stop Test. Check that ordinary signals and hazards work again.","implication":"Record which lamps responded. If the test timed out, verify ordinary signal operation before driving.","enabled":false,"reason":"A fitted, disarmed SSM and its diagnostic session have not been established. Verify the SSM route and four-byte Off before enabling.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":21,"title":"Indicator Display","module":"SSM","kind":"Output test","setup":"Park with the factory alarm disarmed. Key RUN, engine off. Find the LED on the towing/intrusion switch.","run":"Click Run Test.","watch":"Look for the switch LED to turn on and off, not a dash-cluster lamp.","stop":"Click Stop Test and check that the switch LED returns to its starting state.","implication":"Confirm the optional SSM replied. Check the switch LED circuit if it did.","enabled":false,"reason":"A fitted, disarmed SSM and towing/intrusion switch LED have not been established. Verify the SSM route and four-byte Off before enabling.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":28,"title":"Reversing Lamp","module":"Shift lever","kind":"Output test","setup":"Secure the parked van. Key RUN, engine off, selector in Park. Arrange a rear view or reflection.","run":"Run reads the baseline first. Select Turn lamps ON only after a fresh shifter reply. Stop sends Off before leaving.","watch":"Look at both white reversing lamps. Compare actual light with the displayed state.","stop":"Stop Test sends Off before leaving. Confirm both reversing lamps go out, then choose All tests.","implication":"Record the mismatch. If only one lamp responds, check that bulb or socket first.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":29,"title":"Actual Values","module":"Shift lever","kind":"Read only","setup":"Park, leave the selector in Park and switch ignition to RUN with the engine off. Open Actual Values.","run":"Run starts a read-only update for up to 30 seconds. Stop read / Back ends it without an output command.","watch":"Fresh supply voltage, raw selector value and literal input/output flags. An unknown selector is not called Park. Leave the selector in Park.","stop":"Click Back after recording the values.","implication":"Check for a fresh reply. Record any mismatch between the displayed position and the lever.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":30,"title":"Read Coding","module":"Transmission","kind":"Read only","setup":"Park with ignition RUN and engine off. Select Read Coding on the responding TCM.","run":"Click Run Test to read the record.","watch":"Coding data or Not Coded.","stop":"Click Back after recording the result.","implication":"Check module identity and communication if the read fails.","enabled":false,"reason":"EGS communication exists, but identity 1A 86 has not been mapped to the DRB variant selector. Verify that mapping and the coding response layout before choosing the newer or legacy read.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":31,"title":"Read Data Set","module":"Transmission","kind":"Read only","setup":"Park with ignition RUN and engine off. Select Read Data Set on the responding TCM.","run":"Click Run Test and let the reads finish.","watch":"Manufacturer data, program set, data set and CVN.","stop":"On the final prompt, click Back after recording the results.","implication":"Save partial results and note which field failed. Check module identity and communication.","enabled":false,"reason":"EGS communication exists, but the DRB variant selector and complete dataset response layouts are not mapped. Verify both before selecting the newer or older read path.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":32,"title":"Read Faults","module":"Shift lever","kind":"Read only","setup":"Keep the van stationary, ignition RUN and engine off. Choose a shifter fault-read screen.","run":"Click Run Test to retrieve faults.","watch":"Codes and descriptions, or a no-fault result after a successful read. Record the screen name too.","stop":"Click Back after recording the result. Leave the fault memory intact.","implication":"Record a failed read as a communication failure.","enabled":false,"reason":"The shifter A1 response has no verified complete wire-to-record envelope for these two factory views. Map it before reporting codes or No faults; no erase is sent.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":51,"title":"Fuel Rail Pressure Sensor","module":"Engine","kind":"Read only","setup":"Select the matching guided sensor check. Turn the key ON and leave the engine OFF.","run":"Click Run Test, then accept the second prompt for the sensor reading.","watch":"The reported sensor voltage. Expected: 0.46\u20130.54 V, key on and engine off.","stop":"Click Back to leave or cancel before continuing at either prompt.","implication":"Record the out-of-range value or failed read. Consult the matched sensor diagnostic procedure.","enabled":false,"reason":"The staged rail-voltage offset is not yet mapped to a validated 61 20 application response. Verify that layout before interpreting the two-step 21 12 / 21 20 read.","evidence":"Factory/source decoded; physical outcome requires your observation."}]}
+\ No newline at end of file
+diff --git a/firmware/t1n_obd/39_operator_tests.ino b/firmware/t1n_obd/39_operator_tests.ino
+index 7feb1d7..5804e4e 100644
+--- a/firmware/t1n_obd/39_operator_tests.ino
++++ b/firmware/t1n_obd/39_operator_tests.ino
+@@ -10,8 +10,9 @@ public:
+  }
+  bool connect(int id) override {
+   const bool hvac=optest::Runner::hvacGuide(id);
+-  if(!hvac&&id!=10&&id!=11&&id!=12&&id!=28&&id!=29)return false;
+-  ModuleId module=hvac?MOD_HZR:(id>=10&&id<=12)?MOD_KI:MOD_EWM;
++  const bool cluster=optest::Runner::clusterGuide(id);
++  if(!hvac&&!cluster&&id!=28&&id!=29)return false;
++  ModuleId module=hvac?MOD_HZR:cluster?MOD_KI:MOD_EWM;
+   if(activeModule!=module||!diagnosticSession){if(diagnosticSession)disconnectCurrentModule();requestedModule=module;if(!connectModule(module))return false;}
+   livePolling=false;return diagnosticSession&&activeModule==module;
+  }
+diff --git a/firmware/t1n_obd/operator_assets_generated.h b/firmware/t1n_obd/operator_assets_generated.h
+index 78085d5..0b613ac 100644
+--- a/firmware/t1n_obd/operator_assets_generated.h
++++ b/firmware/t1n_obd/operator_assets_generated.h
+@@ -1,5 +1,5 @@
+ #pragma once
+-static const char OP_CATALOG[] PROGMEM=R"OPTASSET({"schemaVersion":1,"tests":[{"id":1,"title":"Blower Stage 1","module":"HVAC","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Vents open, blower and A/C off.","run":"Run sends one short pulse, approximately two seconds; Stop can end it earlier. The override mask can temporarily affect other HVAC outputs.","watch":"Low-speed fan sound and air at a dash vent.","stop":"The blower pulse ends automatically. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","implication":"If HIGH works but 1 does not, check the low-speed resistor and connector. If both fail, check blower power, ground and motor.","enabled":true,"reason":"","evidence":"Blower airflow field-confirmed. Off and return to normal control are separate commands."},{"id":3,"title":"Recirculated Air","module":"HVAC","kind":"Output test","setup":"Park outside, set the brake, and leave the engine idling for vacuum. A/C off, blower medium, dash vents open, fresh air selected.","run":"Run requests recirculation once, for up to 20 seconds. Stop sooner after observing the flap. The override mask can temporarily affect other HVAC outputs.","watch":"You may hear the flap move or the blower pitch change. The button light alone does not show movement.","stop":"Click Stop Test. Use the dash button to confirm fresh air and recirc both work. Firmware always sends Off followed by return to normal control, including after a lost reply.","implication":"If the request changes but the flap does not, check the vacuum supply, actuator hose and flap.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":4,"title":"Coolant Circulation Pump","module":"HVAC","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Leave the A/C and blower off. Listen from a safe position.","run":"Tap Run Test once for a short pulse. Observe the part; no tool reading is needed.","watch":"Listen for the electric pump to hum briefly.","stop":"The scanner sends Off and returns control after the pulse. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","implication":"A hum shows the pump responded; it does not establish coolant flow.","enabled":true,"reason":"","evidence":"DRB ATC rows 45/46. The exact commands are decoded; physical response on this van is not yet confirmed."},{"id":5,"title":"Coolant Valve","module":"HVAC","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Leave the A/C and blower off. Listen from a safe position.","run":"Tap Run Test once for a short pulse. Observe the part; no tool reading is needed.","watch":"Listen for a click from the valve during the pulse or as it releases.","stop":"The scanner sends Off and returns control after the pulse. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","implication":"A click shows movement, not coolant flow. If it is silent, do not assume a failed valve from the command reply alone.","enabled":true,"reason":"","evidence":"DRB ATC rows 47/48. The exact commands are decoded; physical response on this van is not yet confirmed."},{"id":9,"title":"Warning Buzzer","module":"Cluster","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the cluster buzzer is quiet.","run":"Select Warning Buzzer and click Run Test.","watch":"Listen for a tone from the cluster.","stop":"Click Stop Test once you can tell whether it sounded. Confirm it goes quiet.","implication":"Confirm the cluster replied. Compare with the normal headlight reminder.","enabled":false,"reason":"The eight-byte buzzer request has a history-dependent tail. A verified cold-entry model is needed before this scanner can send it.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":10,"title":"Instrument Pointer","module":"Cluster","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Note where the needles sit.","run":"Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Needles go to zero, then sweep to full scale in about six seconds.","stop":"The needles should return on their own. No tap is needed to finish. If recovery is shown, confirm what the needles actually did.","implication":"Note which needle sticks. If none move, check that the cluster replied.","enabled":true,"reason":"","evidence":"On this van, Start replied 73 23 and needles swept and returned. Stop acknowledgment is not established. Needles returned recovery is a physical confirmation, never a Stop reply."},{"id":11,"title":"Indicator Lamps","module":"Cluster","kind":"Output test","setup":"Park, key RUN, engine off. Let the normal bulb check finish.","run":"Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Dash warning lamps change. SRS is not included.","stop":"Click Stop Test. Confirm the lamps return to their starting state.","implication":"Note which lamp didn\u2019t change. A lit lamp does not test the system behind it.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":12,"title":"Instrument Lcd","module":"Cluster","kind":"Output test","setup":"Park, key RUN, engine off. Note the normal odometer or trip display.","run":"Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Two display patterns. The second pattern isn\u2019t Stop.","stop":"Click Stop Test after both patterns. Confirm the odometer or trip display returns.","implication":"Note any missing or stuck segments.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":13,"title":"Driver Door","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the original CTM and driver lock. Keep the key with you and a window open.","run":"Select Driver Door and click Run Test.","watch":"Look for the driver\u2019s lock to move.","stop":"Click Stop Test. Check the driver\u2019s lock with the normal control.","implication":"If the other locks work, check this door\u2019s linkage and actuator.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":14,"title":"Passenger/Other Doors","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Identify the passenger, sliding and rear locks fitted. Keep the key with you and a window open.","run":"Select Passenger/Other Doors and click Run Test.","watch":"Check each fitted lock for movement.","stop":"Click Stop Test. Check each affected lock with the normal control.","implication":"Note which lock failed to move. Check the local actuator or door contacts if the others move.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":15,"title":"Master Lock Drv Led","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Identify the driver-side LED on the original master-lock switch and note its state.","run":"Select Master Lock DRV LED and click Run Test.","watch":"Look for that LED to change.","stop":"Click Stop Test. Check that the LED returns to its normal indication.","implication":"Compare with the LED during normal locking and check the switch circuit.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":16,"title":"Master Lock Pass Led","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Identify the fitted passenger-side LED on the original master-lock switch and note its state.","run":"Select Master Lock Pass LED and click Run Test.","watch":"Look for that LED to change.","stop":"Click Stop Test. Check that the LED returns to its normal indication.","implication":"Check the passenger indicator and its circuit if the driver-side LED works.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":17,"title":"Display Light","module":"Original radio","kind":"Output test","setup":"Park, key RUN, engine off. Confirm an original diagnostic radio and leave the dimmer steady.","run":"Select Display Light and click Run Test.","watch":"Look for a change in actual display brightness.","stop":"Click Stop Test. Check that normal dimming responds afterward.","implication":"Compare normal dimmer response and verify the radio identity.","enabled":false,"reason":"Identify a fitted original diagnostic radio and verify its session and exit route. Aftermarket radios are not supported.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":18,"title":"Distance Display Actuation","module":"Rear parking assist","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the original optional RFH module and its distance display.","run":"Click Run Test, or press Enter at the original prompt.","watch":"Use the arrows to change the simulated distance. Check that the display follows.","stop":"Press Back to end the simulation. Check that the display returns to normal.","implication":"Record the set value and the displayed value. Check RFH and display faults.","enabled":false,"reason":"Identify a fitted factory RFH and distance display, then verify its connection and 30 11 00 release route. This is a display simulation, not a sensor test.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":20,"title":"Turn Signal Lamps","module":"SSM","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the original optional SSM and switch hazards and indicators off.","run":"Select Turn Signal Lamps and click Run Test.","watch":"Check the exterior turn lamps for a change.","stop":"Click Stop Test. Check that ordinary signals and hazards work again.","implication":"Record which lamps responded. If the test timed out, verify ordinary signal operation before driving.","enabled":false,"reason":"A fitted, disarmed SSM and its diagnostic session have not been established. Verify the SSM route and four-byte Off before enabling.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":21,"title":"Indicator Display","module":"SSM","kind":"Output test","setup":"Park with the factory alarm disarmed. Key RUN, engine off. Find the LED on the towing/intrusion switch.","run":"Click Run Test.","watch":"Look for the switch LED to turn on and off, not a dash-cluster lamp.","stop":"Click Stop Test and check that the switch LED returns to its starting state.","implication":"Confirm the optional SSM replied. Check the switch LED circuit if it did.","enabled":false,"reason":"A fitted, disarmed SSM and towing/intrusion switch LED have not been established. Verify the SSM route and four-byte Off before enabling.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":28,"title":"Reversing Lamp","module":"Shift lever","kind":"Output test","setup":"Secure the parked van. Key RUN, engine off, selector in Park. Arrange a rear view or reflection.","run":"Run reads the baseline first. Select Turn lamps ON only after a fresh shifter reply. Stop sends Off before leaving.","watch":"Look at both white reversing lamps. Compare actual light with the displayed state.","stop":"Stop Test sends Off before leaving. Confirm both reversing lamps go out, then choose All tests.","implication":"Record the mismatch. If only one lamp responds, check that bulb or socket first.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":29,"title":"Actual Values","module":"Shift lever","kind":"Read only","setup":"Park, leave the selector in Park and switch ignition to RUN with the engine off. Open Actual Values.","run":"Run starts a read-only update for up to 30 seconds. Stop read / Back ends it without an output command.","watch":"Fresh supply voltage, raw selector value and literal input/output flags. An unknown selector is not called Park. Leave the selector in Park.","stop":"Click Back after recording the values.","implication":"Check for a fresh reply. Record any mismatch between the displayed position and the lever.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":30,"title":"Read Coding","module":"Transmission","kind":"Read only","setup":"Park with ignition RUN and engine off. Select Read Coding on the responding TCM.","run":"Click Run Test to read the record.","watch":"Coding data or Not Coded.","stop":"Click Back after recording the result.","implication":"Check module identity and communication if the read fails.","enabled":false,"reason":"EGS communication exists, but identity 1A 86 has not been mapped to the DRB variant selector. Verify that mapping and the coding response layout before choosing the newer or legacy read.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":31,"title":"Read Data Set","module":"Transmission","kind":"Read only","setup":"Park with ignition RUN and engine off. Select Read Data Set on the responding TCM.","run":"Click Run Test and let the reads finish.","watch":"Manufacturer data, program set, data set and CVN.","stop":"On the final prompt, click Back after recording the results.","implication":"Save partial results and note which field failed. Check module identity and communication.","enabled":false,"reason":"EGS communication exists, but the DRB variant selector and complete dataset response layouts are not mapped. Verify both before selecting the newer or older read path.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":32,"title":"Read Faults","module":"Shift lever","kind":"Read only","setup":"Keep the van stationary, ignition RUN and engine off. Choose a shifter fault-read screen.","run":"Click Run Test to retrieve faults.","watch":"Codes and descriptions, or a no-fault result after a successful read. Record the screen name too.","stop":"Click Back after recording the result. Leave the fault memory intact.","implication":"Record a failed read as a communication failure.","enabled":false,"reason":"The shifter A1 response has no verified complete wire-to-record envelope for these two factory views. Map it before reporting codes or No faults; no erase is sent.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":51,"title":"Fuel Rail Pressure Sensor","module":"Engine","kind":"Read only","setup":"Select the matching guided sensor check. Turn the key ON and leave the engine OFF.","run":"Click Run Test, then accept the second prompt for the sensor reading.","watch":"The reported sensor voltage. Expected: 0.46\u20130.54 V, key on and engine off.","stop":"Click Back to leave or cancel before continuing at either prompt.","implication":"Record the out-of-range value or failed read. Consult the matched sensor diagnostic procedure.","enabled":false,"reason":"The staged rail-voltage offset is not yet mapped to a validated 61 20 application response. Verify that layout before interpreting the two-step 21 12 / 21 20 read.","evidence":"Factory/source decoded; physical outcome requires your observation."}]})OPTASSET";
++static const char OP_CATALOG[] PROGMEM=R"OPTASSET({"schemaVersion":1,"tests":[{"id":1,"title":"Blower Stage 1","module":"HVAC","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Vents open, blower and A/C off.","run":"Run sends one short pulse, approximately two seconds; Stop can end it earlier. The override mask can temporarily affect other HVAC outputs.","watch":"Low-speed fan sound and air at a dash vent.","stop":"The blower pulse ends automatically. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","implication":"If HIGH works but 1 does not, check the low-speed resistor and connector. If both fail, check blower power, ground and motor.","enabled":true,"reason":"","evidence":"Blower airflow field-confirmed. Off and return to normal control are separate commands."},{"id":3,"title":"Recirculated Air","module":"HVAC","kind":"Output test","setup":"Park outside, set the brake, and leave the engine idling for vacuum. A/C off, blower medium, dash vents open, fresh air selected.","run":"Run requests recirculation once, for up to 20 seconds. Stop sooner after observing the flap. The override mask can temporarily affect other HVAC outputs.","watch":"You may hear the flap move or the blower pitch change. The button light alone does not show movement.","stop":"Click Stop Test. Use the dash button to confirm fresh air and recirc both work. Firmware always sends Off followed by return to normal control, including after a lost reply.","implication":"If the request changes but the flap does not, check the vacuum supply, actuator hose and flap.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":4,"title":"Coolant Circulation Pump","module":"HVAC","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Leave the A/C and blower off. Listen from a safe position.","run":"Tap Run Test once for a short pulse. Observe the part; no tool reading is needed.","watch":"Listen for the electric pump to hum briefly.","stop":"The scanner sends Off and returns control after the pulse. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","implication":"A hum shows the pump responded; it does not establish coolant flow.","enabled":true,"reason":"","evidence":"DRB ATC rows 45/46. The exact commands are decoded; physical response on this van is not yet confirmed."},{"id":5,"title":"Coolant Valve","module":"HVAC","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Leave the A/C and blower off. Listen from a safe position.","run":"Tap Run Test once for a short pulse. Observe the part; no tool reading is needed.","watch":"Listen for a click from the valve during the pulse or as it releases.","stop":"The scanner sends Off and returns control after the pulse. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","implication":"A click shows movement, not coolant flow. If it is silent, do not assume a failed valve from the command reply alone.","enabled":true,"reason":"","evidence":"DRB ATC rows 47/48. The exact commands are decoded; physical response on this van is not yet confirmed."},{"id":9,"title":"Warning Buzzer","module":"Cluster","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Confirm the cluster buzzer is quiet.","run":"Click Run Test once. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Listen for a tone from the cluster.","stop":"Click Stop Test once you can tell whether it sounded. Confirm it goes quiet. If Stop is unconfirmed, retry Stop or explicitly confirm the buzzer is quiet and normal cluster operation has returned.","implication":"Record whether you heard the tone and whether it stopped. A command reply does not prove sound or silence. If silent, compare with the normal headlight reminder.","enabled":true,"reason":"","evidence":"Pinned DRB direct-first-selection, no-scan Start and factory Stop decoded. This scanner sends that fixed cold-entry payload; later DRB scratch histories are not replayed. Audible response and silence after Stop are not physically verified."},{"id":10,"title":"Instrument Pointer","module":"Cluster","kind":"Output test","setup":"Park and set the parking brake. Key RUN, engine off. Note where the needles sit.","run":"Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Needles go to zero, then sweep to full scale in about six seconds.","stop":"The needles should return on their own. No tap is needed to finish. If recovery is shown, confirm what the needles actually did.","implication":"Note which needle sticks. If none move, check that the cluster replied.","enabled":true,"reason":"","evidence":"On this van, Start replied 73 23 and needles swept and returned. Stop acknowledgment is not established. Needles returned recovery is a physical confirmation, never a Stop reply."},{"id":11,"title":"Indicator Lamps","module":"Cluster","kind":"Output test","setup":"Park, key RUN, engine off. Let the normal bulb check finish.","run":"Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Dash warning lamps change. SRS is not included.","stop":"Click Stop Test. Confirm the lamps return to their starting state.","implication":"Note which lamp didn\u2019t change. A lit lamp does not test the system behind it.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":12,"title":"Instrument Lcd","module":"Cluster","kind":"Output test","setup":"Park, key RUN, engine off. Note the normal odometer or trip display.","run":"Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","watch":"Two display patterns. The second pattern isn\u2019t Stop.","stop":"Click Stop Test after both patterns. Confirm the odometer or trip display returns.","implication":"Note any missing or stuck segments.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":13,"title":"Driver Door","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the original CTM and driver lock. Keep the key with you and a window open.","run":"Select Driver Door and click Run Test.","watch":"Look for the driver\u2019s lock to move.","stop":"Click Stop Test. Check the driver\u2019s lock with the normal control.","implication":"If the other locks work, check this door\u2019s linkage and actuator.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":14,"title":"Passenger/Other Doors","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Identify the passenger, sliding and rear locks fitted. Keep the key with you and a window open.","run":"Select Passenger/Other Doors and click Run Test.","watch":"Check each fitted lock for movement.","stop":"Click Stop Test. Check each affected lock with the normal control.","implication":"Note which lock failed to move. Check the local actuator or door contacts if the others move.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":15,"title":"Master Lock Drv Led","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Identify the driver-side LED on the original master-lock switch and note its state.","run":"Select Master Lock DRV LED and click Run Test.","watch":"Look for that LED to change.","stop":"Click Stop Test. Check that the LED returns to its normal indication.","implication":"Compare with the LED during normal locking and check the switch circuit.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":16,"title":"Master Lock Pass Led","module":"CTM","kind":"Output test","setup":"Park, key RUN, engine off. Identify the fitted passenger-side LED on the original master-lock switch and note its state.","run":"Select Master Lock Pass LED and click Run Test.","watch":"Look for that LED to change.","stop":"Click Stop Test. Check that the LED returns to its normal indication.","implication":"Check the passenger indicator and its circuit if the driver-side LED works.","enabled":false,"reason":"CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module\u2019s address.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":17,"title":"Display Light","module":"Original radio","kind":"Output test","setup":"Park, key RUN, engine off. Confirm an original diagnostic radio and leave the dimmer steady.","run":"Select Display Light and click Run Test.","watch":"Look for a change in actual display brightness.","stop":"Click Stop Test. Check that normal dimming responds afterward.","implication":"Compare normal dimmer response and verify the radio identity.","enabled":false,"reason":"Identify a fitted original diagnostic radio and verify its session and exit route. Aftermarket radios are not supported.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":18,"title":"Distance Display Actuation","module":"Rear parking assist","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the original optional RFH module and its distance display.","run":"Click Run Test, or press Enter at the original prompt.","watch":"Use the arrows to change the simulated distance. Check that the display follows.","stop":"Press Back to end the simulation. Check that the display returns to normal.","implication":"Record the set value and the displayed value. Check RFH and display faults.","enabled":false,"reason":"Identify a fitted factory RFH and distance display, then verify its connection and 30 11 00 release route. This is a display simulation, not a sensor test.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":20,"title":"Turn Signal Lamps","module":"SSM","kind":"Output test","setup":"Park, key RUN, engine off. Confirm the original optional SSM and switch hazards and indicators off.","run":"Select Turn Signal Lamps and click Run Test.","watch":"Check the exterior turn lamps for a change.","stop":"Click Stop Test. Check that ordinary signals and hazards work again.","implication":"Record which lamps responded. If the test timed out, verify ordinary signal operation before driving.","enabled":false,"reason":"A fitted, disarmed SSM and its diagnostic session have not been established. Verify the SSM route and four-byte Off before enabling.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":21,"title":"Indicator Display","module":"SSM","kind":"Output test","setup":"Park with the factory alarm disarmed. Key RUN, engine off. Find the LED on the towing/intrusion switch.","run":"Click Run Test.","watch":"Look for the switch LED to turn on and off, not a dash-cluster lamp.","stop":"Click Stop Test and check that the switch LED returns to its starting state.","implication":"Confirm the optional SSM replied. Check the switch LED circuit if it did.","enabled":false,"reason":"A fitted, disarmed SSM and towing/intrusion switch LED have not been established. Verify the SSM route and four-byte Off before enabling.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":28,"title":"Reversing Lamp","module":"Shift lever","kind":"Output test","setup":"Secure the parked van. Key RUN, engine off, selector in Park. Arrange a rear view or reflection.","run":"Run reads the baseline first. Select Turn lamps ON only after a fresh shifter reply. Stop sends Off before leaving.","watch":"Look at both white reversing lamps. Compare actual light with the displayed state.","stop":"Stop Test sends Off before leaving. Confirm both reversing lamps go out, then choose All tests.","implication":"Record the mismatch. If only one lamp responds, check that bulb or socket first.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":29,"title":"Actual Values","module":"Shift lever","kind":"Read only","setup":"Park, leave the selector in Park and switch ignition to RUN with the engine off. Open Actual Values.","run":"Run starts a read-only update for up to 30 seconds. Stop read / Back ends it without an output command.","watch":"Fresh supply voltage, raw selector value and literal input/output flags. An unknown selector is not called Park. Leave the selector in Park.","stop":"Click Back after recording the values.","implication":"Check for a fresh reply. Record any mismatch between the displayed position and the lever.","enabled":true,"reason":"","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":30,"title":"Read Coding","module":"Transmission","kind":"Read only","setup":"Park with ignition RUN and engine off. Select Read Coding on the responding TCM.","run":"Click Run Test to read the record.","watch":"Coding data or Not Coded.","stop":"Click Back after recording the result.","implication":"Check module identity and communication if the read fails.","enabled":false,"reason":"EGS communication exists, but identity 1A 86 has not been mapped to the DRB variant selector. Verify that mapping and the coding response layout before choosing the newer or legacy read.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":31,"title":"Read Data Set","module":"Transmission","kind":"Read only","setup":"Park with ignition RUN and engine off. Select Read Data Set on the responding TCM.","run":"Click Run Test and let the reads finish.","watch":"Manufacturer data, program set, data set and CVN.","stop":"On the final prompt, click Back after recording the results.","implication":"Save partial results and note which field failed. Check module identity and communication.","enabled":false,"reason":"EGS communication exists, but the DRB variant selector and complete dataset response layouts are not mapped. Verify both before selecting the newer or older read path.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":32,"title":"Read Faults","module":"Shift lever","kind":"Read only","setup":"Keep the van stationary, ignition RUN and engine off. Choose a shifter fault-read screen.","run":"Click Run Test to retrieve faults.","watch":"Codes and descriptions, or a no-fault result after a successful read. Record the screen name too.","stop":"Click Back after recording the result. Leave the fault memory intact.","implication":"Record a failed read as a communication failure.","enabled":false,"reason":"The shifter A1 response has no verified complete wire-to-record envelope for these two factory views. Map it before reporting codes or No faults; no erase is sent.","evidence":"Factory/source decoded; physical outcome requires your observation."},{"id":51,"title":"Fuel Rail Pressure Sensor","module":"Engine","kind":"Read only","setup":"Select the matching guided sensor check. Turn the key ON and leave the engine OFF.","run":"Click Run Test, then accept the second prompt for the sensor reading.","watch":"The reported sensor voltage. Expected: 0.46\u20130.54 V, key on and engine off.","stop":"Click Back to leave or cancel before continuing at either prompt.","implication":"Record the out-of-range value or failed read. Consult the matched sensor diagnostic procedure.","enabled":false,"reason":"The staged rail-voltage offset is not yet mapped to a validated 61 20 application response. Verify that layout before interpreting the two-step 21 12 / 21 20 read.","evidence":"Factory/source decoded; physical outcome requires your observation."}]})OPTASSET";
+ static const char OP_JS[] PROGMEM=R"OPTASSET(/* Shared Tests surface. GETs never run tests; all outputs need explicit actions. */
+ window.createOperatorTests=function(root){
+  const escape=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+diff --git a/firmware/t1n_obd/operator_catalog.h b/firmware/t1n_obd/operator_catalog.h
+index 3e8858a..7a99587 100644
+--- a/firmware/t1n_obd/operator_catalog.h
++++ b/firmware/t1n_obd/operator_catalog.h
+@@ -5,7 +5,7 @@ static const OperatorGuide OP_GUIDES[]={
+   {3,"Recirculated Air","HVAC","Output test","Park outside, set the brake, and leave the engine idling for vacuum. A/C off, blower medium, dash vents open, fresh air selected.","Run requests recirculation once, for up to 20 seconds. Stop sooner after observing the flap. The override mask can temporarily affect other HVAC outputs.","You may hear the flap move or the blower pitch change. The button light alone does not show movement.","Click Stop Test. Use the dash button to confirm fresh air and recirc both work. Firmware always sends Off followed by return to normal control, including after a lost reply.","If the request changes but the flap does not, check the vacuum supply, actuator hose and flap.","","Factory/source decoded; physical outcome requires your observation.",true},
+   {4,"Coolant Circulation Pump","HVAC","Output test","Park and set the parking brake. Key RUN, engine off. Leave the A/C and blower off. Listen from a safe position.","Tap Run Test once for a short pulse. Observe the part; no tool reading is needed.","Listen for the electric pump to hum briefly.","The scanner sends Off and returns control after the pulse. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","A hum shows the pump responded; it does not establish coolant flow.","","DRB ATC rows 45/46. The exact commands are decoded; physical response on this van is not yet confirmed.",true},
+   {5,"Coolant Valve","HVAC","Output test","Park and set the parking brake. Key RUN, engine off. Leave the A/C and blower off. Listen from a safe position.","Tap Run Test once for a short pulse. Observe the part; no tool reading is needed.","Listen for a click from the valve during the pulse or as it releases.","The scanner sends Off and returns control after the pulse. Use Abort only to interrupt. If return is uncertain, follow the recovery prompt.","A click shows movement, not coolant flow. If it is silent, do not assume a failed valve from the command reply alone.","","DRB ATC rows 47/48. The exact commands are decoded; physical response on this van is not yet confirmed.",true},
+-  {9,"Warning Buzzer","Cluster","Output test","Park, key RUN, engine off. Confirm the cluster buzzer is quiet.","Select Warning Buzzer and click Run Test.","Listen for a tone from the cluster.","Click Stop Test once you can tell whether it sounded. Confirm it goes quiet.","Confirm the cluster replied. Compare with the normal headlight reminder.","The eight-byte buzzer request has a history-dependent tail. A verified cold-entry model is needed before this scanner can send it.","Factory/source decoded; physical outcome requires your observation.",false},
++  {9,"Warning Buzzer","Cluster","Output test","Park and set the parking brake. Key RUN, engine off. Confirm the cluster buzzer is quiet.","Click Run Test once. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","Listen for a tone from the cluster.","Click Stop Test once you can tell whether it sounded. Confirm it goes quiet. If Stop is unconfirmed, retry Stop or explicitly confirm the buzzer is quiet and normal cluster operation has returned.","Record whether you heard the tone and whether it stopped. A command reply does not prove sound or silence. If silent, compare with the normal headlight reminder.","","Pinned DRB direct-first-selection, no-scan Start and factory Stop decoded. This scanner sends that fixed cold-entry payload; later DRB scratch histories are not replayed. Audible response and silence after Stop are not physically verified.",true},
+   {10,"Instrument Pointer","Cluster","Output test","Park and set the parking brake. Key RUN, engine off. Note where the needles sit.","Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","Needles go to zero, then sweep to full scale in about six seconds.","The needles should return on their own. No tap is needed to finish. If recovery is shown, confirm what the needles actually did.","Note which needle sticks. If none move, check that the cluster replied.","","On this van, Start replied 73 23 and needles swept and returned. Stop acknowledgment is not established. Needles returned recovery is a physical confirmation, never a Stop reply.",true},
+   {11,"Indicator Lamps","Cluster","Output test","Park, key RUN, engine off. Let the normal bulb check finish.","Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","Dash warning lamps change. SRS is not included.","Click Stop Test. Confirm the lamps return to their starting state.","Note which lamp didn\u2019t change. A lit lamp does not test the system behind it.","","Factory/source decoded; physical outcome requires your observation.",true},
+   {12,"Instrument Lcd","Cluster","Output test","Park, key RUN, engine off. Note the normal odometer or trip display.","Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.","Two display patterns. The second pattern isn\u2019t Stop.","Click Stop Test after both patterns. Confirm the odometer or trip display returns.","Note any missing or stuck segments.","","Factory/source decoded; physical outcome requires your observation.",true},
+diff --git a/firmware/t1n_obd/operator_runner.h b/firmware/t1n_obd/operator_runner.h
+index 80aff35..ad63308 100644
+--- a/firmware/t1n_obd/operator_runner.h
++++ b/firmware/t1n_obd/operator_runner.h
+@@ -39,7 +39,8 @@ struct Runner {
+  explicit Runner(IO &a):io(a){}
+  void say(const char *s){snprintf(message,sizeof(message),"%s",s);revision++;}
+  bool owns()const{return owned||pending;}
+- bool cluster()const{return id>=10&&id<=12;}
++ static bool clusterGuide(int id){return id>=9&&id<=12;}
++ bool cluster()const{return clusterGuide(id);}
+  static bool hvacGuide(int id){return id==1||id==3||id==4||id==5;}
+  bool hvac()const{return hvacGuide(id);}
+  bool shortPulse()const{return id==1||id==4||id==5;}
+@@ -118,11 +119,15 @@ struct Runner {
+    if(!pending){if(!io.persist(id)){finish(State::Failed,"Could not save pending output state. No output was sent.");return;}pending=true;}
+    const uint8_t blower[]={0x30,0x10,0x07,0xFF,0x02},recirc[]={0x30,0x10,0x07,0xFF,0x08};
+    const uint8_t circulation[]={0x30,0x10,0x07,0xFF,0x10},valve[]={0x30,0x10,0x07,0xFF,0x20};
++   // Pinned direct-first-selection, no-scan DRB path. Every byte is fixed;
++   // never inherit host scratch or substitute the separate 3-byte variant.
++   const uint8_t buzzer[]={0x31,0x23,0x01,0x00,0x00,0x00,0x00,0x00};
+    const uint8_t pointer[]={0x31,0x23,0x02},lamps[]={0x31,0x23,0x06},lcd0[]={0x31,0x23,0x03,0x00},lcd1[]={0x31,0x23,0x03,0x01},reverse[]={0x2F,0x00,0x04,0x01};
+    if(id==1)command=send(blower,sizeof(blower),now);
+    else if(id==3)command=send(recirc,sizeof(recirc),now);
+    else if(id==4)command=send(circulation,sizeof(circulation),now);
+    else if(id==5)command=send(valve,sizeof(valve),now);
++   else if(id==9)command=send(buzzer,sizeof(buzzer),now);
+    else if(id==10)command=send(pointer,sizeof(pointer),now);
+    else if(id==11)command=send(lamps,sizeof(lamps),now);
+    else if(id==12)command=phase==1?send(lcd0,sizeof(lcd0),now):send(lcd1,sizeof(lcd1),now);
+diff --git a/scripts/build_operator_tests.py b/scripts/build_operator_tests.py
+index a40e10b..da6b0e8 100644
+--- a/scripts/build_operator_tests.py
++++ b/scripts/build_operator_tests.py
+@@ -1,6 +1,9 @@
+ #!/usr/bin/env python3
+ """Generate flash/static views from the single operator catalog; no bus commands."""
+-import json,pathlib
++import argparse,json,pathlib
++parser=argparse.ArgumentParser(description=__doc__)
++parser.add_argument('--catalog-only',action='store_true',help='Preserve existing embedded browser JS/CSS')
++args=parser.parse_args()
+ ROOT=pathlib.Path(__file__).resolve().parents[1]
+ data=json.loads((ROOT/'data/operator_tests.json').read_text())
+ assert [t['id'] for t in data['tests']]==[1,3,4,5,9,10,11,12,13,14,15,16,17,18,20,21,28,29,30,31,32,51]
+@@ -12,6 +15,12 @@ header+='};\nstatic const OperatorGuide *operatorGuide(int id){for(const auto &g
+ (ROOT/'firmware/t1n_obd/operator_catalog.h').write_text(header)
+ (ROOT/'firmware/sdcard/operator-tests.json').write_text(json.dumps(data,ensure_ascii=True,separators=(',',':')))
+ assets={'CATALOG':json.dumps(data,ensure_ascii=True,separators=(',',':'))}
++if args.catalog_only:
++ p=ROOT/'firmware/t1n_obd/operator_assets_generated.h'
++ old=p.read_text();start=old.index('static const char OP_CATALOG[]');end=old.index(')OPTASSET";',start)+len(')OPTASSET";')
++ p.write_text(old[:start]+'static const char OP_CATALOG[] PROGMEM=R"OPTASSET('+assets['CATALOG']+')OPTASSET";'+old[end:])
++ print('Generated 22 operator guides and shared catalog; preserved embedded browser JS/CSS')
++ raise SystemExit(0)
+ for name,file in [('JS','operator-tests.js'),('CSS','operator-tests.css')]:
+  p=ROOT/'firmware/sdcard'/file
+  if p.exists():assets[name]=p.read_text()
+diff --git a/tests/native_p4/prepare.py b/tests/native_p4/prepare.py
+index 0e577b9..b6ca01c 100644
+--- a/tests/native_p4/prepare.py
++++ b/tests/native_p4/prepare.py
+@@ -44,7 +44,7 @@ for(const auto &g:OP_GUIDES)if(g.enabled){
+   auto *row=lv_obj_get_child(lv_obj_get_child(p4TestList,enabledCount++),0);
+   assert(strstr(lv_label_get_text(row),g.title));
+ }
+-assert(enabledCount==9&&lv_obj_get_child_cnt(p4TestList)==enabledCount);
++assert(enabledCount==10&&lv_obj_get_child_cnt(p4TestList)==enabledCount);
+ for(const auto &g:OP_GUIDES){p4TestSelected=g.id;p4TestRevision=UINT32_MAX;p4TestRefresh();lv_obj_update_layout(p4TestContent);assert(lv_obj_get_width(p4TestText)<lv_obj_get_width(p4TestContent));assert(!queued);}
+ p4TestSelected=1;p4TestRevision=UINT32_MAX;p4TestRefresh();p4UpdateUi();render("/tmp/p4-test-blower-ready.ppm");
+ p4TestSelected=10;p4TestRevision=UINT32_MAX;p4TestRefresh();
+diff --git a/tests/operator_buzzer_source.py b/tests/operator_buzzer_source.py
+new file mode 100644
+index 0000000..01c5eaf
+--- /dev/null
++++ b/tests/operator_buzzer_source.py
+@@ -0,0 +1,86 @@
++"""Compare the offline runner and production framer with pinned buzzer evidence.
++
++The absent scratch_replay dependency is unnecessary for the documented fixed
++direct-first-selection/no-scan case. No later DRB scratch history is assumed.
++"""
++import hashlib
++import json
++import os
++from pathlib import Path
++import re
++import subprocess
++import tempfile
++
++ROOT = Path(__file__).resolve().parents[1]
++
++
++def verify_buzzer_source():
++    ref = ROOT / 'docs/reference'
++    for line in (ref / 'SHA256SUMS.txt').read_text().splitlines():
++        digest, name = line.split(maxsplit=1)
++        assert hashlib.sha256((ref / name).read_bytes()).hexdigest() == digest, name
++    note = (ref / 'buzzer-cold-entry-source.md').read_text()
++    start = re.search(r'direct first start is therefore \*\*([0-9A-F ]+)\*\*', note)[1]
++    frame = re.search(r'computed compact frame is \*\*([0-9A-F ]+)\*\*', note)[1]
++    path = json.loads((ref / 'path-catalog.json').read_text())['9']
++    on, off = (path['descriptor'][str(row)] for row in (67, 68))
++    assert on['packet_index'] == 776 and on['prerequisite_byte'] == 0
++    assert on['builder_writes'] == 4 and on['transport_input_length'] == 8
++    assert on['payload'] is None and on['dynamic_offsets'] == [4, 5, 6, 7]
++    assert bytes.fromhex(start) == bytes.fromhex(on['template']) + bytes(4)
++    assert off['packet_index'] == 469 and off['transport_input_length'] == 3
++    stop = off['payload'].upper()
++    assert f'Stop `{stop}`' in (ref / 'README.md').read_text()
++    for case in path['slot_cases']:
++        for branch in ('normal', 'timeout'):
++            sends = [event for event in case[branch] if event['kind'] == 'dispatch']
++            assert any(event['row'] == 68 and event['payload'].upper() == stop for event in sends)
++
++    catalog = json.loads((ROOT / 'data/operator_tests.json').read_text())
++    assert catalog == json.loads((ROOT / 'firmware/sdcard/operator-tests.json').read_text())
++    guide = next(g for g in catalog['tests'] if g['id'] == 9)
++    assert guide['enabled'] and not guide['reason']
++    assert 'Listen for a tone' in guide['watch'] and 'not physically verified' in guide['evidence']
++    assets = (ROOT / 'firmware/t1n_obd/operator_assets_generated.h').read_text()
++    flash = re.search(r'OP_CATALOG\[\].*?R"OPTASSET\((.*?)\)OPTASSET";', assets, re.S)[1]
++    assert json.loads(flash) == catalog
++
++    fixture = os.environ.get('OPERATOR_RUNNER_FIXTURE', '/tmp/operator_runner_fixture')
++    run = subprocess.run([fixture, '--server'], input='start 9 1 0\ntick 0\ntick 1\nstop 1\ntick 2\ntick 3\n',
++                         text=True, capture_output=True, check=True)
++    result = json.loads(run.stdout.splitlines()[-1])
++    assert result['writes'] == [start, stop] and result['state'] == 'stopped'
++    assert result['observation'] == 0 and result['command'] == 'acknowledged'
++
++    # Exercise the production compact frame builder, with no transport calls.
++    transport = (ROOT / 'firmware/t1n_obd/10_transport.ino').read_text()
++    def function(signature):
++        begin = transport.index(signature)
++        end = transport.index('{', begin) + 1
++        depth = 1
++        while depth:
++            depth += (transport[end] == '{') - (transport[end] == '}')
++            end += 1
++        return transport[begin:end] + '\n'
++    values = lambda s: ','.join('0x' + value for value in s.split())
++    source = '''#include <cstdint>
++#include <cstddef>
++#include <cstring>
++#include <cassert>
++uint8_t activeEcuAddr=0x69;struct {uint8_t testerAddr=0xF1;} cfg;
++''' + function('uint8_t checksum8(') + function('size_t buildKwpFrame(')
++    source += f'''int main(){{
++ uint8_t start[]={{{values(start)}}},expected[]={{{values(frame)}}},out[80]{{}};
++ assert(buildKwpFrame(start,sizeof(start),out,sizeof(out))==sizeof(expected));
++ assert(!memcmp(out,expected,sizeof(expected)));
++}}'''
++    with tempfile.TemporaryDirectory(prefix='buzzer-source-') as folder:
++        p = Path(folder)
++        (p / 'test.cpp').write_text(source)
++        subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror', str(p / 'test.cpp'), '-o', str(p / 'test')], check=True)
++        subprocess.run([str(p / 'test')], check=True)
++
++
++if __name__ == '__main__':
++    verify_buzzer_source()
++    print('Pinned hashes, cold no-scan bytes/frame, factory Stop, shared catalogs and physical observation separation PASS')
+diff --git a/tests/operator_http.py b/tests/operator_http.py
+index 88dc8b7..7729a46 100644
+--- a/tests/operator_http.py
++++ b/tests/operator_http.py
+@@ -27,9 +27,25 @@ struct Web {std::map<std::string,std::function<void()>> routes;std::map<std::str
+  void send(int status,const char*,const String&s){code=status;body=s;}
+ }web;
+ void operatorSendStatus(int code=200){web.send(code,"application/json",operatorStatusJson());}
++// Compile the production route selection with session-only stubs.
++enum ModuleId {MOD_ENGINE,MOD_HZR,MOD_KI,MOD_EWM};
++ModuleId activeModule=MOD_ENGINE,requestedModule=MOD_ENGINE;
++bool diagnosticSession=false,livePolling=true,connectOk=true;int connects=0,disconnects=0;
++void disconnectCurrentModule(){disconnects++;diagnosticSession=false;}
++bool connectModule(ModuleId module){connects++;if(!connectOk)return false;activeModule=module;diagnosticSession=true;return true;}
+ '''
+ main=r'''
+-int main(){operatorRoutes();assert(web.routes.size()==2);auto get=web.routes.at("0/api/tests/status"),post=web.routes.at("1/api/tests/action");
++int main(){Route route;
++ for(int id:{9,10,11,12}){
++  activeModule=MOD_ENGINE;diagnosticSession=true;livePolling=true;
++  assert(route.connect(id)&&activeModule==MOD_KI&&requestedModule==MOD_KI&&!livePolling);
++ }
++ auto previousConnects=connects,previousDisconnects=disconnects;
++ assert(route.connect(9)&&connects==previousConnects&&disconnects==previousDisconnects);
++ for(const auto &g:OP_GUIDES)if(!g.enabled)assert(!route.connect(g.id));
++ assert(connects==previousConnects&&disconnects==previousDisconnects);
++ diagnosticSession=false;connectOk=false;assert(!route.connect(9));connectOk=true;
++ operatorRoutes();assert(web.routes.size()==2);auto get=web.routes.at("0/api/tests/status"),post=web.routes.at("1/api/tests/action");
+  get();assert(operatorIO.writes.empty());
+  for(const auto &g:OP_GUIDES)if(!g.enabled){web.args={{"action","start"},{"id",std::to_string(g.id)},{"confirmed","yes"}};post();assert(web.code==409&&web.body.find(g.reason)!=std::string::npos);assert(operatorIO.writes.empty());}
+  web.args={{"action","start"},{"id","1"}};post();assert(web.code==409&&operatorIO.writes.empty());
+@@ -49,10 +65,21 @@ int main(){operatorRoutes();assert(web.routes.size()==2);auto get=web.routes.at(
+   operatorRun.tick(ticks+2001);cleanup(operatorRun,ticks+2002);
+   assert(!operatorRun.owns()&&operatorIO.writes.size()==3&&operatorIO.writes[2]=="30 10 00");
+  }
++ operatorIO.writes.clear();ticks+=30000;
++ web.args={{"action","start"},{"id","9"}};post();assert(web.code==409&&operatorIO.writes.empty());
++ web.args["confirmed"]="yes";post();assert(web.code==200);job=operatorRun.job;
++ get();assert(operatorIO.writes.empty());operatorRun.tick(ticks);operatorRun.tick(ticks+1);
++ assert(operatorIO.writes==std::vector<std::string>{"31 23 01 00 00 00 00 00"});
++ post();assert(web.code==409); // No repeat Start while the buzzer owns diagnostics.
++ web.args={{"action","cancel"},{"job",std::to_string(job)}};post();assert(web.code==200);
++ cleanup(operatorRun,ticks+2);assert(!operatorRun.owns()&&operatorIO.writes.back()=="32 23 01");
++ assert(operatorIO.writes.size()==2&&operatorRun.observation==0);
+  std::cout<<"Production Tests HTTP: GET read-only, exact scope/reasons, setup, busy/job conflicts, no raw API, Stop and cleanup PASS\n";
++ std::cout<<"Buzzer production KI route/session reuse/failure, setup, fixed Start, cancel and exact factory Stop PASS\n";
+ }
+ '''
+ with tempfile.TemporaryDirectory(prefix='operator-http-') as folder:
+- p=Path(folder);(p/'test.cpp').write_text(pre+function('bool operatorAction(').replace('int observation){','int observation=0){')+s[s.index('void operatorRoutes('):s.index('void operatorTick(')]+main)
++ route='struct Route {\n'+function(' bool connect(int id) override').replace(' override','')+'};\n'
++ p=Path(folder);(p/'test.cpp').write_text(pre+route+function('bool operatorAction(').replace('int observation){','int observation=0){')+s[s.index('void operatorRoutes('):s.index('void operatorTick(')]+main)
+  subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-return-type','-I'+str(root),str(p/'test.cpp'),'-o',str(p/'test')],check=True)
+  subprocess.run([str(p/'test')],check=True)
+diff --git a/tests/operator_runner.cpp b/tests/operator_runner.cpp
+index 5f60395..42b4963 100644
+--- a/tests/operator_runner.cpp
++++ b/tests/operator_runner.cpp
+@@ -7,18 +7,23 @@
+ #include <iomanip>
+ using namespace optest;
+ struct Fake final:IO {
+- std::string mode="normal";std::vector<std::string> writes;int saved=0,releases=0;bool usable=true;
++ std::string mode="normal";std::vector<std::string> writes;std::vector<int> connections;int saved=0,releases=0;bool usable=true;
+  bool available()override{return usable;}
+- bool connect(int)override{return mode!="disconnected";}
++ bool connect(int id)override{connections.push_back(id);return mode!="disconnected";}
+  bool persist(int n)override{if(mode=="persist_failed"||(mode=="clear_failed"&&!n))return false;saved=n;return true;}
+  void release()override{releases++;}void keepalive()override{}
+  Reply request(const uint8_t *q,size_t n,uint8_t *out,size_t &size)override{
+   std::ostringstream s;for(size_t i=0;i<n;i++){if(i)s<<' ';s<<std::hex<<std::uppercase<<std::setfill('0')<<std::setw(2)<<int(q[i]);}writes.push_back(s.str());auto p=s.str();size=0;
+-  bool on=p=="30 10 07 FF 02"||p=="30 10 07 FF 08"||p=="30 10 07 FF 10"||p=="30 10 07 FF 20"||p=="31 23 02"||p=="31 23 06"||p=="31 23 03 00"||p=="31 23 03 01"||p=="2F 00 04 01";
++  bool on=p=="30 10 07 FF 02"||p=="30 10 07 FF 08"||p=="30 10 07 FF 10"||p=="30 10 07 FF 20"||p=="31 23 01 00 00 00 00 00"||p=="31 23 02"||p=="31 23 06"||p=="31 23 03 00"||p=="31 23 03 01"||p=="2F 00 04 01";
++  if(on)assert(saved); // No output may precede the durable pending marker.
++  if(mode=="all_missing")return Reply::NoResponse;
+   if(mode=="start_missing"&&on)return Reply::NoResponse;
++  if(mode=="start_invalid"&&on){out[0]=0x73;out[1]=0x23;size=2;return classify(q,n,out,size);}
+   if(mode=="stop_missing"&&(p=="32 23 01"||p=="30 10 07 FF 00"||p=="2F 00 04 00"))return Reply::NoResponse;
+   if(mode=="release_missing"&&p=="30 10 00")return Reply::NoResponse;
+   if(mode=="stale"&&p=="2A 01 01")return Reply::NoResponse;
++  if(p=="32 23 01"&&mode=="stop_invalid"){out[0]=0x73;out[1]=0x23;size=2;return classify(q,n,out,size);}
++  if(p=="32 23 01"&&mode=="stop_rejected"){out[0]=0x7F;out[1]=0x32;out[2]=0x22;size=3;return classify(q,n,out,size);}
+   if(mode=="rejected"&&on){out[0]=0x7F;out[1]=q[0];out[2]=0x22;size=3;return classify(q,n,out,size);}
+   if(q[0]==0x31){out[0]=q[2]==2?0x73:0x71;out[1]=0x23;size=2;}
+   else if(q[0]==0x32){out[0]=0x72;out[1]=0x23;size=2;}
+@@ -38,7 +43,7 @@ static void unit(){
+   assert(r.stop(r.job));cleanup(r);assert(r.state==State::Stopped);assert(!r.owns());assert(!f.saved);assert(r.observe(r.job,2));assert(r.observation==2);
+   if(Runner::hvacGuide(g.id)){assert(f.writes[f.writes.size()-2]=="30 10 07 FF 00");assert(f.writes.back()=="30 10 00");}
+   if(g.id==29)assert(f.writes.size()==1);
+- }assert(enabled==9);
++ }assert(enabled==10);
+  for(int id:{4,5}){
+   Fake f;Runner r(f);initial(r,id);assert(r.state==State::Running&&r.owns()&&f.saved==id);
+   assert(f.writes==std::vector<std::string>{id==4?"30 10 07 FF 10":"30 10 07 FF 20"});
+@@ -62,13 +67,71 @@ static void unit(){
+  {Fake f;f.mode="clear_failed";Runner r(f);initial(r,10);r.stop(r.job);cleanup(r);assert(r.state==State::StopUnconfirmed);assert(f.saved==10);}
+  {Fake f;Runner r(f);r.restore(10);assert(r.owns());r.tick(100);assert(f.writes.empty());r.stop(r.job);cleanup(r);assert(!r.owns());assert(f.writes.size()==1&&f.writes[0]=="32 23 01");}
+  {uint8_t q[]={0x31,0x23,2},p[]={0x73,0x23};assert(classify(q,3,p,2)==Reply::Accepted);q[0]=0x32;assert(classify(q,3,p,2)==Reply::Invalid);q[0]=0x31;q[2]=6;assert(classify(q,3,p,2)==Reply::Invalid);}
+- std::cout<<"22 catalog cases; 9 recipes; cleanup/lost reply/rejection/stale/cancel/reboot/persist failure/job isolation/wraparound PASS\n";
++ std::cout<<"22 catalog cases; 10 recipes; cleanup/lost reply/rejection/stale/cancel/reboot/persist failure/job isolation/wraparound PASS\n";
++}
++static void buzzer(){
++ const std::string start="31 23 01 00 00 00 00 00",stop="32 23 01";
++ {Fake f;Runner r(f);assert(!r.start(9,false,0));f.usable=false;assert(!r.start(9,true,0));
++  assert(f.writes.empty()&&f.connections.empty()&&!f.saved);}
++ for(const char *mode:{"disconnected","persist_failed"}){
++  Fake f;f.mode=mode;Runner r(f);initial(r,9);assert(!r.owns()&&f.writes.empty()&&!f.saved);
++ }
++ {Fake f;Runner r(f);initial(r,9);assert(r.cluster()&&r.state==State::Running&&r.pending&&f.saved==9);
++  assert(f.writes==std::vector<std::string>{start}&&r.observation==0&&!r.next(r.job,2));
++  assert(!r.observe(r.job,1)&&!r.start(10,true,2)&&!r.stop(r.job+1));
++  r.tick(20000);assert(r.state==State::Running&&f.writes.size()==1);
++  r.tick(20001);assert(r.state==State::Stopping);cleanup(r,20002);
++  assert((f.writes==std::vector<std::string>{start,stop}));
++  assert(r.state==State::Stopped&&!r.owns()&&!f.saved&&r.observation==0);
++  assert((f.connections==std::vector<int>{9,9}));
++ }
++ // Cancel before Start, including after connection, must send no output.
++ for(int ticks:{0,1}){Fake f;Runner r(f);assert(r.start(9,true,0));if(ticks)r.tick(0);
++  assert(r.stop(r.job));r.tick(1);assert(!r.owns()&&f.writes.empty());}
++ {Fake f;Runner r(f);initial(r,9);assert(r.stop(r.job));assert(r.stop(r.job));cleanup(r);
++  assert((f.writes==std::vector<std::string>{start,stop})&&!r.owns());}
++ for(const char *mode:{"start_missing","start_invalid","rejected"}){
++  Fake f;f.mode=mode;Runner r(f);initial(r,9);assert(r.state==State::Stopping&&f.saved==9);
++  cleanup(r);assert((f.writes==std::vector<std::string>{start,stop}));
++  assert(r.command!=Reply::Accepted&&r.state==State::Stopped&&r.observation==0);
++ }
++ {Fake f;f.mode="all_missing";Runner r(f);initial(r,9);cleanup(r);
++  assert((f.writes==std::vector<std::string>{start,stop}));
++  assert(r.state==State::StopUnconfirmed&&r.pending&&f.saved==9&&r.command==Reply::NoResponse);
++  auto n=f.writes.size();r.tick(100000);assert(f.writes.size()==n&&!r.start(9,true,100001));}
++ for(const char *mode:{"stop_missing","stop_invalid","stop_rejected","disconnected","clear_failed"}){
++  Fake f;Runner r(f);initial(r,9);f.mode=mode;r.stop(r.job);cleanup(r);
++  assert(r.state==State::StopUnconfirmed&&r.owns()&&f.saved==9&&r.observation==0);
++  auto n=f.writes.size(),connections=f.connections.size();r.tick(100000);
++  assert(f.writes.size()==n&&f.connections.size()==connections&&!r.start(1,true,100001));
++  assert(!r.recover(r.job,false)&&!r.recover(r.job+1,true));
++  if(f.mode=="clear_failed")assert(!r.recover(r.job,true)&&r.owns());
++  f.mode="normal";
++  if(mode==std::string("stop_missing")){
++   assert(r.observe(r.job,1)&&r.owns()); // Hearing a tone does not establish silence.
++   assert(r.recover(r.job,true)&&r.state==State::Recovered&&r.cleanup==Reply::NoResponse);
++   assert(f.writes.size()==n); // Physical recovery does not synthesize a Stop reply.
++  }else{assert(r.stop(r.job));cleanup(r,100002);assert(!r.owns()&&f.writes.back()==stop);}
++ }
++ {Fake f;f.saved=9;Runner r(f);r.restore(9);r.tick(100);assert(f.writes.empty()&&f.connections.empty());
++  assert(!r.start(9,true,101));r.stop(r.job);cleanup(r);
++  assert(f.writes==std::vector<std::string>{stop}&&!r.owns()&&r.observation==0);}
++ // Prior scanner jobs never supply retained bytes to the fixed cold recipe.
++ {Fake f;Runner r(f);for(int previous:{1,12,28,9}){
++   initial(r,previous);if(previous==12){assert(r.next(r.job,2));r.tick(2);}
++   if(previous==28){assert(r.next(r.job,2));r.tick(2);}
++   r.stop(r.job);cleanup(r);auto n=f.writes.size();initial(r,9);
++   assert(f.writes.size()==n+1&&f.writes.back()==start);r.stop(r.job);cleanup(r);
++  }}
++ {Fake f;Runner r(f);initial(r,9,0xFFFFFF00u);r.tick(0x00004D20u);cleanup(r,0x00004D21u);
++  assert((f.writes==std::vector<std::string>{start,stop})&&!r.owns());}
++ std::cout<<"Buzzer fixed cold bytes, 20s bound, Abort, pending-before-send, no Start retry, fail-closed Stop, reboot/recovery and prior-job independence PASS\n";
+ }
+ static void status(const Runner &r,const Fake &f,bool ok){
+  std::cout<<"{\"ok\":"<<(ok?"true":"false")<<",\"id\":"<<r.id<<",\"job\":"<<r.job<<",\"state\":"<<std::quoted(name(r.state))<<",\"pending\":"<<(r.owns()?"true":"false")<<",\"active\":"<<(r.active()?"true":"false")<<",\"message\":"<<std::quoted(r.message)<<",\"command\":"<<std::quoted(r.commandSent?name(r.command):"not sent")<<",\"cleanup\":"<<std::quoted(r.stopAttempted?name(r.cleanup):"not attempted")<<",\"startReply\":"<<std::quoted(r.startRaw)<<",\"stopReply\":"<<std::quoted(r.stopRaw)<<",\"observation\":"<<r.observation<<",\"fresh\":"<<(r.fresh?"true":"false")<<",\"hasSample\":"<<(r.hasSample?"true":"false")<<",\"sample\":{\"selectorRaw\":"<<int(r.sample[0])<<",\"supplyV\":"<<r.sample[1]*.0692<<",\"actualLamp\":false,\"guidedLampCommand\":true,\"plus\":true,\"minus\":true},\"writes\":[";
+  for(size_t i=0;i<f.writes.size();i++){if(i)std::cout<<',';std::cout<<std::quoted(f.writes[i]);}std::cout<<"]}"<<std::endl;
+ }
+-int main(int argc,char**){if(argc==1){unit();return 0;}Fake f;Runner r(f);std::string line;
++int main(int argc,char**){if(argc==1){unit();buzzer();return 0;}Fake f;Runner r(f);std::string line;
+  while(std::getline(std::cin,line)){std::istringstream in(line);std::string cmd;in>>cmd;bool ok=true;uint32_t job,t;int id,x;
+  if(cmd=="start"){in>>id>>x>>t;ok=r.start(id,x,t);}else if(cmd=="tick"){in>>t;r.tick(t);}else if(cmd=="next"){in>>job>>t;ok=r.next(job,t);}else if(cmd=="stop"||cmd=="cancel"){in>>job;ok=r.stop(job);}else if(cmd=="recover"){in>>job>>x;ok=r.recover(job,x);}else if(cmd=="observe"){in>>job>>x;ok=r.observe(job,x);}else if(cmd=="mode")in>>f.mode;else if(cmd=="reset"){r.~Runner();new(&r)Runner(f);f.writes.clear();f.mode="normal";}
+  status(r,f,ok);}
+diff --git a/tests/operator_sources.py b/tests/operator_sources.py
+index a3cc84b..a9763da 100644
+--- a/tests/operator_sources.py
++++ b/tests/operator_sources.py
+@@ -64,7 +64,7 @@ identifier=(WORDS[0]>>4)&0xFFFF
+ assert display(identifier,0x10,0).result=='suppressed'
+ assert display(identifier,0x02,1).result=='suppressed'
+ assert display(identifier,0x12,1).result!='suppressed'
+-# Buzzer source dependency is absent from the staged kit: do not invent a tail.
+-assert 'scratch_replay' in (ref/'buzzer_cold_replay.py').read_text()
+-assert not next(g for g in catalog if g['id']==9)['enabled']
+-print(f'Pinned manifest, 22 guide IDs, original pinned 20 and 2 new ATC paths, all {rows} generic paths/{slots} slots, TCM branch/error/partial rules, SLA masks/unknown codes and buzzer quarantine PASS')
++# Validate the documented fixed cold case without inventing the missing scratch replay.
++from operator_buzzer_source import verify_buzzer_source
++verify_buzzer_source()
++print(f'Pinned manifest, 22 guide IDs, original pinned 20 and 2 new ATC paths, all {rows} generic paths/{slots} slots, TCM branch/error/partial rules, SLA masks/unknown codes and fixed cold buzzer PASS')
+diff --git a/tests/operator_tests_view.cjs b/tests/operator_tests_view.cjs
+index ca6da20..ad02752 100644
+--- a/tests/operator_tests_view.cjs
++++ b/tests/operator_tests_view.cjs
+@@ -107,6 +107,32 @@ async function automaticFinish(f,id){clock=id===10?20001:2001;const status=await
+  assert.equal((await cmd('status')).command,'acknowledged','A negative observation does not change the command reply');
+  f.component.destroy();
+
++ // The shared catalog exposes the bounded buzzer without a new UI implementation.
++ for(const mode of ['normal','start_missing','stop_missing']){
++  await reset(mode);const buzzer=fixture();await buzzer.component.ready;
++  assert(listed(buzzer).includes(9));await start(buzzer,9);
++  assert.match(html(buzzer),/Listen for a tone from the cluster/);
++  assert.match(html(buzzer),/not physically verified/);assert.match(html(buzzer),/Not checked/);
++  assert.deepEqual((await cmd('status')).writes,['31 23 01 00 00 00 00 00']);
++  if(mode==='normal'){
++   button(buzzer,'stop','Stop Test');clock=20001;await ticks(4);await buzzer.refresh();
++   assert.equal((await cmd('status')).state,'stopped');
++  }else if(mode==='start_missing'){
++   await ticks(4);await buzzer.refresh();assert.match(html(buzzer),/<dt>Command<\/dt><dd>no response<\/dd>/);
++   assert.equal((await cmd('status')).state,'stopped');
++  }else{
++   await buzzer.leave();assert.equal(writes.at(-1).action,'cancel');await ticks(4);await buzzer.refresh();
++   button(buzzer,'stop','Retry Stop');assert.match(html(buzzer),/data-normal/);
++   const reload=fixture();await reload.component.ready;button(reload,'stop','Retry Stop');
++   const before=writes.length;await reload.click({action:'recover'});assert.equal(writes.length,before);
++   reload.check('[data-normal]');await reload.click({action:'recover'});
++   assert.equal((await cmd('status')).state,'recovered');assert.equal((await cmd('status')).cleanup,'no response');
++   assert.match(html(reload),/Not checked/);reload.component.destroy();await buzzer.refresh();
++  }
++  assert.deepEqual((await cmd('status')).writes,['31 23 01 00 00 00 00 00','32 23 01']);
++  buzzer.component.destroy();
++ }
++
+  for(const id of [1,4,5,10]){
+   await reset();const once=fixture();await once.component.ready;
+   const before=writes.length;

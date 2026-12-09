@@ -1,0 +1,5 @@
+# Sprinter scanner workspace
+- On Home Assistant use only /home/ant/t1n_obd for scanner work. Start by checking Git status and coordinate edits there; do not create another working checkout, clone, or deployable build under /tmp. Use a Git branch for reviewed changes. If local work conflicts, preserve and coordinate it rather than starting a shadow workspace.
+- Write disposable build inputs, logs and recovery evidence under the ignored .workbench directory. Durable release artifacts go in ~/sprinter-turn-releases and must identify the exact source commit.
+- End each working turn by staging explicit reviewed source, running verification, and committing and pushing to the dedicated GitHub repository. Run scripts/end_turn_release.py to checkpoint/build; don't stage secrets, generated outputs or other people's work. Verify the remote ref rather than assuming a queued push succeeded.
+- Scheduled work is offline only: no scanner access, firmware installation, or vehicle operation. A workspace change, Git checkpoint, or unqualified recovery build is not a deployable release.

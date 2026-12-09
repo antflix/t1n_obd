@@ -1,7 +1,7 @@
 'use strict';
 const assert=require('node:assert/strict'),D=require('../firmware/sdcard/t1n-data.js');
 function close(actual,expected,tolerance=1e-5){assert(Math.abs(actual-expected)<tolerance,`${actual} != ${expected}`);}
-for(const [v,u,expected,unit] of [[0,'°C',32,'°F'],[-40,'°C',-40,'°F'],[115,'°C',239,'°F'],[130,'°C',266,'°F'],[1,'bar',14.503773773,'psi'],[1000,'hPa',14.503773773,'psi'],[1000,'mbar',14.503773773,'psi'],[1.609344,'km/h',1,'mph'],[1.609344,'km',1,'mi'],[25.4,'mm',1,'in'],[3.785411784,'L',1,'US gal'],[1,'Nm',.737562149277,'lb-ft'],[1,'kg/h',2.20462262185,'lb/hr'],[1,'g/s',7.93664143866,'lb/hr'],[1,'mg/stroke',.015432358353,'gr/stroke'],[16387.064,'mm³/stroke',1,'in³/stroke']]){
+for(const [v,u,expected,unit] of [[0,'°C',32,'°F'],[-40,'°C',-40,'°F'],[115,'°C',239,'°F'],[130,'°C',266,'°F'],[1,'bar',14.503773773,'psi'],[1000,'hPa',14.503773773,'psi'],[1000,'mbar',14.503773773,'psi'],[1.609344,'km/h',1,'mph'],[1.609344,'km',1,'mi'],[25.4,'mm',1,'in'],[3.785411784,'L',1,'US gal'],[1,'Nm',.737562149277,'lb-ft'],[1,'kg/h',2.20462262185,'lb/hr'],[1,'g/s',7.93664143866,'lb/hr'],[1,'mg/stroke',.015432358353,'gr/stroke'],[11.2,'mm³/stroke',11.2,'mm³/stroke']]){
  const shown=D.displayMeasurement(v,u);close(shown.value,expected);assert.equal(shown.unit,unit);
 }
 assert.equal(D.displayMeasurement(5,'°C',{delta:true}).value,9,'A temperature difference must not add 32');

@@ -276,8 +276,8 @@
       "metrics": {
         "cr2": [
           "oilTemp",
-          "oilLevel",
-          "oilQuality"
+          "oilLevelMm",
+          "oilQualityScaled"
         ]
       },
       "context": {
@@ -329,7 +329,7 @@
       ],
       "metrics": {
         "cr2": [
-          "sensor5v1"
+          "sensor5vDiag1"
         ]
       },
       "context": {
@@ -349,7 +349,7 @@
       ],
       "metrics": {
         "cr2": [
-          "sensor5v2"
+          "sensor5vDiag2"
         ]
       },
       "context": {

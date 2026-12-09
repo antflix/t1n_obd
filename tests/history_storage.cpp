@@ -32,6 +32,8 @@ time_t fakeTime(time_t*){return testEpoch;}
 #define time fakeTime
 #include "36_history.ino"
 #undef time
+#include "p4_saved_trend_job.h"
+#include "p4_saved_trend_mailbox.h"
 
 void query(uint8_t module,const String&id,const String&range){
  historyDataSend(module,id,range);
@@ -171,6 +173,97 @@ int main(){
  SD.files["/t1nlogs/hist_now.dat"].pop_back();query(0,"rpm","1h");assert(web.code==503);
  resetRings();
  query(1,"rpm","24h");assert(web.body.find("\"count\":0")!=String::npos);
+ // Both surfaces share one bounded reader, without consuming each other's results.
+ using Owner=HistoryQuery::Owner;
+ using Result=HistoryQuery::Result;
+ auto &q=hQueryState;
+ assert(q.request(Owner::Handheld,72,0,"rpm","1h")==Result::Loading);
+ const auto admittedAt=q.lastRequest;
+ ticks+=100;
+ historyDataSend(0,"rpm","1h");
+ assert(web.code==503&&web.body.find("HISTORY_QUERY_BUSY")!=String::npos);
+ assert(q.lastRequest==admittedAt);
+ assert(!q.finish(Owner::Web,0)&&!q.finish(Owner::Handheld,73));
+ assert(q.request(Owner::Handheld,73,0,"rpm","1h")==Result::Busy);
+ while(!q.ready)historyQueryTick();
+ assert(q.request(Owner::Handheld,72,0,"rpm","1h")==Result::Ready);
+ assert(q.finish(Owner::Handheld,72)&&!q.active);
+ historyDataSend(0,"rpm","1h");assert(web.code==202);
+ assert(q.request(Owner::Handheld,74,0,"rpm","1h")==Result::Busy);
+ ticks+=15001;
+ assert(q.request(Owner::Handheld,74,0,"rpm","1h")==Result::Loading);
+ assert(q.owner==Owner::Handheld&&q.generation==74);
+ assert(q.finish(Owner::Handheld,74));
+ // Handheld adapter: changing the selection drops the old response and owned read.
+ P4SavedTrendJob job;
+ using Window=P4SavedTrendJob::Range;
+ using UI=P4SavedTrendJob::State;
+ assert(!job.start(0,16,Window::Hour,ticks));
+ assert(!job.start(1,255,Window::Hour,ticks));
+ assert(job.start(1,16,Window::Hour,ticks));job.poll(ticks);
+ assert(job.view.state==UI::Reading&&q.generation==1);
+ assert(job.start(2,0,Window::Day,ticks));
+ assert(!q.active&&job.view.generation==2&&job.view.count==0);
+ job.poll(ticks);
+ while(!q.ready)historyQueryTick();
+ job.poll(ticks);assert(job.view.state==UI::Empty&&!q.active);
+ assert(job.start(3,16,Window::Hour,ticks)); q.request(Owner::Web,0,0,"rpm","1h");
+ job.poll(ticks);assert(job.view.state==UI::Reading&&q.owner==Owner::Web);
+ job.cancel();assert(q.active);assert(q.finish(Owner::Web,0));
+ auto recent=make(3,(uint32_t)testEpoch-40),older=make(2,(uint32_t)testEpoch-1500);
+ assert(historyWrite(hRings[0],0,recent,true));assert(historyWrite(hRings[0],1,older,true));
+ assert(job.start(4,16,Window::Hour,ticks));job.poll(ticks);
+ while(!q.ready)historyQueryTick();
+ job.poll(ticks);assert(job.view.state==UI::Ready&&job.view.count==2&&!q.active);
+ assert(job.points[0].epoch==older.epoch&&job.points[1].epoch==recent.epoch);
+ // Compare both callers against the exact same SD contents and time window.
+ query(0,"rpm","1h");
+ assert(web.code==200&&web.body.find("\"count\":2")!=String::npos);
+ auto body=web.body.find("\"points\":[");
+ assert(body!=String::npos);
+ for(unsigned i=0;i<job.view.count;i++){
+   const auto &row=job.points[i];
+   const auto t=web.body.find("\"t\":"+String(row.epoch),body);
+   assert(t!=String::npos);
+   auto end=web.body.find('}',t);assert(end!=String::npos);
+   auto value=web.body.substr(t,end-t);
+   assert(value.find("\"min\":"+String((unsigned)row.minimum))!=String::npos);
+   assert(value.find("\"max\":"+String((unsigned)row.maximum))!=String::npos);
+   assert(value.find("\"avg\":"+String((unsigned)row.average))!=String::npos);
+   body=end+1;
+ }
+
+ bool available=hReady;hReady=false;assert(job.start(5,16,Window::Hour,ticks));
+ job.poll(ticks);assert(job.view.state==UI::Unavailable&&job.view.count==0);
+ hReady=available;auto clock=testEpoch;testEpoch=0;
+ assert(job.start(6,16,Window::Hour,ticks));job.poll(ticks);assert(job.view.state==UI::ClockRequired);
+ testEpoch=clock;SD.failOpen=true;
+ assert(job.start(7,16,Window::Hour,ticks));job.poll(ticks);historyQueryTick();job.poll(ticks);
+ assert(job.view.state==UI::Failed&&!q.active);SD.failOpen=false;
+ assert(job.start(8,16,Window::Hour,ticks));job.poll(ticks);busy=true;
+ ticks+=45001;job.poll(ticks);assert(job.view.state==UI::Failed&&!q.active);busy=false;
+ // Model deterministic mutex contention and a newer selection before reading an old result.
+ struct Mutex {bool held=false;bool tryLock(){if(held)return false;return held=true;}
+   void unlock(){assert(held);held=false;}} mutex;
+ P4SavedTrendMailbox<P4SavedTrendJob,Mutex> mailbox(mutex);
+ P4SavedTrendJob::View out{};
+ P4SavedTrendJob::Point points[HISTORY_QUERY_LIMIT];
+ mutex.held=true;assert(!mailbox.submit(16,Window::Hour));mailbox.tick(ticks);
+ mutex.held=false;
+ auto token=mailbox.submit(16,Window::Hour);assert(token);
+ mailbox.tick(ticks);assert(q.active&&!mutex.held&&!mailbox.read(token,out,points,HISTORY_QUERY_LIMIT));
+ while(!q.ready)historyQueryTick();
+ mailbox.tick(ticks);
+ assert(!mailbox.read(token,out,points,1));
+ assert(mailbox.read(token,out,points,HISTORY_QUERY_LIMIT));
+ assert(out.count==2&&out.generation==token&&points[0].epoch==older.epoch);
+ auto changed=mailbox.submit(0,Window::Day);assert(changed!=token);
+ assert(!mailbox.read(token,out,points,HISTORY_QUERY_LIMIT));
+ mailbox.tick(ticks);assert(q.active);
+ auto cancelled=mailbox.submit(0,Window::Day,true);
+ mailbox.tick(ticks);assert(!q.active&&!mailbox.read(cancelled,out,points,HISTORY_QUERY_LIMIT));
+ auto invalid=mailbox.submit(255,Window::Day);mailbox.tick(ticks);
+ assert(mailbox.read(invalid,out,points,HISTORY_QUERY_LIMIT)&&out.state==UI::Invalid&&!out.count);
  testEpoch=0;query(0,"rpm","1h");assert(web.code==503&&web.body.find("CLOCK_INVALID")!=String::npos);
  query(0,"rpm","all");assert(web.code==200&&web.body.find("\"clockValid\":false")!=String::npos);
  query(0,"rpm","invalid");assert(web.code==400);query(9,"rpm","all");assert(web.code==400);

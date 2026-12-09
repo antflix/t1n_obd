@@ -25,7 +25,16 @@
     against a known-good scanner. Raw responses are always shown.
 */
 
+#include <Arduino.h>
 #include "sketch_types.h"
+#include "operator_runner.h"
+bool operatorOwns();
+void operatorBegin();
+void operatorTick();
+String operatorStatusJson();
+uint32_t operatorCurrentJob();
+bool operatorAction(const String &action,int id,uint32_t job,bool confirmed,int observation=0);
+#include "pointer_reply.h"
 #include "bounded_json.h"
 #if defined(T1N_ABS_PULSE_QUALIFICATION) && !defined(T1N_ABS_OFF_QUALIFICATION)
 #error "Pump pulse research profile requires the qualification controller"
@@ -53,6 +62,7 @@ void absQualificationRoutes();
 #include <mbedtls/md.h>
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
 #include <SD_MMC.h>
+#include "p4_session_csv_bridge.h"
 #define SD SD_MMC
 #else
 #include <SD.h>
@@ -69,6 +79,7 @@ bool monitorStorageSelfTest(String &report);
 bool monitorDtcSelfTest(String &report);
 String monitorStatusJson();
 String historyClockJson();
+void sessionCsvNewConnection();
 
 // ---------------- Hardware ----------------
 int TX_PIN = 27; // default channel 2: engine OBD7
@@ -82,7 +93,7 @@ static const char* FIRMWARE_VERSION = "1.10.47-abs-manual-start-stop-r3";
 static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification-r2";
 #else
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-static const char* FIRMWARE_VERSION = "1.10.47-p4-dashboard-design";
+static const char* FIRMWARE_VERSION = "1.10.57-p4-rebuild-audio-dev1";
 #else
 static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";
 #endif
@@ -172,7 +183,7 @@ bool livePolling = false;
 uint32_t nextPollMs = 0;
 uint32_t lastGoodTrafficMs = 0;
 
-enum ModuleId : uint8_t { MOD_ENGINE=0, MOD_ABS=1, MOD_EGS=2, MOD_HZR=3, MOD_EWM=4, MOD_KI=5 };
+enum ModuleId : uint8_t { MOD_ENGINE=0, MOD_ABS=1, MOD_EGS=2, MOD_HZR=3, MOD_EWM=4, MOD_KI=5, MOD_HBM=6 };
 bool relayGpioUsable(uint8_t pin);
 void allRelaysOff();
 void initRelayRouting();
@@ -209,8 +220,8 @@ ValueState egsTemp, egsGear, egsTargetGear, egsRecognizedGear, egsSelector, egsP
 void setNum(ValueState &v,double x,const String &unit,int decimals=1){v.value=x;v.unit=unit;v.text=String(x,decimals);v.valid=true;v.updatedMs=millis();}
 void setTxt(ValueState &v,const String &x){v.text=x;v.unit="";v.valid=true;v.updatedMs=millis();}
 bool stale(const ValueState &v,uint32_t age=24000){return !v.valid || millis()-v.updatedMs>age;}
-String moduleName(ModuleId m){return m==MOD_ENGINE?"Engine / CR2":m==MOD_ABS?"ABS / ABSBR901":m==MOD_EGS?"Transmission / EGS52":m==MOD_HZR?"HVAC / HZRKL":m==MOD_EWM?"Shift Lever / EWM":"Instrument Cluster / KI";}
-uint8_t moduleAddr(ModuleId m){return m==MOD_ENGINE?0x12:m==MOD_ABS?0x34:m==MOD_EGS?0x20:m==MOD_HZR?0x50:m==MOD_EWM?0x24:0x69;}
+String moduleName(ModuleId m){return m==MOD_ENGINE?"Engine / CR2":m==MOD_ABS?"ABS / ABSBR901":m==MOD_EGS?"Transmission / EGS52":m==MOD_HZR?"HVAC / HZRKL":m==MOD_EWM?"Shift Lever / EWM":m==MOD_HBM?"Auxiliary Heater / HBM":"Instrument Cluster / KI";}
+uint8_t moduleAddr(ModuleId m){return m==MOD_ENGINE?0x12:m==MOD_ABS?0x34:m==MOD_EGS?0x20:m==MOD_HZR?0x50:m==MOD_EWM?0x24:m==MOD_HBM?0xb0:0x69;}
 uint8_t moduleObdPin(ModuleId m){return m==MOD_ENGINE?7:m==MOD_ABS?9:m==MOD_EGS?11:m==MOD_EWM?9:15;}
 
 uint32_t p3ReadyAtMs = 0;

@@ -8,7 +8,8 @@ root=Path(__file__).resolve().parents[1]
 transport=(root/'firmware/t1n_obd/10_transport.ino').read_text()
 appender=transport[transport.index('void appendRamLog('):transport.index('void activity(')]
 setup=(root/'firmware/t1n_obd/90_setup.ino').read_text()
-sender=setup[setup.index('void sendTextResponse('):setup.index('void setupRoutes(')]
+start=setup.index('void sendTextResponse(')
+sender=setup[start:setup.index('\n}',start)+2]
 source=r'''
 #include "FS.h"
 #include <cassert>

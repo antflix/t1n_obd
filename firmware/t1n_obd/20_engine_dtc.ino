@@ -1,3 +1,4 @@
+#include "egs_freeze_frame.h"
 extern uint32_t lastDtcScanMs; // scheduled scan timestamp, defined in 90_setup.ino
 // Shared negative-response descriptions, also used by HVAC diagnostics.
 String kwpNrcText(uint8_t nrc){switch(nrc){case 0x10:return"General reject";case 0x11:return"Service not supported";case 0x12:return"Sub-function not supported";case 0x21:return"Busy / repeat request";case 0x22:return"Conditions not correct";case 0x31:return"Request out of range";case 0x33:return"Security access denied";case 0x35:return"Invalid key";case 0x36:return"Exceeded attempts";case 0x37:return"Required delay not expired";case 0x78:return"Response pending";default:return"Unknown NRC 0x"+hex2(nrc);}}
@@ -27,7 +28,7 @@ String decodeLiveGroup(uint8_t id,const uint8_t*frame,size_t fn){
     if(have(4,2)){double v=be16(p+4)*0.1-273.14;setNum(engIntake,v,"°C",1);out+=metricLine("Intake temp",v,"C",1);}
     if(have(6,2)){double v=be16(p+6)*0.1-273.14;setNum(engFuelTemp,v,"°C",1);out+=metricLine("Fuel temp",v,"C",1);}
     if(have(8,2)){double v=be16(p+8)*0.1-273.14;setNum(engOilTemp,v,"°C",1);out+=metricLine("Oil temp",v,"C",1);}
-    if(have(10,2)){double v=be16(p+10)*0.1-273.14;setNum(engEgtPre,v,"°C",1);out+=metricLine("EGT before catalyst",v,"C",1);}
+    if(have(10,2)){uint16_t raw=be16(p+10);if(raw==0x08B7){engEgtPre.valid=false;}else{double v=raw*0.1-273.14;setNum(engEgtPre,v,"°C",1);out+=metricLine("EGT before catalyst",v,"C",1);}}
     if(have(12,2)){double v=be16(p+12);setNum(engRpm,v,"rpm",0);out+=metricLine("RPM",v,"rpm",0);}
     if(have(14,2)){double v=be16(p+14)*0.01;setNum(engPedal1,v,"%",2);out+=metricLine("Accelerator 1",v,"%",2);}
     if(have(16,2)){double v=be16(p+16)*0.1;setNum(engMaf,v,"kg/h",1);out+=metricLine("Air mass",v,"kg/h",1);}
@@ -38,18 +39,20 @@ String decodeLiveGroup(uint8_t id,const uint8_t*frame,size_t fn){
   if(id==0x13){
     if(have(2,2)){double v=be16(p+2);setNum(engAtmos,v,"hPa",0);out+=metricLine("Atmospheric pressure",v,"hPa",0);}
     if(have(4,2)){double v=be16(p+4)*0.02362;setNum(engBattery,v,"V",2);out+=metricLine("Battery voltage",v,"V",2);}
-    if(have(6,2)){double v=be16(p+6)*0.0048876;setNum(engSensor5v1,v,"V",3);out+=metricLine("Sensor supply 1",v,"V",3);}
-    if(have(8,2)){double v=be16(p+8)*0.0048876;setNum(engSensor5v2,v,"V",3);out+=metricLine("Sensor supply 2",v,"V",3);}
+    // The separate 21 22 diagnostic presentation uses a different scaling for
+    // these same raw words. Prefer it for the displayed sensor-supply values.
     if(have(10,2)){double v=be16(p+10)*0.01;setNum(engPedal2,v,"%",2);out+=metricLine("Accelerator 2",v,"%",2);}
-    if(have(12,2)){double v=be16(p+12)*0.1-273.14;setNum(engEgtPost,v,"°C",1);out+=metricLine("EGT after catalyst",v,"C",1);}
-    if(have(15,1)){double v=p[15];setNum(engOilQuality,v,"raw",0);out+=metricLine("Oil quality raw",v,"",0);}
-    if(have(17,1)){double v=p[17];setNum(engOilLevel,v,"mm",0);out+=metricLine("Oil level MOK",v,"mm",0);}
+    if(have(12,2)){uint16_t raw=be16(p+12);if(raw==0x08B7){engEgtPost.valid=false;}else{double v=raw*0.1-273.14;setNum(engEgtPost,v,"°C",1);out+=metricLine("EGT after catalyst",v,"C",1);}}
+    if(have(15,1)){if(p[15]==0xFF)engOilQuality.valid=false;else{double v=p[15]*0.01969+1.0;setNum(engOilQuality,v,"",2);out+=metricLine("Oil quality",v,"",2);}}
+    if(have(17,1)){if(p[17]==0xFF)engOilLevel.valid=false;else{double v=p[17]*0.315;setNum(engOilLevel,v,"mm",1);out+=metricLine("Oil level MOK",v,"mm",1);}}
     if(have(18,2)){double hpa=be16(p+18);setNum(engLowFuel,hpa/1000.0,"bar",3);out+=metricLine("Low fuel pressure",hpa/1000.0,"bar",3);}
   }
 
   if(id==0x18){
-    if(have(2,2)){double v=be16(p+2)*0.01;setNum(engEgr,v,"%",1);out+=metricLine("EGR duty",v,"%",2);}
-    if(have(4,2)){double v=be16(p+4)*0.01;setNum(engBoostDuty,v,"%",1);out+=metricLine("Boost actuator duty",v,"%",2);}
+    bool populated=false;for(size_t i=2;i<rem;i++)if(p[i]){populated=true;break;}
+    if(!populated){engEgr.valid=false;engBoostDuty.valid=false;}
+    if(populated&&have(2,2)){double v=be16(p+2)*0.01;setNum(engEgr,v,"%",1);out+=metricLine("EGR duty",v,"%",2);}
+    if(populated&&have(4,2)){double v=be16(p+4)*0.01;setNum(engBoostDuty,v,"%",1);out+=metricLine("Boost actuator duty",v,"%",2);}
     if(have(30,2)&&be16(p+30)!=0){double v=be16(p+30)*0.1;setNum(engRail,v,"bar",1);out+=metricLine("Rail pressure",v,"bar",1);} // Zero-filled actuator block must not overwrite valid rail pressure from 21 12
   }
 
@@ -58,6 +61,8 @@ String decodeLiveGroup(uint8_t id,const uint8_t*frame,size_t fn){
   }
 
   if(id==0x22){
+    if(have(26,2)){double v=be16(p+26)*0.0067605;setNum(engSensor5v1,v,"V",3);out+=metricLine("Sensor supply 1 (diagnostic)",v,"V",3);}
+    if(have(28,2)){double v=be16(p+28)*0.0067605;setNum(engSensor5v2,v,"V",3);out+=metricLine("Sensor supply 2 (diagnostic)",v,"V",3);}
     if(have(30,2)){double v=be16(p+30);setNum(engDrvCurrent,v,"mA",0);out+=metricLine("Pressure-control valve current",v,"mA",0);}
     if(have(32,2)){double hpa=be16(p+32);setNum(engLowFuelDiag,hpa/1000.0,"bar",3);out+=metricLine("Low fuel pressure diagnostic",hpa/1000.0,"bar",3);}
   }
@@ -65,8 +70,9 @@ String decodeLiveGroup(uint8_t id,const uint8_t*frame,size_t fn){
   if(id==0x28){
     if(have(2,2))out+=metricLine("RPM",be16(p+2),"rpm",0);
     if(have(4,2)){double v=be16(p+4)*0.01;setNum(engFuelQty,v,"mm³/stroke",2);out+=metricLine("Momentary fuel amount",v,"mm3/stroke",2);}
-    for(int cyl=0;cyl<5;cyl++){size_t off=6+cyl*2;if(have(off,2)){double v=be16(p+off);setNum(engCylRpm[cyl],v,"rpm",0);out+=metricLine("Cylinder "+String(cyl+1)+" selective RPM",v,"rpm",0);}}
-    for(int cyl=0;cyl<5;cyl++){size_t off=18+cyl*2;if(have(off,2)){double v=sbe16(p+off)*0.01;setNum(engCylCorr[cyl],v,"mm³/stroke",2);out+=metricLine("Cylinder "+String(cyl+1)+" fuel correction",v,"mm3/stroke",2);}}
+    bool selective=false;for(size_t i=6;i<rem&&i<28;i++)if(p[i]){selective=true;break;}
+    for(int cyl=0;cyl<5;cyl++){size_t off=6+cyl*2;if(!selective)engCylRpm[cyl].valid=false;else if(have(off,2)){double v=be16(p+off);setNum(engCylRpm[cyl],v,"rpm",0);out+=metricLine("Cylinder "+String(cyl+1)+" selective RPM",v,"rpm",0);}}
+    for(int cyl=0;cyl<5;cyl++){size_t off=18+cyl*2;if(!selective)engCylCorr[cyl].valid=false;else if(have(off,2)){double v=sbe16(p+off)*0.01;setNum(engCylCorr[cyl],v,"mm³/stroke",2);out+=metricLine("Cylinder "+String(cyl+1)+" fuel correction",v,"mm3/stroke",2);}}
   }
 
   if(id==0x30){
@@ -94,29 +100,32 @@ String dtcStatusText(uint8_t s){uint8_t storage=(s>>5)&3;String st;if(storage==0
 String egsEnvActualGear(uint8_t x){switch(x&0x0F){case 0:return"N";case 1:return"1";case 2:return"2";case 3:return"3";case 4:return"4";case 5:return"5";case 11:return"R";case 12:return"R2";case 13:return"P";case 14:return"Free";case 15:return"Implausible";default:return"Raw "+String(x&0x0F);}}
 String egsEnvTargetGear(uint8_t x){switch(x&0xF0){case 0x00:return"N";case 0x10:return"1";case 0x20:return"2";case 0x30:return"3";case 0x40:return"4";case 0x50:return"5";case 0xB0:return"R";case 0xC0:return"R2";case 0xD0:return"P";case 0xE0:return"Shift abort";case 0xF0:return"Implausible";default:return"Raw 0x"+hex2(x&0xF0);}}
 String egsEnvSelector(uint8_t x){switch(x){case 0:return"N/A";case 1:return"1";case 2:return"2";case 3:return"3";case 4:return"4";case 5:return"D";case 6:return"N";case 7:return"R";case 8:return"P";case 9:return"+";case 10:return"-";case 11:return"N-D";case 12:return"R-N";case 13:return"P-R";case 15:return"Implausible";default:return"Raw "+String(x);}}
-String decodeEgsEnvironment(const uint8_t*p,size_t pn){
-  if(!p||pn<5||p[0]!=0x57||p[1]!=0x01)return"Environment response format not recognized.\n";
+String decodeEgsEnvironment(uint16_t code,const uint8_t*p,size_t pn){
+  using namespace egs_snapshot;
+  const Snapshot snapshot=decodeLegacyResponse(code,p,pn);
+  if(snapshot.state!=State::Available)return"Environment response format not recognized.\n";
   String s="Freeze-frame / environment data:\n";
-  if(pn<50){s+="  Response is shorter than the 50-byte EGS52 environment layout.\n";return s;}
   uint8_t flags=p[6];
   s+="  Symptom ID: "+String(p[5])+"\n";
   s+="  Error flags: 0x"+hex2(flags)+" · "+String((flags&0x20)?"detected since init":"restored/not newly detected")+" · "+String((flags&0x10)?"reaction active":"reaction inactive")+" · "+String((flags&0x01)?"checked":"not checked")+" · "+String((flags&0x40)?"static":"sporadic")+"\n";
   s+="  Error counter: "+String(p[7])+" · warm-up counter: "+String(p[8])+" · drive-cycle counter: "+String(p[9])+"\n";
-  auto addFrame=[&](const char*name,size_t tOff,size_t kmOff,size_t battOff,size_t tempOff,size_t gearOff,size_t outOff,size_t turbOff,size_t selOff,size_t extraOff){
+  auto addFrame=[&](const char*name,const Frame &f,size_t tOff,size_t extraOff){
     s+="  "+String(name)+":\n";
     s+="    Time after reset: "+String(be16(p+tOff))+" s\n";
-    uint16_t kmRaw=be16(p+kmOff);if(kmRaw==0xFFFF)s+="    Odometer: undefined\n";else{uint32_t km=(uint32_t)kmRaw*2;s+="    Odometer: "+String(km)+" km / "+String(km*0.621371,0)+" mi\n";}
-    s+="    Battery: "+String(p[battOff]==0xFF?"undefined":String(p[battOff]*0.1,1)+" V")+"\n";
-    if(p[tempOff]==0xFF)s+="    Transmission temp: undefined\n";else{double tc=(int)p[tempOff]-50;s+="    Transmission temp: "+String(tc,0)+" C / "+String(tc*9.0/5.0+32.0,0)+" F\n";}
-    s+="    Gear actual / target: "+egsEnvActualGear(p[gearOff])+" / "+egsEnvTargetGear(p[gearOff])+"\n";
-    uint16_t outRaw=be16(p+outOff);s+="    Output RPM: "+String(outRaw==0xFFFF?"undefined":String(outRaw))+"\n";
-    s+="    Turbine RPM: "+String(p[turbOff]==0xFF?"undefined":String((uint32_t)p[turbOff]*30))+"\n";
-    s+="    Selector: "+egsEnvSelector(p[selOff])+"\n";
+    if(f.defined&Distance)s+="    Odometer: "+String(f.odometerKm)+" km / "+String(f.odometerKm*0.621371,0)+" mi\n";
+    else s+="    Odometer: undefined\n";
+    s+="    Battery: "+String(f.defined&Voltage?String(f.batteryDecivolts*0.1,1)+" V":"undefined")+"\n";
+    if(f.defined&Temperature){double tc=f.temperatureC;s+="    Transmission temp: "+String(tc,0)+" C / "+String(tc*9.0/5.0+32.0,0)+" F\n";}
+    else s+="    Transmission temp: undefined\n";
+    s+="    Gear actual / target: "+egsEnvActualGear(f.actualGear)+" / "+egsEnvTargetGear(f.targetGear<<4)+"\n";
+    s+="    Output RPM: "+String(f.defined&OutputSpeed?String(f.outputRpm):"undefined")+"\n";
+    s+="    Turbine RPM: "+String(f.defined&TurbineSpeed?String(f.turbineRpm):"undefined")+"\n";
+    s+="    Selector: "+egsEnvSelector(f.selector)+"\n";
     s+="    Extra info: "+bytesHex(p+extraOff,6)+"\n";
   };
-  addFrame("First occurrence",13,15,17,18,19,20,22,23,25);
-  uint8_t history=p[49];s+="  History pointer: "+String(history)+(history==0?" (only first freeze frame valid)":history==1?" (first and last freeze frames valid)":"")+"\n";
-  if(history!=0)addFrame("Last occurrence",31,33,35,36,37,38,40,41,43);
+  addFrame("First occurrence",snapshot.first,13,25);
+  s+="  History pointer: "+String(p[49])+(snapshot.history==History::FirstOnly?" (only first freeze frame valid)":snapshot.history==History::FirstAndLast?" (first and last freeze frames valid)":" (last occurrence not verified)")+"\n";
+  if(snapshot.history==History::FirstAndLast)addFrame("Last occurrence",snapshot.last,31,43);
   return s;
 }
 // One optional detail transaction per scheduler slot. No detail reads in GETs.
@@ -147,7 +156,7 @@ void dtcDetailTick(){
   String line="\n"+dtcCodeString(code)+" sub-fault: ";
   if(value.state==DTC_DETAIL_OK){
     line+=(value.kind==DTC_CR2_MASK?"CR2 mask ":"EGS symptom ")+String(value.value)+" (0x"+hex2(value.value)+")\n";
-    if(dtcScan.module==2)line+=decodeEgsEnvironment(payload,length);
+    if(dtcScan.module==2)line+=decodeEgsEnvironment(code,payload,length);
   }else line+=String(value.state==DTC_DETAIL_UNSUPPORTED?"unsupported":"unavailable")+(value.nrc?"; NRC "+hex2(value.nrc):"")+"\n";
   // Preserve the existing raw/environment view without an unbounded scan String.
   if(!dtcTextTruncated&&dtcText.length()+line.length()<=8000)dtcText+=line;
@@ -200,6 +209,7 @@ bool parseHexString(String s,uint8_t*out,size_t&n,size_t maxn){s.replace(","," "
 // Explicit engine-only clear, using the original scanner's service 14 00 00.
 // Never switches sessions, never runs from polling or from a GET request.
 const char *faultClearBlocked(){
+ if(operatorOwns())return "Stop the active test or confirm physical recovery first.";
  if(!diagnosticSession||activeModule!=MOD_ENGINE)return "Engine ECU must be connected";
  if(busy||dtcScan.pending)return "Fault scan in progress; try again shortly";
  // Vehicle conditions are explicitly confirmed by the operator. Sequential or

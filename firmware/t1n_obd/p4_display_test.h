@@ -5,10 +5,11 @@
 #include <Wire.h>
 #include "gsl1680.h"
 #include "gsl_panel_firmware.h"
+#include "release_profile.h"
 
-static constexpr int LCD_DATA[8] = {47,28,3,2,4,32,5,27}; // display pins 15-22
-static constexpr int LCD_RD=24, LCD_WR=48, LCD_CS=7, LCD_RS=46, LCD_RESET=33;
-static constexpr int TOUCH_INT=30, TOUCH_SDA=21, TOUCH_SCL=31, TOUCH_RESET=20;
+static constexpr int LCD_DATA[8] = {24,48,47,46,33,32,27,26}; // display pins 15-22
+static constexpr int LCD_RD=31, LCD_WR=29, LCD_CS=50, LCD_RS=5, LCD_RESET=3;
+static constexpr int TOUCH_INT=23, TOUCH_SDA=22, TOUCH_SCL=21, TOUCH_RESET=20;
 static Gsl1680 touch(Wire);
 static bool lcdReady=false, touchReady=false;
 // Expose startup progress to the web API even when serial is unavailable.
@@ -103,7 +104,11 @@ static void p4DisplayTestBegin() {
     Serial.println("LT7381 register check passed; drawing color bars");
     rectangle(0,0,340,599,0xf800); rectangle(341,0,681,599,0x07e0); rectangle(682,0,1023,599,0x001f);
   } else Serial.println("LT7381 not detected; display may be disconnected");
-  pinMode(TOUCH_INT,INPUT); pinMode(TOUCH_RESET,OUTPUT);
+  // Rewired scanner polls touch and reserves GPIO23 for ABS TX.
+#if !T1N_REWIRED_AUDIO
+  pinMode(TOUCH_INT,INPUT);
+#endif
+  pinMode(TOUCH_RESET,OUTPUT);
   digitalWrite(TOUCH_RESET,LOW); delay(20); digitalWrite(TOUCH_RESET,HIGH); delay(50);
   touchTestStage=1;
   if(Wire.begin(TOUCH_SDA,TOUCH_SCL,50000)) {

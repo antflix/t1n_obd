@@ -17,6 +17,7 @@ support=r'''
 #include <cstdlib>
 #include <iostream>
 #include "FS.h"
+#include "egs_freeze_frame.h"
 #include "monitor_dtc_diff.h"
 #include "fault_inbox.h"
 FaultInbox faultInbox;String faultInboxError;bool faultInboxDirty=false;
@@ -36,11 +37,14 @@ std::vector<std::string> changes;
 bool monitorDtcEvent(uint8_t,uint16_t,uint8_t,const char *kind,const DtcSubFault&){if(!eventsWritable)return false;changes.push_back(kind);return true;}
 String dtcCodeString(uint16_t v){char b[8];snprintf(b,sizeof(b),"P%04X",v);return b;}
 String hex2(uint8_t v){char b[3];snprintf(b,sizeof(b),"%02X",v);return b;}
-String decodeEgsEnvironment(const uint8_t*,size_t){return "captured environment";}
+String bytesHex(const uint8_t *p,size_t count){String s;for(size_t i=0;i<count;i++)s+=hex2(p[i]);return s;}
+uint16_t be16(const uint8_t *p){return uint16_t(uint16_t(p[0])<<8)|p[1];}
+uint8_t egs[50]={0x57,1,0x26,0,0x20,0x15,1,0x83,0xd2,0x1f,0,6,0x15,0x2a,4,0x53,0x78,0x55,0x5a,0xdd,0,0,0,8,0,3,0x2e,3,0x2e,3,0x2e,0,0,0x53,0x78,0x50,0,0xff,0,0,0,8,0,3,0x2e,3,0x2e,3,0x2e,1};
 unsigned requests=0;bool detailFails=false;
 bool sendKwpPayload(const uint8_t *req,size_t size,uint8_t *frame,size_t &n,uint32_t){
  assert(busy&&size==3&&req[0]==0x17);requests++;ticks+=100;
  if(detailFails){n=3;frame[0]=0x7f;frame[1]=0x17;frame[2]=0x12;return true;}
+ if(activeModule==2){n=sizeof(egs);memcpy(frame,egs,n);return true;}
  n=34;memset(frame,0,n);frame[0]=0x57;frame[1]=1;frame[2]=req[1];frame[3]=req[2];frame[4]=0x20;frame[11]=5;return true;
 }
 bool responsePayload(const uint8_t *r,size_t n,const uint8_t *&p,size_t &pn){p=r;pn=n;return true;}
@@ -50,6 +54,8 @@ for signature in ['String monitorEncodeDtc(', 'void monitorLoadDtcSnapshots(', '
     program+=function(monitor,signature)
 a=reader.index('static bool dtcTextTruncated=',reader.index('// One optional detail'))
 b=reader.index('bool readDTCs()',a)
+for signature in ['String egsEnvActualGear(', 'String egsEnvTargetGear(', 'String egsEnvSelector(', 'String decodeEgsEnvironment(']:
+    program+=function(reader,signature)
 program+=reader[a:b]
 program+=r'''
 int main(){
@@ -82,10 +88,26 @@ int main(){
  before.statuses[0]^=0x20;monitorDtcSnapshot(0,before.codes,before.statuses,1,before.details);
  assert(faultInbox.find(0,before.codes[0])==notice);
  monitorDtcSnapshot(0,before.codes,before.statuses,0,before.details);assert(faultInbox.count==1);
+ // The shipped text path uses the captured EGS layout, preserves real
+ // zero, and never displays a fabricated last occurrence for unknown pointers.
+ auto text=decodeEgsEnvironment(0x2600,egs,sizeof(egs));
+ assert(text.find("First occurrence")!=String::npos&&text.find("Last occurrence")!=String::npos);
+ assert(text.find("Gear actual / target: P / P")!=String::npos&&text.find("Output RPM: 0")!=String::npos);
+ for(int ptr=0;ptr<256;ptr++){egs[49]=ptr;text=decodeEgsEnvironment(0x2600,egs,sizeof(egs));
+   assert((text.find("Last occurrence")!=String::npos)==(ptr==1));}
+ assert(decodeEgsEnvironment(0x2601,egs,sizeof(egs)).find("not recognized")!=String::npos);
+ assert(decodeEgsEnvironment(0x2600,egs,sizeof(egs)-1).find("not recognized")!=String::npos);
+ egs[17]=0xff;egs[49]=2;detailFails=false;
+ dtcText="";dtcTextTruncated=false;activeModule=2;dtcScan.pending=true;dtcScan.module=2;
+ dtcScan.count=1;dtcScan.index=0;dtcScan.codes[0]=0x2600;dtcScan.due=nextPollMs=ticks;
+ prior=requests;dtcDetailTick();assert(requests==prior+1&&!dtcScan.pending);
+ assert(dtcText.find("Battery: undefined")!=String::npos);
+ assert(dtcText.find("First occurrence")!=String::npos&&dtcText.find("Last occurrence")==String::npos);
+ std::cout<<"EGS real renderer: exact reply, all 256 pointers, known zero vs undefined, one existing request PASS\n";
  std::cout<<"Production DTC pipeline: spaced single-owner reads, unavailable details, versioned reboot persistence, unchanged scans, subtype events, failed SD event, module switch, malformed snapshots and unknown time PASS\n";
 }
 '''
 with tempfile.TemporaryDirectory() as folder:
     path=Path(folder);(path/'test.cpp').write_text(program)
-    subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-I'+str(root/'tests/fakes'),'-I'+str(root/'firmware/t1n_obd'),str(path/'test.cpp'),'-o',str(path/'test')],check=True)
+    subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-fsanitize=undefined','-fno-sanitize-recover=all','-I'+str(root/'tests/fakes'),'-I'+str(root/'firmware/t1n_obd'),str(path/'test.cpp'),'-o',str(path/'test')],check=True)
     subprocess.run([str(path/'test')],check=True)

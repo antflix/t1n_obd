@@ -322,17 +322,51 @@ static const unsigned HISTORY_QUERY_LIMIT=200;
 static HistoryPoint hQuery[HISTORY_QUERY_LIMIT];
 static HistoryRecord hQueryBlock[16]; // One SD sector; fixed storage, no allocation.
 struct HistoryQuery {
+  enum class Owner : uint8_t { Web, Handheld };
+  enum class Result : uint8_t { InvalidSensor, InvalidRange, Unavailable,
+                                BadClock, Busy, Loading, Failed, Ready };
+  Owner owner=Owner::Web;
+  uint32_t generation=0;
   bool active=false,ready=false,failed=false,truncated=false;
   uint8_t module=0,tier=0;
   uint16_t slot=0,used[3]={};unsigned count=0;
   uint32_t lastRequest=0,now=0,after=0,key=0,corrupt=0;
   String id,range;File file;
+  void reset(){if(file)file.close();*this=HistoryQuery();}
+  void expire(){if(active&&millis()-lastRequest>15000UL)reset();}
+  bool finish(Owner client,uint32_t token){
+    if(!active||owner!=client||generation!=token)return false;
+    reset();return true;
+  }
+  Result request(Owner client,uint32_t token,uint8_t nextModule,
+                 const String &nextId,const String &nextRange){
+    if(nextModule>5||!nextId.length()||nextId.length()>50)return Result::InvalidSensor;
+    if(nextRange!="1h"&&nextRange!="24h"&&nextRange!="7d"&&nextRange!="30d"&&nextRange!="all")
+      return Result::InvalidRange;
+    if(!hReady)return Result::Unavailable;
+    const uint32_t epoch=historyNow();
+    if(!epoch&&nextRange!="all")return Result::BadClock;
+    expire();
+    if(active&&(owner!=client||generation!=token||module!=nextModule||
+                id!=nextId||range!=nextRange))return Result::Busy;
+    if(!active){
+      reset();active=true;owner=client;generation=token;
+      module=nextModule;id=nextId;range=nextRange;
+      now=epoch?epoch:hLatestEpoch;key=historyKey(module,id.c_str());
+      uint32_t span=range=="1h"?3600UL:range=="24h"?86400UL:range=="7d"?604800UL:2592000UL;
+      after=range=="all"?0:(epoch>span?epoch-span:0);
+      const unsigned tiers=range=="1h"?1:range=="24h"?2:3;
+      for(unsigned i=0;i<tiers;i++)used[i]=hRings[i].used;
+    }
+    lastRequest=millis();
+    return !ready||busy?Result::Loading:failed?Result::Failed:Result::Ready;
+  }
 };
 static HistoryQuery hQueryState;
 void historyQueryTick(){
   HistoryQuery &q=hQueryState;
+  q.expire();
   if(!q.active)return;
-  if(millis()-q.lastRequest>15000UL){if(q.file)q.file.close();q=HistoryQuery();return;}
   if(q.ready||busy)return;
   const uint32_t sliceStarted=millis();
   for(unsigned step=0;step<128;){
@@ -367,31 +401,21 @@ void historyQueryError(int status,const char *code,const char *message){
 }
 void historyDataSend(uint8_t module,const String &id,const String &range){
   web.sendHeader("Cache-Control","no-store");
-  if(module>5||!id.length()||id.length()>50){historyQueryError(400,"INVALID_SENSOR","Invalid module or sensor ID");return;}
-  if(range!="1h"&&range!="24h"&&range!="7d"&&range!="30d"&&range!="all"){
-    historyQueryError(400,"INVALID_RANGE","Choose 1h, 24h, 7d, 30d or all");return;
-  }
-  if(!hReady){historyQueryError(503,"HISTORY_UNAVAILABLE","microSD history unavailable");return;}
-  const uint32_t now=historyNow();
-  if(!now&&range!="all"){historyQueryError(503,"CLOCK_INVALID","Clock unknown; choose all retained history");return;}
   HistoryQuery &q=hQueryState;
-  if(q.active&&millis()-q.lastRequest>15000UL){if(q.file)q.file.close();q=HistoryQuery();}
-  bool same=q.active&&q.module==module&&q.id==id&&q.range==range;
-  if(q.active&&!same){web.sendHeader("Retry-After","1");historyQueryError(503,"HISTORY_QUERY_BUSY","Another SD query is in progress");return;}
-  if(!q.active){
-    q=HistoryQuery();q.active=true;q.module=module;q.id=id;q.range=range;
-    q.now=now?now:hLatestEpoch;q.key=historyKey(module,id.c_str());
-    uint32_t span=range=="1h"?3600UL:range=="24h"?86400UL:range=="7d"?604800UL:2592000UL;
-    q.after=range=="all"?0:(now>span?now-span:0);
-    const unsigned tiers=range=="1h"?1:range=="24h"?2:3;
-    for(unsigned i=0;i<tiers;i++)q.used[i]=hRings[i].used;
+  using Result=HistoryQuery::Result;
+  constexpr auto owner=HistoryQuery::Owner::Web;
+  switch(q.request(owner,0,module,id,range)){
+    case Result::InvalidSensor: historyQueryError(400,"INVALID_SENSOR","Invalid module or sensor ID");return;
+    case Result::InvalidRange: historyQueryError(400,"INVALID_RANGE","Choose 1h, 24h, 7d, 30d or all");return;
+    case Result::Unavailable: historyQueryError(503,"HISTORY_UNAVAILABLE","microSD history unavailable");return;
+    case Result::BadClock: historyQueryError(503,"CLOCK_INVALID","Clock unknown; choose all retained history");return;
+    case Result::Busy: web.sendHeader("Retry-After","1");historyQueryError(503,"HISTORY_QUERY_BUSY","Another SD query is in progress");return;
+    case Result::Loading:
+      web.send(202,"application/json","{\"ok\":false,\"code\":\"HISTORY_LOADING\",\"error\":\"Reading saved SD records\",\"retryAfterMs\":250,\"points\":[]}");return;
+    case Result::Failed: q.finish(owner,0);historyQueryError(503,"HISTORY_READ_FAILED","Cannot read microSD history journal");return;
+    case Result::Ready: break;
   }
-  q.lastRequest=millis();
-  // SD reads advance in historyQueryTick(); pending responses stay small.
-  if(!q.ready||busy){
-    web.send(202,"application/json","{\"ok\":false,\"code\":\"HISTORY_LOADING\",\"error\":\"Reading saved SD records\",\"retryAfterMs\":250,\"points\":[]}");return;
-  }
-  if(q.failed){q.active=false;historyQueryError(503,"HISTORY_READ_FAILED","Cannot read microSD history journal");return;}
+  const uint32_t now=historyNow();
   web.setContentLength(CONTENT_LENGTH_UNKNOWN);web.send(200,"application/json","");
   BoundedJson out([](const char *data,size_t length,void*){web.sendContent(data,length);});
   out.raw("{\"ok\":true,\"schemaVersion\":1,\"storage\":\"microSD\",\"module\":");out.integer(module);
@@ -408,7 +432,7 @@ void historyDataSend(uint8_t module,const String &id,const String &range){
   }
   out.raw("],\"count\":");out.integer(q.count);out.raw(",\"truncated\":");out.raw(q.truncated?"true":"false");
   out.raw(",\"recording\":{\"minimumChangeSeconds\":10,\"heartbeatSeconds\":1800}}");
-  out.flush();web.sendContent("");q=HistoryQuery();
+  out.flush();web.sendContent("");q.finish(owner,0);
 }
 bool historySetClock(uint32_t seconds){
   if(seconds<1609459200UL||seconds>=4102444800UL)return false;

@@ -15,8 +15,7 @@
     'hPa':['psi',0.014503773773,0,1], 'mbar':['psi',0.014503773773,0,1],
     'Nm':['lb-ft',0.737562149277,0,1], 'mm':['in',1/25.4,0,2],
     'L':['US gal',1/3.785411784,0,2], 'kg/h':['lb/hr',2.20462262185,0,1],
-    'g/s':['lb/hr',7.93664143866,0,1], 'mg/stroke':['gr/stroke',0.015432358353,0,3],
-    'mm³/stroke':['in³/stroke',1/16387.064,0,6]
+    'g/s':['lb/hr',7.93664143866,0,1], 'mg/stroke':['gr/stroke',0.015432358353,0,3]
   });
   function displayUnit(unit){return US_UNITS[unit]?.[0]||unit||'';}
   function displayMeasurement(value,unit,{delta=false}={}){
@@ -32,8 +31,7 @@
     // Convert complete numeric ranges together, rather than relabeling a metric
     // bound. This applies to scanner-generated hints, never source procedures.
     return String(text||'').replace(/([-+−]?(?:\d+(?:\.\d+)?|\.\d+))(?:\s*([–—-])\s*([-+−]?(?:\d+(?:\.\d+)?|\.\d+)))?\s*(mm³\/stroke|mg\/stroke|km\/h|kg\/h|g\/s|°C|hPa|mbar|bar|Nm|mm|km|L)(?=$|[\s·,;])/g,
-      (_,first,dash,last,unit)=>formatMeasurement(Number(first.replace('−','-')),unit).value+(dash?dash+formatMeasurement(Number(last.replace('−','-')),unit).value:'')+' '+displayUnit(unit))
-      .replace(/mm³ per stroke/g,'in³ per stroke');
+      (_,first,dash,last,unit)=>formatMeasurement(Number(first.replace('−','-')),unit).value+(dash?dash+formatMeasurement(Number(last.replace('−','-')),unit).value:'')+' '+displayUnit(unit));
   }
   function displaySeries(series){
     return prepareSeries(series).map(s=>({...s,unit:displayUnit(s.unit),points:s.points.map(p=>({...p,

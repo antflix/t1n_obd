@@ -2,7 +2,9 @@
 #include "wifi_build_config.h"
 #endif
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
+#include "operator_display_bridge.h"
 #include "p4_display_test.h"
+#include "p4_saved_trend_bridge.h"
 #include "p4_lvgl_dashboard.h"
 // Keep display bring-up and touch polling out of the diagnostic loop.
 static void p4DisplayTestTask(void *) {
@@ -89,18 +91,44 @@ String wifiPage(){
 #endif
 
 #include "shared_client_generated.h"
+#include "operator_assets_generated.h"
 #include "shared_theme_generated.h"
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+#include "chart_runtime_generated.h"
+#endif
 void sendTextResponse(const String &text){
   web.setContentLength(text.length());
   web.send(200,"text/plain; charset=utf-8","");
   for(size_t at=0;at<text.length();at+=2048)
     web.sendContent(text.c_str()+at,min((size_t)2048,text.length()-at));
 }
+// Read-only CR2 identification, once per boot after its session connects.
+static void engineIdentificationTick() {
+  static const uint8_t ids[]={0x86,0x94,0x95,0x96,0x9e};
+  static uint8_t index=0;
+  if(index>=sizeof(ids)||activeModule!=MOD_ENGINE||!cr2Connected||!diagnosticSession||!livePolling||busy||dtcScan.pending) return;
+  uint8_t request[]={0x1a,ids[index++]}, frame[256]; size_t length=0;
+  busy=true;
+  bool ok=sendKwpPayload(request,sizeof(request),frame,length,800);
+  const uint8_t *payload=nullptr; size_t payloadLength=0;
+  if(ok&&responsePayload(frame,length,payload,payloadLength)) activity("CR2 identification 1A "+hex2(request[1])+": "+bytesHex(payload,payloadLength));
+  else activity("CR2 identification 1A "+hex2(request[1])+": no reply");
+  busy=false;
+}
 void setupRoutes(){
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+ const char* cacheHeaders[]={"If-None-Match"};
+ web.collectHeaders(cacheHeaders,1);
+ sessionCsvRoutes();
+#endif
 #ifdef T1N_ABS_OFF_QUALIFICATION
  absQualificationRoutes();
 #endif
  web.on("/api/alerts",HTTP_GET,criticalAlertsSend);
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+ web.on("/api/audio",HTTP_GET,audibleStatus);
+ web.on("/api/audio",HTTP_POST,audibleAction);
+#endif
  web.on("/api/alerts/ack",HTTP_POST,criticalAlertsAcknowledge);
  // Automatic monitoring owns the UART, including between connection attempts.
  const char* manualRoutes[]={"/api/monitor/enable","/api/module/read","/api/relay/test","/api/shared-probe/run","/api/shared-probe/timing","/api/module/connect","/api/hzr/fan/status","/api/hzr/fan/on","/api/disconnect","/api/poll/start","/api/poll/stop","/api/dtc/read","/api/test","/api/test/actuator","/api/test/release","/config/save","/config/importlab","/config/defaults","/connect","/disconnect","/poll/start","/poll/stop","/dtc/read","/dtc/clear","/payload"};
@@ -117,8 +145,16 @@ web.on("/t1n-ui.css",HTTP_GET,[]{
   web.send_P(200,"text/css; charset=utf-8",T1N_SHARED_THEME);
 });
 web.on("/t1n-ui.js",HTTP_GET,[]{
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+  web.sendHeader("Cache-Control","public, max-age=0, must-revalidate");
+  web.sendHeader("ETag",T1N_CHART_ETAG);
+  if(web.header("If-None-Match")==T1N_CHART_ETAG){web.send(304);return;}
+  web.sendHeader("Content-Encoding","gzip");
+  web.send_P(200,"application/javascript; charset=utf-8",(const char*)T1N_CHART_GZIP,T1N_CHART_GZIP_LEN);
+#else
   if(sdServePage("/www/t1n-ui.js.gz","application/javascript; charset=utf-8"))return;
   web.send(503,"application/javascript; charset=utf-8","/* Shared chart library unavailable: install the matching microSD dashboard assets. */");
+#endif
 });
 web.on("/pi",HTTP_GET,[]{
   if(sdServePage("/www/pi.html.gz"))return;
@@ -161,6 +197,16 @@ web.on("/api/monitor/dtc/selftest",HTTP_POST,[]{
 });
 
 web.on("/api/hardware/lines",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",klineLogicJson());});
+// Legacy blower button delegates to the same bounded job; no duplicate runner.
+web.on("/api/hzr/blower/pulse",HTTP_POST,[]{bool ok=operatorAction("start",1,0,web.arg("confirmed")=="yes");operatorSendStatus(ok?202:409);});
+operatorRoutes();
+web.on("/operator-tests.json",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send_P(200,"application/json",OP_CATALOG);});
+web.on("/operator-tests.js",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send_P(200,"application/javascript",OP_JS);});
+web.on("/operator-tests.css",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send_P(200,"text/css",OP_CSS);});
+web.on("/api/tests/pointer/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",pointerStatusJson());});
+web.on("/api/tests/pointer/start",HTTP_POST,[]{bool ok=web.arg("confirmed")=="yes"&&pointerStart();web.send(ok?200:409,"application/json",pointerStatusJson());});
+web.on("/api/tests/pointer/stop",HTTP_POST,[]{bool ok=pointerStop();web.send(ok?200:409,"application/json",pointerStatusJson());});
+web.on("/api/tests/pointer/finish",HTTP_POST,[]{bool ok=web.arg("confirmed")=="yes"&&operatorRun.id==10&&pointerFinish();web.send(ok?200:409,"application/json",pointerStatusJson());});
 web.on("/api/modules",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",modulesCatalogJson());});
 web.on("/api/module/groups",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",moduleGroupsJson());});
 
@@ -204,7 +250,7 @@ web.on("/advanced",HTTP_GET,[]{if(sdServePage("/www/advanced.html"))return;web.s
 web.on("/update",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store, no-cache, must-revalidate");web.sendHeader("Pragma","no-cache");web.send(200,"text/html; charset=utf-8",updatePage());});
 web.on("/api/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",moduleStatusJson());});
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-web.on("/api/display/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",String("{\"stage\":")+lcdTestStage+",\"initialStatus\":"+lcdInitialStatus+",\"registerCheck\":"+lcdRegisterCheck+",\"touchStage\":"+touchTestStage+",\"touchProbeResult\":"+touchProbeResult+",\"touchFailure\":"+touch.failureStage+",\"touchI2cError\":"+touch.lastI2cError+",\"touchSignature\":"+touch.readyValue+",\"touchReady\":"+(touchReady?"true":"false")+"}");});
+web.on("/api/display/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",String("{\"uiLayout\":\"handheld-1\",\"stage\":")+lcdTestStage+",\"initialStatus\":"+lcdInitialStatus+",\"registerCheck\":"+lcdRegisterCheck+",\"touchStage\":"+touchTestStage+",\"touchProbeResult\":"+touchProbeResult+",\"touchFailure\":"+touch.failureStage+",\"touchI2cError\":"+touch.lastI2cError+",\"touchSignature\":"+touch.readyValue+",\"touchReady\":"+(touchReady?"true":"false")+",\"uiStage\":"+p4UiStage+",\"uiReady\":"+(p4UiReady?"true":"false")+",\"uiMemory\":\""+(t1n_lvgl_pool_location()==1?"psram":t1n_lvgl_pool_location()==2?"internal":"unallocated")+"\",\"psramBytes\":"+ESP.getPsramSize()+",\"psramFree\":"+ESP.getFreePsram()+"}");});
 #endif
 web.on("/api/sensors",HTTP_GET,[]{sensorsSend();});
 web.on("/api/history/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",historyStatusJson());});
@@ -245,16 +291,16 @@ web.on("/api/update-latest",HTTP_POST,[]{
 #ifdef T1N_ABS_OFF_QUALIFICATION
 if(absQualificationRejectUpdate())return;
 #endif
-if(busy){web.send(409,"text/plain","Scanner busy");return;}activity("Firmware update check/install requested");livePolling=false;diagnosticSession=false;releaseKL();String v,u,sha,r;if(!fetchLatestManifest(v,u,sha,r)){web.send(502,"text/plain","Manifest failed: "+r);return;}bool ok=installFirmwareFromUrl(u,sha,r);web.sendHeader("Connection","close");web.send(ok?200:500,"text/plain",ok?"Installed "+v+". "+r+". Rebooting...":r);if(ok){delay(800);ESP.restart();}});
+if(busy||operatorOwns()){web.send(409,"text/plain","Scanner busy or output cleanup pending");return;}activity("Firmware update check/install requested");livePolling=false;diagnosticSession=false;releaseKL();String v,u,sha,r;if(!fetchLatestManifest(v,u,sha,r)){web.send(502,"text/plain","Manifest failed: "+r);return;}bool ok=installFirmwareFromUrl(u,sha,r);web.sendHeader("Connection","close");web.send(ok?200:500,"text/plain",ok?"Installed "+v+". "+r+". Rebooting...":r);if(ok){delay(800);ESP.restart();}});
 web.on("/api/update",HTTP_POST,[]{
 #ifdef T1N_ABS_OFF_QUALIFICATION
 if(absQualificationRejectUpdate())return;
 #endif
-bool ok=!Update.hasError();web.sendHeader("Connection","close");web.send(ok?200:500,"text/plain",ok?"Firmware installed. Rebooting...":String("Update failed: ")+Update.errorString());if(ok){delay(700);ESP.restart();}},[]{HTTPUpload&up=web.upload();
+if(operatorOwns()){web.send(409,"text/plain","Stop the active test or recover first");return;}bool ok=!Update.hasError();web.sendHeader("Connection","close");web.send(ok?200:500,"text/plain",ok?"Firmware installed. Rebooting...":String("Update failed: ")+Update.errorString());if(ok){delay(700);ESP.restart();}},[]{HTTPUpload&up=web.upload();
 #ifdef T1N_ABS_OFF_QUALIFICATION
 if(absQualificationOwnsUart())return;
 #endif
-if(up.status==UPLOAD_FILE_START){livePolling=false;diagnosticSession=false;releaseKL();if(!up.filename.endsWith(".bin")){Update.abort();return;}Update.begin(UPDATE_SIZE_UNKNOWN,U_FLASH);}else if(up.status==UPLOAD_FILE_WRITE){if(!Update.hasError())Update.write(up.buf,up.currentSize);}else if(up.status==UPLOAD_FILE_END){if(!Update.hasError())Update.end(true);}else if(up.status==UPLOAD_FILE_ABORTED)Update.abort();});
+if(operatorOwns()){Update.abort();return;}if(up.status==UPLOAD_FILE_START){livePolling=false;diagnosticSession=false;releaseKL();if(!up.filename.endsWith(".bin")){Update.abort();return;}Update.begin(UPDATE_SIZE_UNKNOWN,U_FLASH);}else if(up.status==UPLOAD_FILE_WRITE){if(!Update.hasError())Update.write(up.buf,up.currentSize);}else if(up.status==UPLOAD_FILE_END){if(!Update.hasError())Update.end(true);}else if(up.status==UPLOAD_FILE_ABORTED)Update.abort();});
 }
 void setup(){Serial.begin(115200);logText.reserve(RAW_LOG_BYTES);activityLogText.reserve(ACTIVITY_LOG_BYTES);pinMode(RX_PIN,INPUT);loadAllSettings();applyWifiSettings();initRelayRouting();releaseKL();// Connect the station *before* starting SoftAP. A single-radio ESP32 otherwise
 // has to arbitrate channels while authenticating to AntNet.
@@ -267,14 +313,23 @@ if(wifiSSID.length()){
 }
 // Always bring up the recovery AP, regardless of station success.
 WiFi.mode(WIFI_AP_STA);WiFi.softAP(apSSID.c_str(),apPASS.c_str());
-sdInitialize();historyBegin();monitorBegin();setupRoutes();web.begin();activity("T1N Scanner "+String(FIRMWARE_VERSION)+" booted");logx(String("T1N Scanner ")+FIRMWARE_VERSION+" ready");logx(String("AP http://")+WiFi.softAPIP().toString()+" | station "+(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():String("not connected")));setStatus("DISCONNECTED - SELECT MODULE");
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
+p4SessionCsvMutex.begin();
+p4HistoryMutex.begin();
+#endif
+sdInitialize();historyBegin();pointerBegin();monitorBegin();setupRoutes();web.begin();activity("T1N Scanner "+String(FIRMWARE_VERSION)+" booted");logx(String("T1N Scanner ")+FIRMWARE_VERSION+" ready");logx(String("AP http://")+WiFi.softAPIP().toString()+" | station "+(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():String("not connected")));setStatus("DISCONNECTED - SELECT MODULE");
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+audibleBegin();
 if(xTaskCreatePinnedToCore(p4DisplayTestTask,"display-ui",12288,nullptr,1,nullptr,0)!=pdPASS)
   Serial.println("Could not start display test task");
 #endif
 }
 void loop(){lastMainLoopMs=millis();
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
+operatorDisplayTick();
+p4HistoryBridge.tick(millis());
+audibleTick();
+p4ApplyAlertAck();
 static uint32_t p4PublishedAt=0;
 if(millis()-p4PublishedAt>=250){p4PublishedAt=millis();p4PublishReadings();}
 #endif
@@ -282,12 +337,15 @@ if(millis()-p4PublishedAt>=250){p4PublishedAt=millis();p4PublishReadings();}
 if(absQualificationNeedsPriority())absQualificationTick();
 #endif
 web.handleClient();
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+sessionCsvTick();
+#endif
 #ifdef T1N_ABS_OFF_QUALIFICATION
 if(absQualificationOwnsUart()){
  absQualificationTick();if(!absQualificationHolding()){criticalAlertsTick();historyQueryTick();}
 }else
 #endif
-{hzrFanTick();dtcDetailTick();livePollTick();criticalAlertsTick();historyTick();historyQueryTick();monitorTick();if(diagnosticSession&&!busy&&!dtcScan.pending&&(activeModule==MOD_ENGINE||activeModule==MOD_EGS)&&millis()-lastDtcScanMs>=60000){readDTCs();lastDtcScanMs=millis();}if(diagnosticSession&&activeModule!=MOD_ABS&&!busy&&!livePolling&&millis()-lastGoodTrafficMs>=cfg.keepaliveIntervalMs){busy=true;testerPresent();busy=false;}}if(wifiSSID.length()&&WiFi.status()!=WL_CONNECTED&&millis()-lastWifiRetryMs>90000){
+{operatorTick();if(!operatorOwns()){hzrFanTick();dtcDetailTick();engineIdentificationTick();livePollTick();criticalAlertsTick();historyTick();historyQueryTick();monitorTick();if(diagnosticSession&&!busy&&!dtcScan.pending&&(activeModule==MOD_ENGINE||activeModule==MOD_EGS)&&millis()-lastDtcScanMs>=60000){readDTCs();lastDtcScanMs=millis();}if(diagnosticSession&&activeModule!=MOD_ABS&&!busy&&!livePolling&&!pointerOwns()&&millis()-lastGoodTrafficMs>=cfg.keepaliveIntervalMs){busy=true;testerPresent();busy=false;}}}if(wifiSSID.length()&&WiFi.status()!=WL_CONNECTED&&millis()-lastWifiRetryMs>90000){
  lastWifiRetryMs=millis();wifiConnectAttempts++;
  // Do not forcibly disconnect an already-connecting station every 30 seconds.
  WiFi.begin(wifiSSID.c_str(),wifiPASS.c_str());

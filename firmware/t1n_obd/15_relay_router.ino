@@ -5,13 +5,12 @@
 // Current wiring: chip1 CR2 OBD7, chip2 HVAC OBD15, chip3 EGS OBD11, chip4 ABS OBD9.
 // Check all selected pins against the exact ESP32 board variant.
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-// Waveshare ESP32-P4-WIFI6 bring-up wiring: only TLIN1027 #1 is connected
-// to the MCU (RXD pin 1 <- GPIO51, TXD pin 4 <- GPIO52), on OBD pin 7.
-// The remaining transceivers are not yet MCU-wired; keep them unavailable.
-static const uint8_t K_RX[4]  = {51,255,255,255};
-static const uint8_t K_TX[4]  = {52,255,255,255};
-static const uint8_t K_OBD[4] = {7,255,255,255};
-static const uint8_t K_MODULE[4] = {0,255,255,255}; // CR2 only
+// Confirmed TLIN1027 wiring: RXD is pin 1 and TXD is pin 4.
+#include "release_profile.h"
+static constexpr uint8_t K_RX[4]  = {52,30,49,2};
+static constexpr uint8_t K_TX[4]  = {51,28,4,T1N_REWIRED_AUDIO ? 23 : 7};
+static const uint8_t K_OBD[4] = {7,15,11,9};
+static const uint8_t K_MODULE[4] = {0,3,2,1}; // CR2, HVAC, EGS, ABS
 #else
 static const uint8_t K_RX[4]  = {13,14,26,33};
 static const uint8_t K_TX[4]  = {23,27,21,32};
@@ -42,7 +41,7 @@ void initRelayRouting(){
   selectedKline=-1;
   TX_PIN=K_TX[0];RX_PIN=K_RX[0];
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-  activity("P4 wiring: CR2=chip1/OBD7, RX GPIO51, TX GPIO52; other channels unconnected");
+  activity("P4 wiring: CR2=chip1/OBD7, HVAC=chip2/OBD15, EGS=chip3/OBD11, ABS=chip4/OBD9");
 #else
   activity("Four-channel wiring: CR2=chip1/OBD7, HVAC=chip2/OBD15, EGS=chip3/OBD11, ABS=chip4/OBD9");
 #endif

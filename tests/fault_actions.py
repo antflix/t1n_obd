@@ -26,6 +26,7 @@ struct Preferences{
  size_t getBytesLength(const char*){return blob.size();}
  size_t getBytes(const char*,void*p,size_t n){memcpy(p,blob.data(),n);return n;}
 };
+bool operatorOwned=false;bool operatorOwns(){return operatorOwned;}
 constexpr int MOD_ENGINE=0;int activeModule=0;bool diagnosticSession=true,busy=false;
 struct{bool pending=false;}dtcScan;
 uint32_t ticks=1000,lastDtcScanMs=0;uint32_t millis(){return ticks;}
@@ -56,6 +57,7 @@ int main(){
  assert(faultInbox.valid()&&!faultInbox.add(0,100,0,d,0));
  faultClearRequest();assert(web.status==400&&sent==0);
  web.confirmation="parked-engine-off";
+ operatorOwned=true;faultClearRequest();assert(web.status==409&&sent==0);operatorOwned=false;
  engSpeed.value=1;assert(!faultClearBlocked()[0]);engSpeed.value=0;
  engRpm.value=700;assert(!faultClearBlocked()[0]);engRpm.value=0;
  engRpm.valid=false;assert(!faultClearBlocked()[0]);engRpm.valid=true;

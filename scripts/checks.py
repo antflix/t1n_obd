@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Offline checks for shared SD data; never contacts hardware or a vehicle."""
-import json,pathlib,subprocess,sys,tempfile
+import json,pathlib,subprocess,sys,tempfile,os
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 def run(*args,**kw):return subprocess.run(args,cwd=ROOT,check=True,**kw)
 with tempfile.TemporaryDirectory(prefix='t1n-shared-checks-') as folder:
-    for name in ['history_export','critical_alerts','monitor_dtc_diff','dtc_details','history_storage','saved_values','bounded_json']:
+    for name in ['operator_runner','history_export','critical_alerts','monitor_dtc_diff','dtc_details','egs_freeze_frame_test','egs_freeze_store_test','history_storage','saved_values','bounded_json']:
         binary=str(pathlib.Path(folder)/name)
         run('g++','-std=c++17','-Wall','-Wextra','-Werror','-Itests/fakes','-Ifirmware/t1n_obd','tests/'+name+'.cpp','-o',binary)
         if name=='bounded_json':
@@ -14,6 +14,9 @@ with tempfile.TemporaryDirectory(prefix='t1n-shared-checks-') as folder:
             assert data['items'][0]['label']=='quoted" \\ line\n tab\t CR\r \001 °C'
             print('Large streaming JSON (>8 KB), control escaping and bounded chunks PASS')
         else:run(binary)
+    run('node','tests/operator_tests_view.cjs',env={**os.environ,'OPERATOR_RUNNER_FIXTURE':str(pathlib.Path(folder)/'operator_runner')})
+run(sys.executable,'tests/operator_sources.py')
+run(sys.executable,'tests/operator_http.py')
 for test in ['us_units','history_chart','shared_client','saved_client','fault_client','clear_feedback','fault_metrics','mobile_view','pi_view','abs_pump_guide']:
     run('node','tests/'+test+'.cjs')
 run(sys.executable,'tests/shared_source.py')

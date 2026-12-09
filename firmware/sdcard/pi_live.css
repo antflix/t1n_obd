@@ -12,3 +12,7 @@ body{padding:0;margin:0;width:100vw;height:100vh;min-height:0;overflow:hidden;di
 
 
 .fault-technical{margin:12px 0}.fault-technical summary{min-height:44px;padding:10px;cursor:pointer;color:#a8bdd4}
+/* Six primary destinations stay on one row on the 800 x 480 Pi surface. */
+#navigation{grid-template-columns:repeat(6,minmax(0,1fr))}
+#tests{touch-action:pan-y;overscroll-behavior-y:contain}
+#tests .operator-tests button{touch-action:pan-y}

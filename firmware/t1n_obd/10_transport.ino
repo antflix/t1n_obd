@@ -1,5 +1,11 @@
 void sendPin15CompensatedFrame(const uint8_t *b,size_t n,int fallAdvance,int riseAdvance);
 size_t readPin15CompensatedResponse(uint8_t *raw,size_t maxRaw,uint8_t *frame,size_t &frameLen,size_t maxFrame,uint32_t timeoutMs);
+// Use the previously established OBD15 compensated transmitter and receiver,
+// including on P4, until this hardware is requalified with a capture.
+bool useP4Pin15Uart(ModuleId module){
+  (void)module;
+  return false;
+}
 // ---------------- Helpers ----------------
 int gpioForKLow(){return TX_DRIVE_LOW_HIGH?HIGH:LOW;}
 int gpioForKHigh(){return TX_DRIVE_LOW_HIGH?LOW:HIGH;}
@@ -55,7 +61,7 @@ size_t readUntilEcuFrame(uint8_t*out,size_t maxn,uint8_t*frame,size_t&fn,size_t 
   return n;
 }
 void waitP3Ready(){while((int32_t)(p3ReadyAtMs-millis())>0){delay(1);}}
-bool sendKwpPayload(const uint8_t*payload,size_t plen,uint8_t*response,size_t&responseLen,uint32_t timeoutMs=0){responseLen=0;if(!cr2Connected&&!diagnosticSession){lastError="Not connected";return false;}if(!payload||plen==0){lastError="Empty payload";return false;}uint8_t tx[80];size_t tn=buildKwpFrame(payload,plen,tx,sizeof(tx));if(!tn){lastError="Bad KWP frame";return false;}if(activeModule==MOD_ABS && plen+5<=sizeof(tx)){memmove(tx+4,tx+3,plen);tx[0]=0x80;tx[3]=(uint8_t)plen;tx[plen+4]=checksum8(tx,plen+4);tn=plen+5;}if(!timeoutMs)timeoutMs=cfg.rxFirstTimeoutMs;waitP3Ready();uint8_t raw[512];size_t rn=0;if(moduleObdPin(activeModule)==15){sendPin15CompensatedFrame(tx,tn,11,75);rn=readPin15CompensatedResponse(raw,sizeof(raw),response,responseLen,256,timeoutMs);}else{uartOn();flushRx();sendSpacedBytes(tx,tn);rn=readUntilEcuFrame(raw,sizeof(raw),response,responseLen,256,timeoutMs);}lastRxHex=bytesHex(raw,rn);logx(rn?"RX RAW "+lastRxHex:"RX RAW <nothing>");if(!rn||!responseLen){lastError=rn?"No ECU frame (echo/noise)":"No ECU response";return false;}lastRxHex=bytesHex(response,responseLen);logx("RX ECU "+lastRxHex);lastGoodTrafficMs=millis();p3ReadyAtMs=millis()+cfg.p3MinMs;keepaliveMisses=0;lastError="";return true;}
+bool sendKwpPayload(const uint8_t*payload,size_t plen,uint8_t*response,size_t&responseLen,uint32_t timeoutMs=0){responseLen=0;if(!cr2Connected&&!diagnosticSession){lastError="Not connected";return false;}if(!payload||plen==0){lastError="Empty payload";return false;}uint8_t tx[80];size_t tn=buildKwpFrame(payload,plen,tx,sizeof(tx));if(!tn){lastError="Bad KWP frame";return false;}if(activeModule==MOD_ABS && plen+5<=sizeof(tx)){memmove(tx+4,tx+3,plen);tx[0]=0x80;tx[3]=(uint8_t)plen;tx[plen+4]=checksum8(tx,plen+4);tn=plen+5;}if(!timeoutMs)timeoutMs=cfg.rxFirstTimeoutMs;waitP3Ready();uint8_t raw[512];size_t rn=0;if(moduleObdPin(activeModule)==15&&!useP4Pin15Uart(activeModule)){sendPin15CompensatedFrame(tx,tn,11,75);rn=readPin15CompensatedResponse(raw,sizeof(raw),response,responseLen,256,timeoutMs);}else{uartOn();flushRx();sendSpacedBytes(tx,tn);rn=readUntilEcuFrame(raw,sizeof(raw),response,responseLen,256,timeoutMs);}lastRxHex=bytesHex(raw,rn);logx(rn?"RX RAW "+lastRxHex:"RX RAW <nothing>");if(!rn||!responseLen){lastError=rn?"No ECU frame (echo/noise)":"No ECU response";return false;}lastRxHex=bytesHex(response,responseLen);logx("RX ECU "+lastRxHex);lastGoodTrafficMs=millis();p3ReadyAtMs=millis()+cfg.p3MinMs;keepaliveMisses=0;lastError="";return true;}
 bool responsePayload(const uint8_t*frame,size_t fn,const uint8_t*&p,size_t&pn){if(fn<5)return false;pn=frame[0]&0x3F;if(pn+4!=fn)return false;p=frame+3;return true;}
 bool responsePayloadStartsWith(const uint8_t*frame,size_t fn,const String&expectedHex){if(!expectedHex.length())return true;uint8_t exp[64];size_t en=0;if(!parseHexString(expectedHex,exp,en,sizeof(exp)))return false;const uint8_t*p=nullptr;size_t pn=0;if(!responsePayload(frame,fn,p,pn)||pn<en)return false;for(size_t i=0;i<en;i++)if(p[i]!=exp[i])return false;return true;}
 

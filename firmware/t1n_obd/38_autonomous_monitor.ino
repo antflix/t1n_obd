@@ -6,6 +6,7 @@
 #include <time.h>
 #include "monitor_dtc_diff.h"
 #include "fault_inbox.h"
+bool pointerOwns();
 extern uint32_t lastDtcScanMs; // defined in 90_setup.ino
 
 struct MonModule {
@@ -180,7 +181,7 @@ void monitorStart(ModuleId mod){
   if(absQualificationOwnsUart())return;
 #endif
   // Never switch during an active diagnostic/test operation.
-  if(busy||hzrFanOverrideActive)return;
+  if(busy||hzrFanOverrideActive||pointerOwns())return;
   if(diagnosticSession)disconnectCurrentModule();
   requestedModule=mod;
   bool ok=connectModule(mod);
@@ -215,7 +216,7 @@ void monitorTick(){
     monitorLog("CLOCK",monTarget,
       String("epoch=")+historyNow()+";source="+historyClockJson());
   }
-  if(busy||hzrFanOverrideActive)return;
+  if(busy||hzrFanOverrideActive||pointerOwns())return;
   uint32_t now=millis();
   if(!diagnosticSession){
     // A dropped session is not a clean scheduled disconnect. Back off
@@ -238,11 +239,6 @@ void monitorTick(){
   }
   // At least 120 s engine duty before any intermittent diagnostic window.
   if(now-monStartMs<120000UL)return;
-#if defined(CONFIG_IDF_TARGET_ESP32P4)
-  // Only CR2 / OBD pin 7 is connected to this P4 prototype so far.
-  // Do not schedule EGS or HVAC visits until their transceiver UARTs are wired.
-  return;
-#endif
   if((int32_t)(now-monEgsDue)>=0){
     monEgsDue=now+240000UL;monitorStart(MOD_EGS);return;
   }

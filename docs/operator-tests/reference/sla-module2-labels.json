@@ -1,0 +1,234 @@
+[
+  [
+    0,
+    "0x0",
+    "0x5481ca",
+    "Unknown DTC Found",
+    "0x5481dc",
+    ""
+  ],
+  [
+    1,
+    "0x10001",
+    "0x5481dd",
+    "INTERNAL CONTROLLER",
+    "0x5481f1",
+    ""
+  ],
+  [
+    2,
+    "0x10003",
+    "0x5481f2",
+    "INTERNAL CONTROLLER",
+    "0x548206",
+    ""
+  ],
+  [
+    3,
+    "0x10004",
+    "0x548207",
+    "INTERNAL CONTROLLER",
+    "0x54821b",
+    ""
+  ],
+  [
+    4,
+    "0x17500",
+    "0x54821c",
+    "UNDERVOLTAGE",
+    "0x548229",
+    ""
+  ],
+  [
+    5,
+    "0x18170",
+    "0x54822a",
+    "BACKUP LAMP CIRCUIT",
+    "0x54823e",
+    "UNKNOWN SUBFAULT"
+  ],
+  [
+    6,
+    "0x18171",
+    "0x54824f",
+    "BACKUP LAMP CKT SHORT TO GROUND",
+    "0x54826f",
+    ""
+  ],
+  [
+    7,
+    "0x18172",
+    "0x548270",
+    "BACKUP LAMP SHORT TO ",
+    "0x548286",
+    "VOLTAGE OR OPEN"
+  ],
+  [
+    8,
+    "0x18173",
+    "0x548296",
+    "BACKUP LAMP SUPPLY CIRCUIT OPEN",
+    "0x5482b6",
+    ""
+  ],
+  [
+    9,
+    "0x18320",
+    "0x5482b7",
+    "INTERNAL CONTROLLER",
+    "0x5482cb",
+    ""
+  ],
+  [
+    10,
+    "0x18330",
+    "0x5482cc",
+    "INTERNAL CONTROLLER",
+    "0x5482e0",
+    ""
+  ],
+  [
+    11,
+    "0x18560",
+    "0x5482e1",
+    "INTERNAL CONTROLLER",
+    "0x5482f5",
+    "UNKNOWN SUBFAULT"
+  ],
+  [
+    12,
+    "0x18561",
+    "0x548306",
+    "INTERNAL CONTROLLER",
+    "0x54831a",
+    ""
+  ],
+  [
+    13,
+    "0x18562",
+    "0x54831b",
+    "INTERNAL CONTROLLER",
+    "0x54832f",
+    ""
+  ],
+  [
+    14,
+    "0x18563",
+    "0x548330",
+    "INTERNAL CONTROLLER",
+    "0x548344",
+    ""
+  ],
+  [
+    15,
+    "0x18564",
+    "0x548345",
+    "INTERNAL CONTROLLER",
+    "0x548359",
+    ""
+  ],
+  [
+    16,
+    "0x18565",
+    "0x54835a",
+    "INTERNAL CONTROLLER",
+    "0x54836e",
+    ""
+  ],
+  [
+    17,
+    "0x18566",
+    "0x54836f",
+    "INTERNAL CONTROLLER",
+    "0x548383",
+    ""
+  ],
+  [
+    18,
+    "0x18600",
+    "0x548384",
+    "RR WHEEL SPIN CAN MESSAGE ",
+    "0x54839f",
+    "NOT VALID"
+  ],
+  [
+    19,
+    "0x18610",
+    "0x5483a9",
+    "LR WHEEL SPIN CAN MESSAGE ",
+    "0x5483c4",
+    "NOT VALID"
+  ],
+  [
+    20,
+    "0x18750",
+    "0x5483ce",
+    "CAN BUS CIRCUIT",
+    "0x5483de",
+    ""
+  ],
+  [
+    21,
+    "0x18760",
+    "0x5483df",
+    "INCORRECT CAN MESSAGE FROM ABS",
+    "0x5483fe",
+    ""
+  ],
+  [
+    22,
+    "0x19100",
+    "0x5483ff",
+    "OVERVOLTAGE",
+    "0x54840b",
+    ""
+  ],
+  [
+    23,
+    "0x19120",
+    "0x54840c",
+    "INTERNAL CONTROLLER",
+    "0x548420",
+    "UNKNOWN SUBFAULT"
+  ],
+  [
+    24,
+    "0x19121",
+    "0x548431",
+    "INTERNAL CONTROLLER",
+    "0x548445",
+    ""
+  ],
+  [
+    25,
+    "0x19122",
+    "0x548446",
+    "INTERNAL CONTROLLER",
+    "0x54845a",
+    ""
+  ],
+  [
+    26,
+    "0x19250",
+    "0x54845b",
+    "CAN FAULT - BRAKE TORQUE",
+    "0x548474",
+    "IMPLAUSIBLE"
+  ],
+  [
+    27,
+    "0x19270",
+    "0x548480",
+    "CAN FAULT - STOP LAMP SWITCH",
+    "0x54849d",
+    "SIGNAL IMPLAUSIBLE"
+  ],
+  [
+    28,
+    "0x19280",
+    "0x5484b0",
+    "INCORRECT CAN MESSAGE FROM ESP",
+    "0x5484cf",
+    ""
+  ]
+]

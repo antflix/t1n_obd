@@ -10,3 +10,6 @@ firmware/sdcard/pi_bundle.html
 
 firmware/sdcard/troubleshoot_bundle.html
 firmware/sdcard/t1n-ui.bundle.js
+
+# Local build and recovery records, never part of a Git source snapshot.
+/.workbench/

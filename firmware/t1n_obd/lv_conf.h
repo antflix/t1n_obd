@@ -49,14 +49,25 @@
 #define LV_MEM_CUSTOM 0
 #if LV_MEM_CUSTOM == 0
     /*Size of the memory available for `lv_mem_alloc()` in bytes (>= 2kB)*/
-    #define LV_MEM_SIZE (48U * 1024U)          /*[bytes]*/
+    #if defined(CONFIG_IDF_TARGET_ESP32P4)
+        #define LV_MEM_SIZE (128U * 1024U)
+    #else
+        #define LV_MEM_SIZE (48U * 1024U)
+    #endif
+    /* bounded UI arena */
 
     /*Set an address for the memory pool instead of allocating it as a normal array. Can be in external SRAM too.*/
     #define LV_MEM_ADR 0     /*0: unused*/
     /*Instead of an address give a memory allocator that will be called to get a memory pool for LVGL. E.g. my_malloc*/
     #if LV_MEM_ADR == 0
-        #undef LV_MEM_POOL_INCLUDE
-        #undef LV_MEM_POOL_ALLOC
+        #if defined(CONFIG_IDF_TARGET_ESP32P4)
+            // Prefer PSRAM; reserve and check the bounded fallback before LVGL.
+            #define LV_MEM_POOL_INCLUDE "p4_lvgl_memory.h"
+            #define LV_MEM_POOL_ALLOC(size) t1n_lvgl_pool_alloc(size)
+        #else
+            #undef LV_MEM_POOL_INCLUDE
+            #undef LV_MEM_POOL_ALLOC
+        #endif
     #endif
 
 #else       /*LV_MEM_CUSTOM*/
@@ -583,7 +594,7 @@
     #define LV_THEME_DEFAULT_GROW 1
 
     /*Default transition time in [ms]*/
-    #define LV_THEME_DEFAULT_TRANSITION_TIME 80
+    #define LV_THEME_DEFAULT_TRANSITION_TIME 0
 #endif /*LV_USE_THEME_DEFAULT*/
 
 /*A very simple theme that is a good starting point for a custom theme*/

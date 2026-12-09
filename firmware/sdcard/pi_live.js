@@ -1,3 +1,5 @@
+import './operator-tests.js';
+import './operator-tests.css';
 import {createTroubleshooter} from './troubleshooting.js';
 import Framework7 from 'framework7/lite';
 import Tabs from 'framework7/components/tabs';
@@ -13,8 +15,9 @@ let savedRefreshAt=0;
 const state={page:'health',online:false,error:'Connecting',snapshot:null,health:null,healthAt:0,healthError:'',faults:null,faultError:'',latest:new Map(),historyModule:0,selected:new Set(['rail','railTarget']),range:'1h',series:[],historyBusy:false,historyToken:0,historyAt:0,historyError:'',truncated:false,draft:null,clearPending:false,clearFeedback:null,clearConfirmOpen:false};
 // Preserve scrollable content and touch targets between unchanged status refreshes.
 function renderHtml(id,html){const el=$(id);if(el.renderedHtml===html)return;const top=el.scrollTop;el.innerHTML=html;el.renderedHtml=html;el.scrollTop=top;}
+const operatorTests=window.createOperatorTests($('operatorTests'));operatorTests.setVisible(false);
 const guide=createTroubleshooter($('guide'),{request:client.request,onClose:()=>navigate('faults')});
-const paths={health:'M3 12h4l3-7 4 14 3-7h4',trends:'M3 19V5m0 14h18M6 14l4-4 4 3 6-8',alerts:'M12 3 2.5 20h19L12 3Zm0 6v5m0 3h.01',faults:'M7 7V4h10v3m-13 4V8h16v10H4v-3m-2-4h2m16 0h2m-10 0v3m0 2h.01',system:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2',coolant:'M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0Zm2-7v10m5-10h3m-3 4h2',oil:'M8 4h8v5l4 4v7H4v-7l4-4V4Zm-2 12h12M7 2h10',battery:'M3 7h18v12H3V7Zm4-3v3m10-3v3M6 13h4m-2-2v4m6-2h4',rail:'M3 7h18v10H3V7Zm4-3v3m5-3v3m5-3v3M7 17v3m5-3v3m5-3v3',boost:'M5 18a8 8 0 1 1 14 0M12 12l5-5m-5 5-2 5M4 12h2m12 0h2',temp:'M4 7h16v10H4V7Zm4-3v3m8-3v3m-8 10v3m8-3v3M8 10h8m-8 4h8'};
+const paths={tests:'M5 4h14v17H5V4Zm4-2h6v4H9V2Zm-1 9 2 2 5-5m-7 9h8',health:'M3 12h4l3-7 4 14 3-7h4',trends:'M3 19V5m0 14h18M6 14l4-4 4 3 6-8',alerts:'M12 3 2.5 20h19L12 3Zm0 6v5m0 3h.01',faults:'M7 7V4h10v3m-13 4V8h16v10H4v-3m-2-4h2m16 0h2m-10 0v3m0 2h.01',system:'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8Zm0-6v3m0 14v3M2 12h3m14 0h3M5 5l2 2m10 10 2 2M5 19l2-2M17 7l2-2',coolant:'M10 14.5V5a2 2 0 0 1 4 0v9.5a4 4 0 1 1-4 0Zm2-7v10m5-10h3m-3 4h2',oil:'M8 4h8v5l4 4v7H4v-7l4-4V4Zm-2 12h12M7 2h10',battery:'M3 7h18v12H3V7Zm4-3v3m10-3v3M6 13h4m-2-2v4m6-2h4',rail:'M3 7h18v10H3V7Zm4-3v3m5-3v3m5-3v3M7 17v3m5-3v3m5-3v3',boost:'M5 18a8 8 0 1 1 14 0M12 12l5-5m-5 5-2 5M4 12h2m12 0h2',temp:'M4 7h16v10H4V7Zm4-3v3m8-3v3m-8 10v3m8-3v3M8 10h8m-8 4h8'};
 function icon(name){return `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name]||paths.health}"/></svg>`;}
 const cards=[{id:'coolant',label:'Coolant temperature',unit:'°C',icon:'coolant',module:0},{id:'oilTemp',label:'Oil temperature',unit:'°C',icon:'oil',module:0},{id:'battery',label:'Charging voltage',unit:'V',icon:'battery',module:0},{id:'rail',label:'Fuel rail pressure',unit:'bar',icon:'rail',module:0},{id:'boost',label:'Boost / MAP',unit:'hPa',icon:'boost',module:0},{id:'temp',label:'Transmission temperature',unit:'°C',icon:'temp',module:2}];
 function moduleName(id){return ['Engine / CR2','ABS','Transmission / EGS','HVAC','EWM','Instrument cluster'][id]||'Unknown module';}
@@ -43,7 +46,7 @@ function issues(){
  for(const f of newFaults())out.push({id:'fault:'+f.module+':'+f.rawCode,title:'New fault: '+f.code,detail:moduleName(f.module)+' · '+[f.description,...(f.subFaultDescriptions||[])].filter(Boolean).join(' · '),severity:'warning',fault:f});
  return out;
 }
-function navigation(){const count=issues().length,faultCount=state.online?currentFaults().length:0;renderHtml('navigation',[['health','Health'],['trends','Trends'],['alerts','Alerts'],['faults','Faults'],['system','System']].map(([id,label])=>`<button data-page="${id}" aria-current="${(state.page===id||state.page==='guide'&&id==='faults')?'page':'false'}">${icon(id)}${label}${(id==='alerts'?count:id==='faults'?faultCount:0)?`<span class="nav-count">${id==='alerts'?count:faultCount}</span>`:''}</button>`).join(''));}
+function navigation(){const count=issues().length,faultCount=state.online?currentFaults().length:0;renderHtml('navigation',[['health','Health'],['trends','Trends'],['alerts','Alerts'],['faults','Faults'],['tests','Tests'],['system','System']].map(([id,label])=>`<button data-page="${id}" aria-current="${(state.page===id||state.page==='guide'&&id==='faults')?'page':'false'}">${icon(id)}${label}${(id==='alerts'?count:id==='faults'?faultCount:0)?`<span class="nav-count">${id==='alerts'?count:faultCount}</span>`:''}</button>`).join(''));}
 function renderLive(){
  const warnings=issues(),first=warnings.find(i=>i.severity==='critical')||warnings[0],history=state.health?.history,engineFresh=cards.some(c=>c.module===0&&fresh(sample(c.id))),ready=state.online&&history?.available&&!history.error&&!history.writeErrors;
  const recording=ready&&history?.clock?.valid&&state.health?.monitor?.enabled&&engineFresh&&Number(history.successfulWrites)>0;
@@ -132,7 +135,7 @@ async function confirmClearEngineFaults(){
 }
 
 function metricPicker(){const module=state.draft.module;detail('Choose measurements','SAVED MICROSD HISTORY',`<div class="picker-layout"><select id="pickerModule" aria-label="History module">${Object.keys(T1NData.metricCatalog).map(id=>`<option value="${id}" ${Number(id)===module?'selected':''}>${moduleName(Number(id))}</option>`).join('')}</select><div class="metric-options">${(T1NData.metricCatalog[module]||[]).map(m=>`<label><input type="checkbox" data-select="${m.id}" ${state.draft.selected.has(m.id)?'checked':''}>${escape(m.label)} ${escape(T1NData.displayUnit(m.unit))}</label>`).join('')}</div><div class="picker-bottom"><span id="pickerStatus" class="muted">Up to 8 series · separate axes for different units</span><button id="pickerDone" class="action">Done</button></div></div>`);}
-function navigate(page){state.page=page;app.tab.show('#'+page,false);navigation();if(page==='trends')loadHistory();}
+function navigate(page){operatorTests.setVisible(page==='tests');state.page=page;app.tab.show('#'+page,false);navigation();if(page==='trends')loadHistory();}
 function saveFile(data,name,type){const url=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
 $('app').addEventListener('click',event=>{
  const el=event.target.closest('button');if(!el)return;

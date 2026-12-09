@@ -17,6 +17,7 @@ program=r'''
 #include "dtc_detail.h"
 enum ModuleId:uint8_t {MOD_ENGINE=0,MOD_ABS=1,MOD_EGS=2,MOD_HZR=3,MOD_EWM=4,MOD_KI=5};
 uint32_t ticks=0;uint32_t millis(){return ticks;}
+bool testOwn=false;bool pointerOwns(){return testOwn;}
 bool busy=false,hzrFanOverrideActive=false,diagnosticSession=false,livePolling=false,respond=false;
 ModuleId activeModule=MOD_ENGINE,requestedModule=MOD_ENGINE;
 uint32_t lastDtcScanMs=0;unsigned snapshotsLoaded=0;String lastError;
@@ -76,7 +77,7 @@ int main(){
  for(auto id:connections)assert(id!=MOD_ABS&&id!=MOD_EWM&&id!=MOD_KI);
  // Busy work prevents takeover; the retry still recovers afterward.
  diagnosticSession=livePolling=false;monitorTick();ticks=monRetryMs;before=connections.size();busy=true;
- monitorTick();assert(connections.size()==before);busy=false;monitorTick();assert(diagnosticSession);
+ monitorTick();assert(connections.size()==before);busy=false;testOwn=true;monitorTick();monitorStart(MOD_HZR);assert(connections.size()==before);testOwn=false;monitorTick();assert(diagnosticSession);
  // Retry deadlines remain valid across uptime rollover.
  respond=false;diagnosticSession=livePolling=monOwnSession=false;ticks=0xfffffff0U;monRetryMs=ticks;
  monitorTick();before=connections.size();ticks=monRetryMs-1;monitorTick();assert(connections.size()==before);
