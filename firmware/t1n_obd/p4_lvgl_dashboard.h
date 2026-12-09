@@ -14,7 +14,7 @@
 // on the display task and never opens ECU sessions or accesses browser history.
 struct P4Metric { float value; uint32_t updated; bool valid; };
 static constexpr int P4_METRICS=18, P4_POINTS=96;
-struct P4Snapshot { P4Metric metric[P4_METRICS]; bool connected; uint32_t generation; };
+struct P4Snapshot { P4Metric metric[P4_METRICS]; bool connected; uint32_t generation,admittedAt; };
 static const char *const p4Names[P4_METRICS]={"Coolant", "Engine oil", "Battery", "Fuel rail", "Boost / MAP", "Low-side fuel", "Rail target", "Boost target", "Intake air", "Fuel temperature", "EGT before cat", "EGT after cat", "Engine load", "EGR duty", "Boost duty", "Fuel quantity", "Engine RPM", "Vehicle speed"};
 static const char *const p4Units[P4_METRICS]={"F","F","V","psi","psi","psi","psi","psi","F","F","F","F","%","%","%","mm3","rpm","mph"};
 static portMUX_TYPE p4SnapshotLock=portMUX_INITIALIZER_UNLOCKED;
@@ -41,7 +41,7 @@ static bool p4OverviewHasData[6];
 static uint8_t p4Choice[6]={0,1,2,3,4,5};
 static float p4History[P4_POINTS][P4_METRICS];
 static uint16_t p4HistoryCount=0;
-static uint32_t p4HistoryElapsed[P4_POINTS],p4HistoryGeneration=0;
+static uint32_t p4HistoryElapsed[P4_POINTS],p4HistoryGeneration=0,p4SessionAdmittedAt=0;
 static uint32_t p4SamplePeriod=5000,p4LastSample=0,p4SessionStarted=0,p4HistoryRevision=0,p4DrawnRevision=UINT32_MAX;
 static bool p4WasConnected=false,p4ChartsMode=false;
 static int p4Page=0,p4PickerSlot=-1;
@@ -118,7 +118,9 @@ static lv_obj_t *p4Label(lv_obj_t *parent,const char *text,int x,int y,const lv_
 static void p4SetText(lv_obj_t *label,const char *text) { if(strcmp(lv_label_get_text(label),text)) lv_label_set_text(label,text); }
 static bool p4Fresh(const P4Metric &m,uint32_t now) { return m.valid && (uint32_t)(now-m.updated)<24000; }
 static bool p4Current(const P4Metric &m,uint32_t now) {
-  return p4Fresh(m,now) && (int32_t)(m.updated-p4SessionStarted)>=0;
+  // Admission precedes the first display tick. Accept measurements that already
+  // arrived for this generation, but never copy a prior session's reading.
+  return p4Fresh(m,now) && uint32_t(now-m.updated)<=uint32_t(now-p4SessionAdmittedAt);
 }
 static float p4American(int i,float v) {
   if(i==0||i==1||(i>=8&&i<=11)) return v*1.8f+32.0f;
@@ -176,7 +178,7 @@ static void p4PublishReadings() {
   const ValueState *v[P4_METRICS]={&engCoolant,&engOilTemp,&engBattery,&engRail,&engBoost,&engLowFuel,&engRailTarget,&engBoostTarget,&engIntake,&engFuelTemp,&engEgtPre,&engEgtPost,&engLoad,&engEgr,&engBoostDuty,&engFuelQty,&engRpm,&engSpeed};
   P4Snapshot s{}; for(int i=0;i<P4_METRICS;i++) s.metric[i]=p4Metric(*v[i]);
   s.connected=cr2Connected&&diagnosticSession;
-  s.generation=p4SessionCsvConnection;
+  s.generation=p4SessionCsvConnection;s.admittedAt=p4SessionCsvAdmittedAt;
   const uint32_t now=millis();
   P4AlertsSnapshot alerts{};
   alerts.count=3;
@@ -306,7 +308,7 @@ static void p4ChangeMode(lv_event_t *) {
 // Fixed-size cache covers the whole connected session; successive compression
 // halves older points and doubles the interval instead of dropping trip start.
 static void p4Capture(const P4Snapshot &s,uint32_t now) {
-  if(s.connected&&(!p4WasConnected||s.generation!=p4HistoryGeneration)) { p4HistoryGeneration=s.generation; p4HistoryCount=0; p4SamplePeriod=5000; p4LastSample=now-5000; p4SessionStarted=now; p4HistoryRevision++; }
+  if(s.connected&&(!p4WasConnected||s.generation!=p4HistoryGeneration||s.admittedAt!=p4SessionAdmittedAt)) { p4HistoryGeneration=s.generation; p4SessionAdmittedAt=s.admittedAt; p4HistoryCount=0; p4SamplePeriod=5000; p4LastSample=now-5000; p4SessionStarted=now; p4HistoryRevision++; }
   p4WasConnected=s.connected;
   if(!s.connected || (uint32_t)(now-p4LastSample)<p4SamplePeriod) return;
   if(p4HistoryCount==P4_POINTS) {

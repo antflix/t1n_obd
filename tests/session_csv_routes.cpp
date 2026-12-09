@@ -16,6 +16,7 @@
 struct Lock {bool held=false,unavailable=false;bool tryLock(){if(held||unavailable)return false;held=true;return true;}void unlock(){assert(held);held=false;}} mutex;
 static session_csv::Mailbox<Lock> p4SessionCsvMailbox(mutex);
 static uint32_t p4SessionCsvConnection=7;
+static uint32_t p4SessionCsvAdmittedAt=0;
 static uint32_t timeOffset=0;
 uint32_t millis(){static const auto start=std::chrono::steady_clock::now();return 100+timeOffset+std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-start).count();}
 struct Socket {int number;explicit Socket(int n):number(n){}~Socket(){if(number>=0)::close(number);}};
@@ -88,7 +89,9 @@ int main(){
  assert(csv.second.substr(csv.second.find("\r\n\r\n")+4)==serialized);
  assert(csv==issue("/api/session.csv",HTTP_GET,{{"code",key}}));
  mutex.unavailable=true;assert(issue("/api/session.csv",HTTP_GET,{{"code",key}}).first==503);mutex.unavailable=false;
- sessionCsvNewConnection();assert(p4SessionCsvConnection==8&&issue("/api/session.csv",HTTP_GET,{{"code",key}}).first==410);
+ const auto justBeforeAdmission=millis();
+ sessionCsvNewConnection();assert(p4SessionCsvAdmittedAt>=justBeforeAdmission&&p4SessionCsvAdmittedAt<=millis());
+ assert(p4SessionCsvConnection==8&&issue("/api/session.csv",HTTP_GET,{{"code",key}}).first==410);
  publish();assert(issue("/api/session.csv",HTTP_GET,{{"code",key}}).first==200);
  timeOffset+=session_csv::lifetimeMs;assert(issue("/api/session.csv",HTTP_GET,{{"code",key}}).first==410);
  p4SessionCsvConnection=UINT32_MAX;sessionCsvNewConnection();sessionCsvNewConnection();assert(p4SessionCsvConnection==0);

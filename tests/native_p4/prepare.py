@@ -83,17 +83,20 @@ now+=30;p4DashboardTick();assert(p4DisplayPerf.handler.count==1&&p4DisplayPerf.r
 assert(p4DisplayPerf.lastRefreshPixels>0);
 {
   // API snapshots can change generation without a visible disconnected frame.
-  p4Snapshot.connected=true;p4Snapshot.generation=31;
+  p4Snapshot.connected=true;p4Snapshot.generation=31;p4Snapshot.admittedAt=now;
   p4Snapshot.metric[3]={320,now,true};p4Snapshot.metric[4]={1400,now,true};
   p4Snapshot.metric[6]={330,now,true};p4Snapshot.metric[7]={1500,now,true};
   p4UpdateUi();
   assert(strstr(lv_label_get_text(p4Details[0][3]),"Target"));
   assert(strstr(lv_label_get_text(p4Details[1][4]),"Target"));
-  ++p4Snapshot.generation;now+=200;
-  p4Snapshot.metric[3].updated=now;p4Snapshot.metric[4].updated=now;
+  ++p4Snapshot.generation;now+=200;p4Snapshot.admittedAt=now-150;
+  p4Snapshot.metric[3].updated=now-100;p4Snapshot.metric[4].updated=now-80;
   p4UpdateUi();
   assert(!strstr(lv_label_get_text(p4Details[0][3]),"Target"));
   assert(!strstr(lv_label_get_text(p4Details[1][4]),"Target"));
+  // Newly sampled readings arrived between connection admission and the LVGL tick.
+  assert(strcmp(lv_label_get_text(p4Values[0][3]),"4641 psi")==0);
+  assert(isfinite(p4History[0][3])&&isnan(p4History[0][6]));
   p4Snapshot.metric[6].updated=now;p4Snapshot.metric[7].updated=now;
   p4UpdateUi();assert(strstr(lv_label_get_text(p4Details[0][3]),"Target"));
   render("/tmp/p4-test-pressure-targets.ppm");
@@ -109,7 +112,7 @@ assert(p4DisplayPerf.lastRefreshPixels>0);
   assert(lv_obj_has_flag(p4SensorTabs[0],LV_OBJ_FLAG_HIDDEN));
   lv_event_send(p4Nav[1],LV_EVENT_CLICKED,nullptr);
   for(auto *tab:p4SensorTabs)assert(!lv_obj_has_flag(tab,LV_OBJ_FLAG_HIDDEN));
-  p4Snapshot.connected=true;p4Snapshot.generation=50;
+  p4Snapshot.connected=true;p4Snapshot.generation=50;p4Snapshot.admittedAt=now;
   p4Snapshot.metric[17]={100.f,now,true};
   p4Snapshot.metric[16]={900.f,now,true};
   const auto beforeRequests=queued;
@@ -310,7 +313,7 @@ puts("LVGL native: sound entry, full-scale controls, shared delay round-trip, se
  session_csv::Snapshot snap;
  assert(!p4SessionCsvBuildSnapshot(0,1,0,key,snap));
  const uint32_t start=UINT32_MAX-10000;
- P4Snapshot p{};p.connected=true;p.generation=1;
+ P4Snapshot p{};p.connected=true;p.generation=1;p.admittedAt=start;
  p4Capture(p,start);assert(!p4SessionCsvBuildSnapshot(0,1,start,key,snap));
  for(uint32_t i=1;i<=96;i++){
    auto at=start+5000*i+3*i;
@@ -323,9 +326,9 @@ puts("LVGL native: sound entry, full-scale controls, shared delay round-trip, se
  assert(!p4SessionCsvBuildSnapshot(-1,1,start+500300,key,snap));
  p.connected=false;p4Capture(p,start+505000);
  assert(p4SessionCsvBuildSnapshot(0,1,start+505000,key,snap)&&snap.count==49);
- p.connected=true;p.metric[0].valid=false;p.generation=2;p4Capture(p,start+510000);
+ p.connected=true;p.metric[0].valid=false;p.generation=2;p.admittedAt=start+510000;p4Capture(p,start+510000);
  assert(!p4SessionCsvBuildSnapshot(0,2,start+510000,key,snap)&&snap.count==1);
- p.generation=3;p.metric[0]={0.0f,start+511000,true};p4Capture(p,start+511000);
+ p.generation=3;p.admittedAt=start+511000;p.metric[0]={0.0f,start+511000,true};p4Capture(p,start+511000);
  assert(!p4SessionCsvBuildSnapshot(0,2,start+511000,key,snap));
  assert(p4SessionCsvBuildSnapshot(0,3,start+511000,key,snap)&&snap.count==1&&snap.elapsed[0]==0);
  puts("Session CSV snapshot: retained timestamps and thinning, wrap, gaps, displayed units and fresh session boundary PASS");
@@ -333,7 +336,7 @@ puts("LVGL native: sound entry, full-scale controls, shared delay round-trip, se
 
 
 {
-  p4Snapshot={};p4Snapshot.connected=true;p4Snapshot.generation=4;
+  p4Snapshot={};p4Snapshot.connected=true;p4Snapshot.generation=4;p4Snapshot.admittedAt=now;
   p4Snapshot.metric[2]={12.9f,now,true};
   p4UpdateUi();
   const int before=queued;
@@ -406,7 +409,7 @@ puts("LVGL native: sound entry, full-scale controls, shared delay round-trip, se
 
   now+=5000;p4Snapshot.metric[0]={94.f,now,true};p4UpdateUi();
   assert(p4ChartPick==1);
-  ++p4Snapshot.generation;p4Snapshot.metric[0].valid=false;p4UpdateUi();
+  ++p4Snapshot.generation;p4Snapshot.admittedAt=now;p4Snapshot.metric[0].valid=false;p4UpdateUi();
   assert(p4HistoryCount==1&&p4ChartPick==0&&!p4ChartInspecting);
   lv_event_send(p4ChartClose,LV_EVENT_CLICKED,nullptr);
   assert(!p4ChartOverlay&&queued==before&&!lv_obj_has_flag(p4CsvButton,LV_OBJ_FLAG_HIDDEN));

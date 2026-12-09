@@ -2,6 +2,7 @@
 // transport requests, diagnostics, or GUI calls are made by these handlers.
 void sessionCsvNewConnection(){
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
+ p4SessionCsvAdmittedAt=millis();
  if(p4SessionCsvConnection==UINT32_MAX)p4SessionCsvConnection=0;
  else if(p4SessionCsvConnection)++p4SessionCsvConnection;
 #endif
