@@ -105,6 +105,30 @@ assert(p4DisplayPerf.lastRefreshPixels>0);
 }
 
 
+{
+  assert(lv_obj_has_flag(p4SensorTabs[0],LV_OBJ_FLAG_HIDDEN));
+  lv_event_send(p4Nav[1],LV_EVENT_CLICKED,nullptr);
+  for(auto *tab:p4SensorTabs)assert(!lv_obj_has_flag(tab,LV_OBJ_FLAG_HIDDEN));
+  p4Snapshot.connected=true;p4Snapshot.generation=50;
+  p4Snapshot.metric[17]={100.f,now,true};
+  p4Snapshot.metric[16]={900.f,now,true};
+  const auto beforeRequests=queued;
+  for(unsigned page=0;page<P4_SENSOR_GROUPS;page++){
+    lv_event_send(p4SensorTabs[page],LV_EVENT_CLICKED,nullptr);p4UpdateUi();
+    for(int i=0;i<6;i++)assert(strcmp(lv_label_get_text(p4Titles[1][i]),p4Names[page*6+i])==0);
+  }
+  assert(strcmp(lv_label_get_text(p4Values[1][4]),"900 rpm")==0);
+  assert(strcmp(lv_label_get_text(p4Values[1][5]),"62 mph")==0);
+  render("/tmp/p4-test-sensor-groups.ppm");
+  p4Snapshot.connected=false;p4UpdateUi();
+  assert(strcmp(lv_label_get_text(p4Values[1][5]),"--")==0);
+  lv_event_send(p4Nav[0],LV_EVENT_CLICKED,nullptr);
+  assert(lv_obj_has_flag(p4SensorTabs[2],LV_OBJ_FLAG_HIDDEN));
+  assert(queued==beforeRequests&&!p4Picker);
+  p4Snapshot={};p4UpdateUi();
+  puts("LVGL Sensors: all 18 readings, reconnect visibility and no commands PASS");
+}
+
 lv_obj_add_state(p4Nav[2],LV_STATE_PRESSED);
 assert(lv_obj_get_style_outline_width(p4Nav[2],LV_PART_MAIN)==3);
 assert(lv_obj_get_style_transform_width(p4Nav[2],LV_PART_MAIN)==0);

@@ -29,6 +29,11 @@ static lv_disp_drv_t p4DisplayDriver;
 static lv_indev_drv_t p4InputDriver;
 static lv_obj_t *p4Status,*p4StatusDot,*p4PageTitle,*p4Subtitle,*p4Footer,*p4Pages[4],*p4Nav[4],*p4ModeButton,*p4ModeLabel,*p4Picker;
 static lv_obj_t *p4AlertNavBadge,*p4AlertNavCount;
+// Reuse the six existing tiles; group navigation doesn't create sensor jobs.
+static constexpr unsigned P4_SENSOR_GROUPS=P4_METRICS/6;
+static_assert(P4_METRICS%6==0,"Sensor groups must cover every metric");
+static lv_obj_t *p4SensorTabs[P4_SENSOR_GROUPS];
+static unsigned p4SensorGroup=0;
 static lv_obj_t *p4Values[2][6],*p4Details[2][6],*p4Titles[2][6],*p4Charts[6];
 static lv_chart_series_t *p4Series[6];
 static lv_coord_t p4OverviewY[6][P4_POINTS];
@@ -263,6 +268,18 @@ static void p4AlertNavRefresh(const P4AlertsSnapshot &alerts,const audible::View
   if(lv_obj_get_style_border_color(p4Nav[3],0).full!=border.full)
     lv_obj_set_style_border_color(p4Nav[3],border,0);
 }
+static void p4UpdateUi();
+static void p4SensorTabStyle(){
+  for(unsigned i=0;i<P4_SENSOR_GROUPS;i++){
+    lv_obj_set_style_bg_color(p4SensorTabs[i],lv_color_hex(i==p4SensorGroup?0x185269:0x101f2c),0);
+    lv_obj_set_style_border_color(p4SensorTabs[i],lv_color_hex(i==p4SensorGroup?0x3eafc9:0x293e55),0);
+  }
+}
+static void p4SensorTabClicked(lv_event_t *event){
+  const auto next=(uintptr_t)lv_event_get_user_data(event);
+  if(p4Page!=1||next>=P4_SENSOR_GROUPS||next==p4SensorGroup)return;
+  p4SensorGroup=next;p4SensorTabStyle();p4UpdateUi();
+}
 static void p4ChangePage(lv_event_t *event) {
   int nextPage=(int)(intptr_t)lv_event_get_user_data(event);
   if(p4Page==2&&nextPage!=2)p4TestLeave();
@@ -276,6 +293,7 @@ static void p4ChangePage(lv_event_t *event) {
   p4SetText(p4Subtitle,p4Page==2?"GUIDED DIAGNOSTICS":p4Page==3?"VEHICLE MONITOR":"LIVE VEHICLE DATA");
   if(p4Page==2)p4TestRefresh();
   p4AlertShow(p4SoundButton,p4Page==3);
+  for(auto *tab:p4SensorTabs)p4AlertShow(tab,p4Page==1);
   if(p4Page==3){p4AlertsRefresh(p4ReadAlerts());p4AudibleRefresh();}
   p4LastUi=0;p4CsvRefresh();p4SavedAvailability();
 }
@@ -362,7 +380,7 @@ static void p4UpdateUi() {
   static int previousStatus=-1;
   if(previousStatus!=status) { previousStatus=status; uint32_t color=status==1?0x81d4bc:status==2?0xffc15a:0xff9b94; lv_obj_set_style_text_color(p4Status,lv_color_hex(color),0); lv_obj_set_style_bg_color(p4StatusDot,lv_color_hex(color),0); }
   for(int page=0;page<2;page++) for(int slot=0;slot<6;slot++) {
-    int i=page==0?p4Choice[slot]:slot; const P4Metric &m=s.metric[i]; bool fresh=s.connected&&p4Current(m,now);
+    int i=page==0?p4Choice[slot]:int(p4SensorGroup*6+slot); const P4Metric &m=s.metric[i]; bool fresh=s.connected&&p4Current(m,now);
     p4SetText(p4Titles[page][slot],p4Names[i]);
     if(fresh) p4Format(i,p4American(i,m.value),value,sizeof(value)); else snprintf(value,sizeof(value),"--");
     p4SetText(p4Values[page][slot],value);
@@ -425,6 +443,16 @@ static bool p4DashboardBegin() {
   p4SavedAvailability();
   p4CsvButton=p4CsvAction(screen,"Export CSV",606,79,186,45,p4CsvOpen);
   lv_obj_add_flag(p4CsvButton,LV_OBJ_FLAG_HIDDEN);
+  const char *const groups[]={"Basics","Targets & temps","Engine & speed"};
+  static_assert(sizeof(groups)/sizeof(*groups)==P4_SENSOR_GROUPS,"Label every sensor group");
+  for(unsigned i=0;i<P4_SENSOR_GROUPS;i++){
+    auto *tab=p4Panel(screen,458+182*i,79,176,45,0x101f2c);p4SensorTabs[i]=tab;
+    lv_obj_add_flag(tab,LV_OBJ_FLAG_CLICKABLE);p4PressFeedback(tab);
+    lv_obj_add_event_cb(tab,p4SensorTabClicked,LV_EVENT_CLICKED,(void*)(uintptr_t)i);
+    lv_obj_center(p4Label(tab,groups[i],0,0,&lv_font_montserrat_14,0xe2f0f6));
+    p4AlertShow(tab,false);
+  }
+  p4SensorTabStyle();
   p4ModeLabel=p4Label(p4ModeButton,"CHARTS",0,0,&lv_font_montserrat_20,0xe2f0f6); lv_obj_center(p4ModeLabel);
   p4Footer=p4Label(screen,"Tap a tile to change its measurement",27,494,&lv_font_montserrat_14,0x809bad);
   const char *nav[]={LV_SYMBOL_HOME "   HEALTH",LV_SYMBOL_LIST "   SENSORS",LV_SYMBOL_SETTINGS "   TESTS",LV_SYMBOL_WARNING "   ALERTS"};
