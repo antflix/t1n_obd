@@ -1,0 +1,5 @@
+# Restore Auxiliary Heater Fan (#55)
+
+Reconstruction delta after the two OM612 engine outputs. Uses the original module-16 fan-only routine on a separate K-line address and the existing compensated OBD15 transport. This restores the fixed ten-second scanner observation window, not the proposed adjustable speed feature. No fuel, glow, security, or generic accessibility command. The fan-zero request and dedicated exit are attempted after the trial; missing responses cannot repeat Start. Transient baud and tester context are restored even when cleanup is unconfirmed. The cold engine-off setup follows the prior trial; the [2003 factory body manual](https://www.manualslib.com/manual/1776292/Mercedes-Benz-Sprinter-2003.html) also warns about ventilation around heater exhaust. No inference about cutoff, fuel pump operation or heater health is made.
+
+The native picker and shared browser catalog/DOM expose the test. The runner, controller frame/address/timeout checks, adapter isolation, HTTP and framebuffer were tested offline. No scanner, vehicle or installed build was contacted.

@@ -1,0 +1,495 @@
+--- a/data/operator_tests.json
++++ b/data/operator_tests.json
+@@ -352,6 +352,20 @@
+       "evidence": "Factory/source decoded; physical outcome requires your observation."
+     },
+     {
++      "id": 55,
++      "title": "Auxiliary Heater Fan",
++      "module": "Auxiliary heater",
++      "kind": "Output test",
++      "setup": "Park outside, parking brake set. Key RUN, engine off. Heater off and cold, with no firing or cooldown in progress. Keep clear of the fan and exhaust.",
++      "run": "Tap Start once. Observe the fan for about ten seconds. No fuel or glow command is sent.",
++      "watch": "Listen for the combustion fan to whir, then stop.",
++      "stop": "Fan zero and session exit are automatic. If release is unconfirmed, stay clear and follow the recovery prompt.",
++      "implication": "A fan response does not demonstrate combustion or heater performance.",
++      "enabled": true,
++      "reason": "",
++      "evidence": "Factory module 16 fan-only routine on B0/F3, OBD15. Fixed fan requests, actual zero and dedicated exit."
++    },
++    {
+       "id": 56,
+       "title": "EGR Positioner",
+       "module": "Engine",
+--- a/scripts/build_operator_tests.py
++++ b/scripts/build_operator_tests.py
+@@ -3,7 +3,7 @@
+ import json,pathlib
+ ROOT=pathlib.Path(__file__).resolve().parents[1]
+ data=json.loads((ROOT/'data/operator_tests.json').read_text())
+-assert [t['id'] for t in data['tests']]==[1,2,3,4,5,6,8,9,10,11,12,13,14,15,16,17,18,20,21,28,29,30,31,32,51,56,57]
++assert [t['id'] for t in data['tests']]==[1,2,3,4,5,6,8,9,10,11,12,13,14,15,16,17,18,20,21,28,29,30,31,32,51,55,56,57]
+ q=lambda x:json.dumps(x,ensure_ascii=True)
+ header='#pragma once\nstruct OperatorGuide { int id; const char *title,*module,*kind,*setup,*run,*watch,*stop,*implication,*reason,*evidence; bool enabled; };\nstatic const OperatorGuide OP_GUIDES[]={\n'
+ for t in data['tests']:
+--- a/firmware/t1n_obd/t1n_obd.ino
++++ b/firmware/t1n_obd/t1n_obd.ino
+@@ -181,7 +181,7 @@
+ uint32_t nextPollMs = 0;
+ uint32_t lastGoodTrafficMs = 0;
+
+-enum ModuleId : uint8_t { MOD_ENGINE=0, MOD_ABS=1, MOD_EGS=2, MOD_HZR=3, MOD_EWM=4, MOD_KI=5 };
++enum ModuleId : uint8_t { MOD_ENGINE=0, MOD_ABS=1, MOD_EGS=2, MOD_HZR=3, MOD_EWM=4, MOD_KI=5, MOD_HBM=6 };
+ bool relayGpioUsable(uint8_t pin);
+ void allRelaysOff();
+ void initRelayRouting();
+@@ -218,8 +218,8 @@
+ void setNum(ValueState &v,double x,const String &unit,int decimals=1){v.value=x;v.unit=unit;v.text=String(x,decimals);v.valid=true;v.updatedMs=millis();}
+ void setTxt(ValueState &v,const String &x){v.text=x;v.unit="";v.valid=true;v.updatedMs=millis();}
+ bool stale(const ValueState &v,uint32_t age=24000){return !v.valid || millis()-v.updatedMs>age;}
+-String moduleName(ModuleId m){return m==MOD_ENGINE?"Engine / CR2":m==MOD_ABS?"ABS / ABSBR901":m==MOD_EGS?"Transmission / EGS52":m==MOD_HZR?"HVAC / HZRKL":m==MOD_EWM?"Shift Lever / EWM":"Instrument Cluster / KI";}
+-uint8_t moduleAddr(ModuleId m){return m==MOD_ENGINE?0x12:m==MOD_ABS?0x34:m==MOD_EGS?0x20:m==MOD_HZR?0x50:m==MOD_EWM?0x24:0x69;}
++String moduleName(ModuleId m){return m==MOD_ENGINE?"Engine / CR2":m==MOD_ABS?"ABS / ABSBR901":m==MOD_EGS?"Transmission / EGS52":m==MOD_HZR?"HVAC / HZRKL":m==MOD_EWM?"Shift Lever / EWM":m==MOD_HBM?"Auxiliary Heater / HBM":"Instrument Cluster / KI";}
++uint8_t moduleAddr(ModuleId m){return m==MOD_ENGINE?0x12:m==MOD_ABS?0x34:m==MOD_EGS?0x20:m==MOD_HZR?0x50:m==MOD_EWM?0x24:m==MOD_HBM?0xb0:0x69;}
+ uint8_t moduleObdPin(ModuleId m){return m==MOD_ENGINE?7:m==MOD_ABS?9:m==MOD_EGS?11:m==MOD_EWM?9:15;}
+
+ uint32_t p3ReadyAtMs = 0;
+--- a/firmware/t1n_obd/30_modules.ino
++++ b/firmware/t1n_obd/30_modules.ino
+@@ -28,7 +28,7 @@
+   activity("EGS variant identified via 30 01 01"+(egsVariantId.length()?": "+egsVariantId:"")+(egsVariantRaw.length()?" · raw "+egsVariantRaw:""));
+   lastError="";return true;
+ }
+-bool connectFastModule(ModuleId module){activity("Connecting to "+moduleName(module)+" at address 0x"+hex2(moduleAddr(module))+" on OBD pin "+String(moduleObdPin(module)));busy=true;livePolling=false;diagnosticSession=false;cr2Connected=false;activeModule=module;requestedModule=module;activeEcuAddr=moduleAddr(module);consecutiveRequestFailures=0;keepaliveMisses=0;lastError="";setStatus("CONNECTING - "+moduleName(module));releaseKL();delay(cfg.preIdleMs);int rxIdle=digitalRead(RX_PIN);pinMode(TX_PIN,OUTPUT);uint8_t startPayload[1]={0x81},tx[16];size_t tn=buildKwpFrame(startPayload,1,tx,sizeof(tx));uint8_t raw[256],frame[128];size_t fn=0,rn=0;int rxLow,rxRelease;if(useP4Pin15Uart(module)){digitalWrite(TX_PIN,gpioForKLow());uint32_t wakeUs=micros();delayMicroseconds(2000);rxLow=digitalRead(RX_PIN);waitUntilUs(wakeUs+25007);digitalWrite(TX_PIN,gpioForKHigh());uartOn();flushRx();delayMicroseconds(2000);rxRelease=digitalRead(RX_PIN);waitUntilUs(wakeUs+50083);sendSpacedBytes(tx,tn);rn=readUntilEcuFrame(raw,sizeof(raw),frame,fn,sizeof(frame),900);}else{digitalWrite(TX_PIN,gpioForKLow());delayMicroseconds(2000);rxLow=digitalRead(RX_PIN);delayMicroseconds(23000);digitalWrite(TX_PIN,gpioForKHigh());delayMicroseconds(2000);rxRelease=digitalRead(RX_PIN);delayMicroseconds(23000);if(moduleObdPin(module)==15){sendPin15CompensatedFrame(tx,tn);}else{uartOn();flushRx();sendSpacedBytes(tx,tn);}rn=moduleObdPin(module)==15?readPin15CompensatedResponse(raw,sizeof(raw),frame,fn,sizeof(frame),900):readUntilEcuFrame(raw,sizeof(raw),frame,fn,sizeof(frame),900);}lastRxHex=bytesHex(raw,rn);activity("K-line RXD levels: idle="+String(rxIdle==HIGH?"HIGH":"LOW")+", driven low="+String(rxLow==HIGH?"HIGH":"LOW")+", released="+String(rxRelease==HIGH?"HIGH":"LOW")+" (RX GPIO"+String(RX_PIN)+", TX GPIO"+String(TX_PIN)+")");logx(rn?"START RX RAW "+lastRxHex:"START RX RAW <nothing>");if(!rn||!fn){lastError="No valid StartCommunication response from "+moduleName(module);logx("START RX ECU <none>");activity("Connection failed: "+lastError+(rn?"; raw RX "+lastRxHex:"; no RX bytes"));setStatus("CONNECT FAILED");releaseKL();busy=false;return false;}logx("START RX ECU "+bytesHex(frame,fn));const uint8_t*rp=nullptr;size_t rpn=0;if(!responsePayload(frame,fn,rp,rpn)||rpn<1||rp[0]!=0xC1){lastError="Unexpected StartCommunication response: "+bytesHex(frame,fn);logx("START response rejected; expected positive service C1");activity("Connection failed: "+lastError);setStatus("CONNECT FAILED");releaseKL();busy=false;return false;}logx("START response accepted: positive service C1 from 0x"+hex2(moduleAddr(module)));activity("StartCommunication accepted by "+moduleName(module)+": "+bytesHex(frame,fn));lastRxHex=bytesHex(frame,fn);lastGoodTrafficMs=millis();p3ReadyAtMs=millis()+cfg.p3MinMs;diagnosticSession=true;cr2Connected=(module==MOD_ENGINE);keepaliveMisses=0;if(module==MOD_EGS)readEgsIdentification();if(module==MOD_HZR||module==MOD_KI||module==MOD_EWM){livePolling=true;nextPollMs=millis()+150;lastError="";activity(moduleName(module)+" connected; verified read-only data groups available.");setStatus("CONNECTED - "+moduleName(module));busy=false;return true;}if(module==MOD_ABS){absKm20=false;absPartId="";uint8_t q[2]={0x3C,0x00},r[96];size_t n=0;const uint8_t*p=nullptr;size_t pn=0;if(sendKwpPayload(q,2,r,n,900)&&responsePayload(r,n,p,pn)&&pn>=7&&p[0]==0x7C&&p[1]==0){absPartId=bytesHex(p+2,5);absKm20=p[2]==0&&p[3]==4&&p[4]==0x46&&p[5]==0x64&&p[6]==0x89;}livePolling=true;nextPollMs=millis()+150;lastError="";activity("ABS "+absPartId+(absKm20?" KM20":" variant not mapped"));setStatus("CONNECTED - ABS LIVE DATA");busy=false;return true;}activity("Connected to "+moduleName(module)+". Live polling started.");setStatus("CONNECTED - "+moduleName(module));livePolling=true;nextPollMs=millis()+80;busy=false;return true;}
++bool connectFastModule(ModuleId module){activity("Connecting to "+moduleName(module)+" at address 0x"+hex2(moduleAddr(module))+" on OBD pin "+String(moduleObdPin(module)));busy=true;livePolling=false;diagnosticSession=false;cr2Connected=false;activeModule=module;requestedModule=module;activeEcuAddr=moduleAddr(module);consecutiveRequestFailures=0;keepaliveMisses=0;lastError="";setStatus("CONNECTING - "+moduleName(module));releaseKL();delay(cfg.preIdleMs);int rxIdle=digitalRead(RX_PIN);pinMode(TX_PIN,OUTPUT);uint8_t startPayload[1]={0x81},tx[16];size_t tn=buildKwpFrame(startPayload,1,tx,sizeof(tx));uint8_t raw[256],frame[128];size_t fn=0,rn=0;int rxLow,rxRelease;if(useP4Pin15Uart(module)){digitalWrite(TX_PIN,gpioForKLow());uint32_t wakeUs=micros();delayMicroseconds(2000);rxLow=digitalRead(RX_PIN);waitUntilUs(wakeUs+25007);digitalWrite(TX_PIN,gpioForKHigh());uartOn();flushRx();delayMicroseconds(2000);rxRelease=digitalRead(RX_PIN);waitUntilUs(wakeUs+50083);sendSpacedBytes(tx,tn);rn=readUntilEcuFrame(raw,sizeof(raw),frame,fn,sizeof(frame),900);}else{digitalWrite(TX_PIN,gpioForKLow());delayMicroseconds(2000);rxLow=digitalRead(RX_PIN);delayMicroseconds(23000);digitalWrite(TX_PIN,gpioForKHigh());delayMicroseconds(2000);rxRelease=digitalRead(RX_PIN);delayMicroseconds(23000);if(moduleObdPin(module)==15){sendPin15CompensatedFrame(tx,tn);}else{uartOn();flushRx();sendSpacedBytes(tx,tn);}rn=moduleObdPin(module)==15?readPin15CompensatedResponse(raw,sizeof(raw),frame,fn,sizeof(frame),900):readUntilEcuFrame(raw,sizeof(raw),frame,fn,sizeof(frame),900);}lastRxHex=bytesHex(raw,rn);activity("K-line RXD levels: idle="+String(rxIdle==HIGH?"HIGH":"LOW")+", driven low="+String(rxLow==HIGH?"HIGH":"LOW")+", released="+String(rxRelease==HIGH?"HIGH":"LOW")+" (RX GPIO"+String(RX_PIN)+", TX GPIO"+String(TX_PIN)+")");logx(rn?"START RX RAW "+lastRxHex:"START RX RAW <nothing>");if(!rn||!fn){lastError="No valid StartCommunication response from "+moduleName(module);logx("START RX ECU <none>");activity("Connection failed: "+lastError+(rn?"; raw RX "+lastRxHex:"; no RX bytes"));setStatus("CONNECT FAILED");releaseKL();busy=false;return false;}logx("START RX ECU "+bytesHex(frame,fn));const uint8_t*rp=nullptr;size_t rpn=0;if(!responsePayload(frame,fn,rp,rpn)||rpn<1||rp[0]!=0xC1){lastError="Unexpected StartCommunication response: "+bytesHex(frame,fn);logx("START response rejected; expected positive service C1");activity("Connection failed: "+lastError);setStatus("CONNECT FAILED");releaseKL();busy=false;return false;}logx("START response accepted: positive service C1 from 0x"+hex2(moduleAddr(module)));activity("StartCommunication accepted by "+moduleName(module)+": "+bytesHex(frame,fn));lastRxHex=bytesHex(frame,fn);lastGoodTrafficMs=millis();p3ReadyAtMs=millis()+cfg.p3MinMs;diagnosticSession=true;cr2Connected=(module==MOD_ENGINE);keepaliveMisses=0;if(module==MOD_HBM){livePolling=false;setStatus("CONNECTED - HBM FAN SESSION");busy=false;return true;}if(module==MOD_EGS)readEgsIdentification();if(module==MOD_HZR||module==MOD_KI||module==MOD_EWM){livePolling=true;nextPollMs=millis()+150;lastError="";activity(moduleName(module)+" connected; verified read-only data groups available.");setStatus("CONNECTED - "+moduleName(module));busy=false;return true;}if(module==MOD_ABS){absKm20=false;absPartId="";uint8_t q[2]={0x3C,0x00},r[96];size_t n=0;const uint8_t*p=nullptr;size_t pn=0;if(sendKwpPayload(q,2,r,n,900)&&responsePayload(r,n,p,pn)&&pn>=7&&p[0]==0x7C&&p[1]==0){absPartId=bytesHex(p+2,5);absKm20=p[2]==0&&p[3]==4&&p[4]==0x46&&p[5]==0x64&&p[6]==0x89;}livePolling=true;nextPollMs=millis()+150;lastError="";activity("ABS "+absPartId+(absKm20?" KM20":" variant not mapped"));setStatus("CONNECTED - ABS LIVE DATA");busy=false;return true;}activity("Connected to "+moduleName(module)+". Live polling started.");setStatus("CONNECTED - "+moduleName(module));livePolling=true;nextPollMs=millis()+80;busy=false;return true;}
+ bool connectModule(ModuleId module){
+   if(!selectRelayForModule(module)){setStatus("K-LINE CHANNEL ERROR");return false;}
+   if(module!=MOD_ENGINE)return connectFastModule(module);
+--- a/firmware/t1n_obd/39_operator_tests.ino
++++ b/firmware/t1n_obd/39_operator_tests.ino
+@@ -2,6 +2,13 @@
+ // inferred from the DRB's logical module numbers.
+ class OperatorIO final : public optest::IO {
+ public:
++ bool hbmAddressHeld=false;
++ uint8_t hbmPreviousTester=0xf3;
++ uint32_t hbmPreviousBaud=10400;
++ bool hbmCurrent() const {
++  return hbmAddressHeld&&diagnosticSession&&activeModule==MOD_HBM&&activeEcuAddr==operator_hbm::address&&
++   moduleObdPin(MOD_HBM)==operator_hbm::obd&&cfg.testerAddr==operator_hbm::tester&&cfg.baud==operator_hbm::baud;
++ }
+  bool tempmatikRoute=false;
+  int engineOutputRoute=0;
+  bool engineOutputSessionCurrent(int id) override{
+@@ -15,6 +22,18 @@
+   return !busy&&!hzrFanOverrideActive&&!dtcScan.pending;
+  }
+  bool connect(int id) override {
++  if(id==operator_hbm::id){
++   tempmatikRoute=false;engineOutputRoute=0;
++   if(!hbmAddressHeld){
++    if(diagnosticSession)disconnectCurrentModule();
++    hbmPreviousTester=cfg.testerAddr;hbmPreviousBaud=cfg.baud;
++    hbmAddressHeld=true;cfg.testerAddr=operator_hbm::tester;cfg.baud=operator_hbm::baud;
++   }
++   requestedModule=MOD_HBM;
++   if(activeModule!=MOD_HBM||!diagnosticSession){if(!connectModule(MOD_HBM))return false;}
++   livePolling=false;return hbmCurrent();
++  }
++  if(hbmAddressHeld)return false;
+   engineOutputRoute=operator_engine_output::guide(id)?id:0;
+   tempmatikRoute=id==operator_tempmatik::id;
+   if(engineOutputRoute){
+@@ -33,6 +52,7 @@
+  }
+  optest::Reply request(const uint8_t *q,size_t qn,uint8_t *out,size_t &on) override {
+   on=0;
++  if((hbmAddressHeld||activeModule==MOD_HBM)&&(!hbmCurrent()||!operator_hbm::allowed(q,qn)))return optest::Reply::Invalid;
+   if(engineOutputRoute&&(!engineOutputSessionCurrent(engineOutputRoute)||!operator_engine_output::allows(engineOutputRoute,q,qn)))return optest::Reply::Invalid;
+   if(tempmatikRoute&&(!diagnosticSession||activeModule!=MOD_HZR||activeEcuAddr!=moduleAddr(MOD_HZR)||
+     !operator_tempmatik::allows(q,qn)))return optest::Reply::Invalid;
+@@ -46,14 +66,22 @@
+  }
+  bool persist(int guide) override {Preferences p;if(!p.begin("t1nopt",false))return false;bool ok=p.putUChar("pending",guide)==1;p.end();
+   if(ok&&!guide){Preferences old;if(!old.begin("t1npointer",false))return false;if(old.getBool("pending",false))ok=old.putBool("pending",false)==1;old.end();}return ok;}
+- void teardown() override {if((tempmatikRoute||engineOutputRoute)&&diagnosticSession)disconnectCurrentModule();}
++ void teardown() override {
++  if(hbmAddressHeld){
++   // Dedicated exit belongs to the runner. Never send a generic disconnect
++   // or an engine keepalive to the heater, even after its exit reply is lost.
++   diagnosticSession=false;cr2Connected=false;livePolling=false;releaseKL();allRelaysOff();
++   cfg.testerAddr=hbmPreviousTester;cfg.baud=hbmPreviousBaud;hbmAddressHeld=false;
++   activeModule=requestedModule=MOD_ENGINE;activeEcuAddr=moduleAddr(MOD_ENGINE);
++  }else if((tempmatikRoute||engineOutputRoute)&&diagnosticSession)disconnectCurrentModule();
++ }
+  void release() override {
+   livePolling=false;
+-  if(tempmatikRoute||engineOutputRoute){teardown();tempmatikRoute=false;engineOutputRoute=0;}
++  if(hbmAddressHeld||tempmatikRoute||engineOutputRoute){teardown();tempmatikRoute=false;engineOutputRoute=0;}
+   monitorStart(MOD_ENGINE);
+  }
+  uint32_t afterRequest(uint32_t) override{return millis();}
+- void keepalive() override {busy=true;testerPresent();busy=false;}
++ void keepalive() override {if(hbmAddressHeld||activeModule==MOD_HBM)return;busy=true;testerPresent();busy=false;}
+ };
+ static OperatorIO operatorIO;
+ static optest::Runner operatorRun(operatorIO);
+--- a/firmware/t1n_obd/operator_runner.h
++++ b/firmware/t1n_obd/operator_runner.h
+@@ -6,6 +6,7 @@
+ #include "operator_catalog.h"
+ #include "operator_tempmatik.h"
+ #include "operator_engine_output.h"
++#include "operator_hbm.h"
+ // Portable, bounded state machine. Only fixed, reviewed recipes below can send.
+ // The main diagnostic task calls tick(); display/browser callbacks only enqueue.
+ namespace optest {
+@@ -15,6 +16,10 @@
+  if(!qn||!pn)return Reply::Invalid;
+  if(pn==3&&p[0]==0x7F&&p[1]==q[0])return Reply::Rejected;
+  if(q[0]==0x31&&qn>=2&&q[1]==0x23)return pn>=2&&p[1]==0x23&&(p[0]==0x71||(qn==3&&q[2]==2&&p[0]==0x73))?Reply::Accepted:Reply::Invalid;
++ if(operator_hbm::allowed(q,qn)){
++  if(q[0]==0x20)return pn>=1&&p[0]==0x60?Reply::Accepted:Reply::Invalid;
++  return pn>=2&&p[0]==uint8_t(q[0]+0x40)&&p[1]==q[1]?Reply::Accepted:Reply::Invalid;
++ }
+  if(qn==2&&operator_tempmatik::allows(q,qn))
+   return pn>=2&&p[0]==uint8_t(q[0]+0x40)&&p[1]==q[1]?Reply::Accepted:Reply::Invalid;
+  if(q[0]==0x32)return pn>=2&&p[0]==0x72&&p[1]==0x23?Reply::Accepted:Reply::Invalid;
+@@ -190,9 +195,61 @@
+    if(command!=Reply::Accepted)stop(job);
+   }
+  }
++ void tickHeaterFan(uint32_t now){
++  if(state==State::Stopping){
++   if(stopPhase==0){
++    stopPhase=1;
++    if(!io.connect(id)){
++     io.teardown();cleanup=Reply::NoResponse;state=State::StopUnconfirmed;
++     say("Could not reach the heater. Keep clear and check that the fan stopped before recovery.");
++    }
++    return;
++   }
++   if(stopPhase==1){
++    offReply=send(operator_hbm::zero,sizeof(operator_hbm::zero),now);offOk=offReply==Reply::Accepted;
++    snprintf(stopRaw,sizeof(stopRaw),"zero: %.120s",raw);stopPhase=2;return;
++   }
++   // Send the dedicated exit even if zero was rejected or unanswered.
++   releaseReply=send(operator_hbm::exit,sizeof(operator_hbm::exit),now);releaseOk=releaseReply==Reply::Accepted;
++   const size_t used=strlen(stopRaw);
++   snprintf(stopRaw+used,sizeof(stopRaw)-used," / exit %.120s",raw);
++   io.teardown();
++   cleanup=offOk?releaseReply:offReply;
++   if(!offOk||!releaseOk){
++    state=State::StopUnconfirmed;
++    say("Heater fan zero or exit was not confirmed. Check that the fan stopped before recovery.");
++   }else if(command!=Reply::Accepted){
++    finish(command==Reply::NoResponse?State::NoResponse:State::Failed,
++     "Heater test did not get an acceptance reply. Zero and exit replied. No physical result is available.");
++   }else finish(State::Stopped,"Fan zero and exit replied. Confirm the fan stopped; no physical result is recorded.");
++   return;
++  }
++  if(state!=State::Starting)return;
++  if(phase==1){
++   if(!io.persist(id)){
++    finish(State::Failed,"Could not save heater recovery state. No fan command was sent.");return;
++   }
++   pending=true;
++   command=send(operator_hbm::enter,sizeof(operator_hbm::enter),now);
++   if(command!=Reply::Accepted){stop(job);return;}
++   phase=2;return;
++  }
++  if(phase==2||phase==3){
++   // This repeat is an explicit source step, not a retry after lost replies.
++   command=send(operator_hbm::fan,sizeof(operator_hbm::fan),now);commandSent=true;
++   snprintf(startRaw,sizeof(startRaw),"%s",raw);
++   if(command!=Reply::Accepted){stop(job);return;}
++   if(phase==2){deadline=io.afterRequest(now)+operator_hbm::observationMs;phase=3;return;}
++   phase=4;state=State::Running;
++   say("Listen for the heater fan. Fan zero and session exit follow automatically.");
++  }
++ }
+  void tick(uint32_t now){
+   if(!owned)return;
+   if(active()&&state!=State::Stopping&&(int32_t)(now-deadline)>=0){stop(job);return;}
++  if(id==operator_hbm::id&&(state==State::Stopping||(state==State::Starting&&phase>0)||state==State::Running)){
++   tickHeaterFan(now);return;
++  }
+   if(operator_engine_output::guide(id)&&(state==State::Stopping||(state==State::Starting&&phase==1)||state==State::Running)){
+    tickEngineOutput(now);return;
+   }
+--- /dev/null
++++ b/firmware/t1n_obd/operator_hbm.h
+@@ -0,0 +1,18 @@
++#pragma once
++#include <stdint.h>
++#include <stddef.h>
++#include <string.h>
++
++// Factory module 16 dedicated combustion-fan test. No fuel or glow control.
++namespace operator_hbm {
++constexpr int id=55;
++constexpr uint8_t address=0xb0,tester=0xf3,obd=15;
++constexpr uint32_t baud=10400,observationMs=10000;
++constexpr uint8_t enter[]={0x10,0x01,0xff,0xff,0xff,0xff,0xff};
++constexpr uint8_t fan[]={0x31,0x02,0x00,0x7d,0x00,0x00,0x00};
++constexpr uint8_t zero[]={0x31,0x02,0x00,0x00,0x00,0x00,0x00};
++constexpr uint8_t exit[]={0x20,0xff,0xff,0xff,0xff,0xff,0xff};
++inline bool allowed(const uint8_t *p,size_t n){
++ return p&&n==7&&(!memcmp(p,enter,7)||!memcmp(p,fan,7)||!memcmp(p,zero,7)||!memcmp(p,exit,7));
++}
++}
+--- a/tests/operator_runner.cpp
++++ b/tests/operator_runner.cpp
+@@ -16,6 +16,15 @@
+  void teardown()override{teardowns++;sameEngineSession=false;}void release()override{releases++;}void keepalive()override{}
+  Reply request(const uint8_t *q,size_t n,uint8_t *out,size_t &size)override{
+   std::ostringstream s;for(size_t i=0;i<n;i++){if(i)s<<' ';s<<std::hex<<std::uppercase<<std::setfill('0')<<std::setw(2)<<int(q[i]);}writes.push_back(s.str());auto p=s.str();size=0;
++  if(n==7&&operator_hbm::allowed(q,n)){
++   assert(saved==55);
++   const bool fan=!memcmp(q,operator_hbm::fan,7);
++   if(mode=="all_missing"||(fan&&mode=="start_missing")||(fan&&mode=="second_missing"&&writes.size()==3)||
++    (fan&&mode=="pending_start")||(q[0]==0x10&&mode=="entry_missing")||
++    (!memcmp(q,operator_hbm::zero,7)&&mode=="stop_missing")||(q[0]==0x20&&mode=="release_missing"))return Reply::NoResponse;
++   if(fan&&mode=="rejected"){out[0]=0x7f;out[1]=q[0];out[2]=0x22;size=3;return classify(q,n,out,size);}
++   out[0]=uint8_t(q[0]+0x40);out[1]=q[1];size=q[0]==0x20?1:2;return classify(q,n,out,size);
++  }
+   bool on=(p.rfind("30 10 07 FF ",0)==0&&p!="30 10 07 FF 00")||p=="31 23 01 00 00 00 00 00"||p=="31 23 02"||p=="31 23 06"||p=="31 23 03 00"||p=="31 23 03 01"||p=="2F 00 04 01"||p=="31 01"||(n==5&&operator_engine_output::allows(saved,q,n));
+   if(mode=="start_missing"&&on)return Reply::NoResponse;
+   if(mode=="stop_missing"&&(p=="32 23 01"||p=="30 10 07 FF 00"||p=="2F 00 04 00"||p=="32 01"))return Reply::NoResponse;
+@@ -39,12 +48,17 @@
+ static void unit(){
+  int enabled=0;for(const auto &g:OP_GUIDES){Fake f;Runner r(f);assert(!r.start(g.id,false,0));assert(f.writes.empty());if(!g.enabled){assert(!r.start(g.id,true,0));assert(strlen(g.reason)>50);continue;}enabled++;
+   initial(r,g.id);assert(r.observation==0);assert(!r.start(g.id,true,1));assert(!r.stop(r.job+1));
++  if(g.id==55){
++   r.tick(2);r.tick(3);assert(r.state==State::Running);
++   r.tick(10002);cleanup(r,10003);assert(!r.owns()&&f.writes.size()==5);
++   continue;
++  }
+   if(g.id==28){assert(f.writes[0]=="2A 01 01");assert(r.next(r.job,2));r.tick(2);assert(f.writes[1]=="2F 00 04 01");}
+   if(g.id==12){assert(r.next(r.job,2));r.tick(2);assert(f.writes[1]=="31 23 03 01");}
+   assert(r.stop(r.job));cleanup(r);assert(r.state==State::Stopped);assert(!r.owns());assert(!f.saved);assert(r.observe(r.job,2));assert(r.observation==2);
+   if(Runner::hvacGuide(g.id)){assert(f.writes[f.writes.size()-2]=="30 10 07 FF 00");assert(f.writes.back()=="30 10 00");}
+   if(g.id==29)assert(f.writes.size()==1);
+- }assert(enabled==15);
++ }assert(enabled==16);
+  const char *starts[]={"30 10 07 FF 02","30 10 07 FF 04","30 10 07 FF 08","30 10 07 FF 10","30 10 07 FF 20","30 10 07 FF 40"};
+  for(int id=1;id<=6;++id){
+   Fake f;f.replyDelay=800;Runner r(f);initial(r,id);
+@@ -125,7 +139,34 @@
+    assert((f.writes==std::vector<std::string>{"30 54 00"})&&!r.owns());
+   }
+  }
+- std::cout<<"27 catalog cases; 15 recipes; dedicated Tempmatik and OM612 outputs; cleanup/lost reply/rejection/stale/cancel/reboot/persist failure/job isolation/wraparound PASS\n";
++ const std::vector<std::string> heater={"10 01 FF FF FF FF FF","31 02 00 7D 00 00 00","31 02 00 7D 00 00 00","31 02 00 00 00 00 00","20 FF FF FF FF FF FF"};
++ for(const char *mode:{"normal","start_missing","second_missing","entry_missing","rejected","all_missing","stop_missing","release_missing","clear_failed"}){
++  Fake f;f.mode=mode;Runner r(f);initial(r,55);r.tick(2);r.tick(3);
++  if(r.state==State::Running){r.tick(10001);assert(r.state==State::Running);r.tick(10002);}
++  cleanup(r,10003);
++  assert(r.observation==0&&f.saved==(r.owns()?55:0)&&f.teardowns==1);
++  assert(f.writes.back()==heater[4]&&f.writes[f.writes.size()-2]==heater[3]);
++  if(f.mode=="normal")assert(f.writes==heater&&r.state==State::Stopped);
++  if(f.mode=="entry_missing"||f.mode=="all_missing")assert(f.writes.size()==3&&!r.commandSent);
++  if(f.mode=="start_missing"||f.mode=="rejected")assert(f.writes.size()==4);
++  if(r.owns()){
++   assert(r.state==State::StopUnconfirmed);auto n=f.writes.size();
++   r.tick(100000);assert(f.writes.size()==n);
++   f.mode="normal";assert(r.stop(r.job));cleanup(r,100002);assert(!r.owns()&&f.writes.size()==n+2);
++  }
++ }
++ for(int phase:{0,1,2,3}){
++  Fake f;Runner r(f);assert(r.start(55,true,0));
++  for(int i=0;i<phase;i++)r.tick(i);
++  r.stop(r.job);cleanup(r,10);assert(!r.owns());
++  if(phase<2)assert(f.writes.empty());else assert(f.writes.back()==heater[4]);
++ }
++ {Fake f;Runner r(f);f.saved=55;r.restore(55);r.tick(1);assert(f.writes.empty());
++  r.stop(r.job);cleanup(r);assert((f.writes==std::vector<std::string>{heater[3],heater[4]})&&!r.owns());}
++ {Fake f;Runner r(f);initial(r,55,0xfffffff0u);r.tick(0xfffffff2u);r.tick(0xfffffff3u);
++  r.tick(0x2701u);assert(r.state==State::Running);
++  r.tick(0x2702u);cleanup(r,0x2703u);assert(!r.owns()&&f.writes==heater);}
++ std::cout<<"28 catalog cases; 16 recipes; dedicated Tempmatik, OM612 and heater fan outputs; cleanup/lost reply/rejection/stale/cancel/reboot/persist failure/job isolation/wraparound PASS\n";
+ }
+ static void status(const Runner &r,const Fake &f,bool ok){
+  std::cout<<"{\"ok\":"<<(ok?"true":"false")<<",\"id\":"<<r.id<<",\"job\":"<<r.job<<",\"state\":"<<std::quoted(name(r.state))<<",\"pending\":"<<(r.owns()?"true":"false")<<",\"active\":"<<(r.active()?"true":"false")<<",\"message\":"<<std::quoted(r.message)<<",\"command\":"<<std::quoted(r.commandSent?name(r.command):"not sent")<<",\"cleanup\":"<<std::quoted(r.stopAttempted?name(r.cleanup):"not attempted")<<",\"startReply\":"<<std::quoted(r.startRaw)<<",\"stopReply\":"<<std::quoted(r.stopRaw)<<",\"observation\":"<<r.observation<<",\"fresh\":"<<(r.fresh?"true":"false")<<",\"hasSample\":"<<(r.hasSample?"true":"false")<<",\"sample\":{\"selectorRaw\":"<<int(r.sample[0])<<",\"supplyV\":"<<r.sample[1]*.0692<<",\"actualLamp\":false,\"guidedLampCommand\":true,\"plus\":true,\"minus\":true},\"writes\":[";
+--- a/tests/operator_sources.py
++++ b/tests/operator_sources.py
+@@ -6,7 +6,7 @@
+  sha,name=line.split(maxsplit=1);assert hashlib.sha256((ref/name.lstrip('*')).read_bytes()).hexdigest()==sha,name
+ catalog=json.loads((R/'data/operator_tests.json').read_text())['tests'];paths=json.loads((ref/'path-catalog.json').read_text())
+ ids=[1,3,9,10,11,12,13,14,15,16,17,18,20,21,28,29,30,31,32,51]
+-assert [g['id'] for g in catalog]==sorted(ids+[2,4,5,6,8,56,57]) and sorted(map(int,paths))==ids
++assert [g['id'] for g in catalog]==sorted(ids+[2,4,5,6,8,55,56,57]) and sorted(map(int,paths))==ids
+ rows=0;slots=0
+ for key,path in paths.items():
+  if 'guided_reference' in path:continue
+--- a/tests/operator_http.py
++++ b/tests/operator_http.py
+@@ -54,6 +54,12 @@
+   operatorRun.tick(5001);cleanup(operatorRun,5002);
+   assert(operatorIO.writes.back()=="30 54 00"&&!operatorRun.owns());
+  }
++ web.args={{"action","start"},{"id","55"},{"confirmed","yes"}};
++ post();assert(web.code==200);
++ for(uint32_t t=0;t<4;t++)operatorRun.tick(t);
++ assert(operatorRun.state==State::Running&&operatorIO.writes.back()=="31 02 00 7D 00 00 00");
++ operatorRun.tick(10002);cleanup(operatorRun,10003);
++ assert(operatorIO.writes.back()=="20 FF FF FF FF FF FF"&&!operatorRun.owns());
+  std::cout<<"Production Tests HTTP: GET read-only, exact scope/reasons, setup, busy/job conflicts, no raw API, Stop and cleanup PASS\n";
+ }
+ '''
+--- a/tests/operator_tempmatik_transport.py
++++ b/tests/operator_tempmatik_transport.py
+@@ -8,19 +8,24 @@
+ adapter = src[src.index("class OperatorIO"):src.index("static OperatorIO operatorIO;")]
+ pre = r'''
+ #include <cassert>
++#include <array>
+ #include "firmware/t1n_obd/operator_runner.h"
+-enum ModuleId {MOD_HZR,MOD_KI,MOD_EWM,MOD_ENGINE};
++enum ModuleId {MOD_HZR,MOD_KI,MOD_EWM,MOD_ENGINE,MOD_HBM};
+ ModuleId activeModule=MOD_ENGINE,requestedModule=MOD_ENGINE;
+ bool diagnosticSession=true,cr2Connected=true,livePolling=true,busy=false,hzrFanOverrideActive=false;
+ struct {bool pending=false;} dtcScan;
+ uint8_t activeEcuAddr=0x12;
+-uint8_t moduleAddr(ModuleId m){return m==MOD_HZR?0x50:m==MOD_ENGINE?0x12:0x20;}
+-unsigned frames=0,ends=0,resumes=0;
++uint8_t moduleAddr(ModuleId m){return m==MOD_HZR?0x50:m==MOD_ENGINE?0x12:m==MOD_HBM?0xb0:0x20;}
++unsigned frames=0,ends=0,resumes=0,wireDrops=0;
++struct {uint8_t testerAddr=0xf1;uint32_t baud=9600;}cfg;
++int moduleObdPin(ModuleId m){return m==MOD_HBM?15:7;}
++void releaseKL(){++wireDrops;}void allRelaysOff(){}
+ void disconnectCurrentModule(){assert(diagnosticSession);diagnosticSession=false;cr2Connected=false;ends++;}
+ bool connectModule(ModuleId m){activeModule=m;activeEcuAddr=moduleAddr(m);cr2Connected=m==MOD_ENGINE;return diagnosticSession=true;}
+ bool sendKwpPayload(const uint8_t *q,size_t n,uint8_t *out,size_t &len,unsigned){
+  assert(diagnosticSession&&busy);
+  if(activeModule==MOD_HZR)assert(activeEcuAddr==0x50&&n==2);
++ else if(activeModule==MOD_HBM)assert(activeEcuAddr==0xb0&&cfg.baud==10400&&cfg.testerAddr==0xf3&&n==7);
+  else assert(activeModule==MOD_ENGINE&&cr2Connected&&activeEcuAddr==0x12&&q[0]==0x30);
+  ++frames;out[0]=q[0]+0x40;out[1]=q[1];len=2;return true;
+ }
+@@ -67,6 +72,18 @@
+  assert(io.request(egr[1],sizeof(egr[1]),out,len)==optest::Reply::Invalid&&frames==3);
+  assert(io.request(boost[1],sizeof(boost[1]),out,len)==optest::Reply::Accepted&&frames==4);
+  io.teardown();io.release();assert(ends==5&&resumes==3);
++ const auto &fan=operator_hbm::fan;
++ assert(io.connect(55)&&activeModule==MOD_HBM&&io.hbmCurrent());
++ auto rejected=std::array<uint8_t,7>{0x31,0x02,1,0x7d,0,0,0};
++ assert(io.request(rejected.data(),7,out,len)==optest::Reply::Invalid&&frames==4);
++ assert(io.request(fan,7,out,len)==optest::Reply::Accepted&&frames==5);
++ activeModule=MOD_HZR;
++ assert(io.request(fan,7,out,len)==optest::Reply::Invalid&&frames==5);
++ activeModule=MOD_HBM;activeEcuAddr=0xb1;
++ assert(io.request(fan,7,out,len)==optest::Reply::Invalid&&frames==5);
++ io.teardown();assert(!diagnosticSession&&wireDrops==1&&cfg.baud==9600&&cfg.testerAddr==0xf1&&activeModule==MOD_ENGINE);
++ io.release();assert(ends==5&&resumes==4);
++
+ }
+ '''
+ with tempfile.TemporaryDirectory() as folder:
+@@ -76,4 +93,4 @@
+                     "-fsanitize=undefined", "-fno-sanitize-recover=all",
+                     "-I", str(root), str(temp / "test.cpp"), "-o", str(temp / "test")], check=True)
+     subprocess.run([str(temp / "test")], check=True)
+-print("Production adapter: HVAC/CR2 route isolation, wrong module/address and cross-recipe writes rejected, teardown PASS")
++print("Production adapter: HVAC/CR2/HBM route isolation, wrong module/address and cross-recipe writes rejected, teardown PASS")
+--- /dev/null
++++ b/tests/operator_hbm_transport.py
+@@ -0,0 +1,80 @@
++"""Execute the production B0 framing, compensated path and C1 gate, offline."""
++from pathlib import Path
++import re,subprocess,tempfile
++R=Path(__file__).resolve().parents[1]
++t=(R/'firmware/t1n_obd/10_transport.ino').read_text();m=(R/'firmware/t1n_obd/30_modules.ino').read_text()
++def fn(s,signature):
++ a=s.index(signature);i=s.index('{',a);j=i+1;depth=1
++ while depth:depth+=(s[j]=='{')-(s[j]=='}');j+=1
++ return s[a:j]+'\n'
++pre=r'''
++#include "firmware/t1n_obd/operator_runner.h"
++#include <cassert>
++#include <string>
++#include <vector>
++#include <algorithm>
++struct String:std::string {using std::string::string;String(const std::string&s):std::string(s){}String(int x):std::string(std::to_string(x)){}String(unsigned long x):std::string(std::to_string(x)){} };
++String operator+(const String&a,const String&b){return String(static_cast<const std::string&>(a)+static_cast<const std::string&>(b));}
++String operator+(const char*a,const String&b){return String(a)+b;}
++String operator+(const String&a,const char*b){return a+String(b);}
++enum ModuleId {MOD_ENGINE,MOD_ABS,MOD_EGS,MOD_HZR,MOD_EWM,MOD_KI,MOD_HBM};
++ModuleId activeModule=MOD_HBM,requestedModule=MOD_HBM;
++uint8_t activeEcuAddr=0xb0;bool busy=false,diagnosticSession=false,cr2Connected=false,livePolling=false,absKm20=false;
++unsigned long ticks=0;uint32_t p3ReadyAtMs=0,lastGoodTrafficMs=0,nextPollMs=0;int keepaliveMisses=0,consecutiveRequestFailures=0;
++int RX_PIN=30,TX_PIN=28;String lastTxHex,lastRxHex,lastError,absPartId;
++struct {uint8_t testerAddr=0xf3;uint32_t baud=10400,byteSpacingUs=5952,p3MinMs=60,preIdleMs=300,rxFirstTimeoutMs=900;}cfg;
++uint32_t millis(){return ticks;}uint32_t micros(){return ticks*1000;}
++void delay(unsigned n){ticks+=n;}void delayMicroseconds(unsigned n){ticks+=n/1000;}
++int digitalRead(int){return 1;}void digitalWrite(int,int){}void pinMode(int,int){}
++constexpr int HIGH=1,OUTPUT=1;int gpioForKLow(){return 0;}int gpioForKHigh(){return 1;}
++void activity(const String&){}void logx(const String&){}void setStatus(const String&){}void releaseKL(){}void waitUntilUs(uint32_t){}
++bool useP4Pin15Uart(ModuleId){return false;}uint8_t moduleObdPin(ModuleId m){return m==MOD_HBM?15:7;}
++String moduleName(ModuleId){return "HBM";}uint8_t moduleAddr(ModuleId m){return m==MOD_HBM?0xb0:0x12;}
++String hex2(uint8_t){return "B0";}String bytesHex(const uint8_t*,size_t){return "frame";}
++void readEgsIdentification(){}
++std::vector<std::vector<uint8_t>> writes;std::string mode="ok";unsigned uartWrites=0;uint32_t latency=0;
++void uartOn(){}void flushRx(){}void sendSpacedBytes(const uint8_t*,size_t){uartWrites++;}
++void sendPin15CompensatedFrame(const uint8_t*b,size_t n,int fall=11,int rise=75){assert(fall==11&&rise==75);writes.emplace_back(b,b+n);}
++'''
++pre+=fn(t,'uint8_t checksum8(')+fn(t,'size_t buildKwpFrame(')+fn(t,'bool validChecksum(')+fn(t,'bool extractEcuFrame(')+fn(t,'bool responsePayload(')
++pre+=r'''
++size_t readPin15CompensatedResponse(uint8_t *raw,size_t,uint8_t *frame,size_t &fn,size_t maxFrame,uint32_t timeout){
++ ticks+=latency;fn=0;assert(timeout<=1200);if(mode=="timeout")return 0;
++ const auto &q=writes.back();std::vector<uint8_t> p;
++ if(q[3]==0x81)p={0xc1,0xea,0x8f};else if(mode=="negative")p={0x7f,q[3],0x22};else if(mode=="pending")p={0x7f,q[3],0x78};
++ else if(q[3]==0x20)p={0x60};else p={uint8_t(q[3]+0x40),q[4]};
++ std::vector<uint8_t>b={uint8_t(0x80|p.size()),0xf3,0xb0};b.insert(b.end(),p.begin(),p.end());b.push_back(checksum8(b.data(),b.size()));
++ if(mode=="wrong_address")b[2]=0x50;
++ if(mode=="wrong_tester")b[1]=0xf1;
++ if(mode=="bad_service")b[3]=0x71;
++ if(mode=="truncated")b.pop_back();else b.back()=checksum8(b.data(),b.size()-1)+(mode=="bad_checksum");
++ std::copy(b.begin(),b.end(),raw);extractEcuFrame(raw,b.size(),frame,fn,maxFrame);return b.size();
++}
++size_t readUntilEcuFrame(uint8_t*,size_t,uint8_t*,size_t&,size_t,uint32_t){assert(false);return 0;}
++void waitP3Ready(){}
++'''
++pre+=fn(t,'bool sendKwpPayload(')+fn(m,'bool connectFastModule(')
++pre+=r'''
++int main(){uint8_t b[256];size_t n;
++ for(auto fault:{"ok","timeout","wrong_address","wrong_tester","bad_service","truncated","bad_checksum"}){
++  mode=fault;writes.clear();diagnosticSession=false;latency=0;
++  bool ok=connectFastModule(MOD_HBM);assert(ok==(mode=="ok"));
++  assert(writes.size()==1&&(writes[0]==std::vector<uint8_t>{0x81,0xb0,0xf3,0x81,0xa5}));
++  assert(!uartWrites&&!livePolling&&!busy);if(!ok)assert(!diagnosticSession);
++ }
++ mode="ok";assert(connectFastModule(MOD_HBM));
++ for(auto q:{operator_hbm::enter,operator_hbm::fan,operator_hbm::zero,operator_hbm::exit}){
++  for(auto fault:{"ok","timeout","wrong_address","wrong_tester","truncated","bad_checksum","negative","pending"}){
++   mode=fault;auto count=writes.size();n=0;
++   bool ok=sendKwpPayload(q,7,b,n,1200);assert(ok==(mode=="ok"||mode=="negative"||mode=="pending"));assert(writes.size()==count+1);
++   const auto &tx=writes.back();assert(tx.size()==11&&tx[0]==0x87&&tx[1]==0xb0&&tx[2]==0xf3&&validChecksum(tx.data(),tx.size()));
++   assert(!memcmp(tx.data()+3,q,7));if(ok){const uint8_t*p=nullptr;size_t pn=0;assert(responsePayload(b,n,p,pn));auto r=optest::classify(q,7,p,pn);assert(r==(mode=="ok"?optest::Reply::Accepted:mode=="negative"?optest::Reply::Rejected:optest::Reply::Rejected));}
++  }
++ }
++ assert(!uartWrites);puts("Production B0/F3 addressed C1/fast init, pin15 compensated TX/RX, exact source frames, checksum/address/tester/service/truncation/no-response/pending/rejection and no retransmission PASS");
++}
++'''
++with tempfile.TemporaryDirectory(prefix='hbm-offline-') as d:
++ p=Path(d);(p/'test.cpp').write_text(pre)
++ subprocess.run(['g++','-std=c++17','-Wall','-Wextra','-Werror','-Wno-misleading-indentation','-I'+str(R),str(p/'test.cpp'),'-o',str(p/'test')],check=True)
++ subprocess.run([str(p/'test')],check=True)
+--- a/tests/operator_tests_view.cjs
++++ b/tests/operator_tests_view.cjs
+@@ -15,12 +15,12 @@
+  return {component,get:sel=>root.querySelector(sel),click,settle,refresh:async()=>{await timers[0]();await settle();},check:sel=>{root.querySelector('.ot-detail').querySelector(sel).checked=true;}};
+ }
+ (async()=>{try{
+- const f=fixture();await f.component.ready;assert.equal((f.get('.ot-list').innerHTML.match(/data-guide=/g)||[]).length,20);assert.equal(writes.length,0);
+- for(const t of catalog.tests){await f.click({guide:t.id});const html=f.get('.ot-detail').innerHTML;for(const title of ['Before you start','Run &amp; observe','Result / what it means'])assert(html.includes(title));if(!t.enabled){assert(!html.includes('data-action="start"'));assert(html.includes('Unavailable'));}await f.click({},'data-back');}assert.equal(writes.length,0);assert.deepEqual((await cmd('status')).writes,[]);
++ const f=fixture();await f.component.ready;assert.equal((f.get('.ot-list').innerHTML.match(/data-guide=/g)||[]).length,catalog.tests.length);assert.equal(writes.length,0);
++ for(const t of catalog.tests){await f.click({guide:t.id});const html=f.get('.ot-detail').innerHTML;for(const title of ['Before you start','Run &amp; observe','Result / what it means'])assert(html.includes(title));if(t.id===55){assert(html.includes('Heater off and cold'));assert(html.includes('data-action="start"'));}if(!t.enabled){assert(!html.includes('data-action="start"'));assert(html.includes('Unavailable'));}await f.click({},'data-back');}assert.equal(writes.length,0);assert.deepEqual((await cmd('status')).writes,[]);
+  await f.click({guide:1});await f.click({action:'start'});assert.equal(writes.length,0);f.check('[data-setup]');await f.click({},'data-back');await f.click({guide:3});await f.click({action:'start'});assert.equal(writes.length,0,'Setup cannot carry to another guide');
+  f.check('[data-setup]');await f.click({action:'start'});await cmd('tick 0');await cmd('tick 1');await f.refresh();assert.match(f.get('.ot-detail').innerHTML,/acknowledged/);assert.match(f.get('.ot-detail').innerHTML,/Not checked/);await f.click({action:'stop'});for(let i=0;i<3;i++)await cmd('tick '+(i+10));await f.refresh();assert.match(f.get('.ot-detail').innerHTML,/stopped/);await f.click({observe:'2'});assert.match(f.get('.ot-detail').innerHTML,/Not observed \(your input\)/);
+  await f.click({},'data-back');await f.click({guide:10});await cmd('mode stop_missing');f.check('[data-setup]');await f.click({action:'start'});await cmd('tick 30');await cmd('tick 31');await f.refresh();await f.click({action:'stop'});await cmd('tick 32');await cmd('tick 33');await f.refresh();assert.match(f.get('.ot-detail').innerHTML,/stop unconfirmed/);assert.match(f.get('.ot-detail').innerHTML,/73 23/);
+  const count=writes.length;await f.click({action:'recover'});assert.equal(writes.length,count);f.check('[data-normal]');await f.click({action:'recover'});assert.match(f.get('.ot-detail').innerHTML,/not a successful Stop reply/);
+  const reload=fixture();await reload.component.ready;assert.equal(writes.length,count+1);assert(!writes.some(x=>x.action==='next'));
+- console.log('Shared Tests DOM contract: 20 guides; no browse/reload commands; per-guide setup; real runner start/cleanup; physical observation and explicit recovery PASS');
++ console.log('Shared Tests DOM contract: full shared catalog including heater fan; no browse/reload commands; per-guide setup; real runner start/cleanup; physical observation and explicit recovery PASS');
+  }finally{child.stdin.end();}})().catch(e=>{console.error(e);child.kill();process.exitCode=1;});
