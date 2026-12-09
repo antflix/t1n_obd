@@ -109,6 +109,9 @@ static lv_obj_t *p4Label(lv_obj_t *parent,const char *text,int x,int y,const lv_
 }
 static void p4SetText(lv_obj_t *label,const char *text) { if(strcmp(lv_label_get_text(label),text)) lv_label_set_text(label,text); }
 static bool p4Fresh(const P4Metric &m,uint32_t now) { return m.valid && (uint32_t)(now-m.updated)<24000; }
+static bool p4Current(const P4Metric &m,uint32_t now) {
+  return p4Fresh(m,now) && (int32_t)(m.updated-p4SessionStarted)>=0;
+}
 static float p4American(int i,float v) {
   if(i==0||i==1||(i>=8&&i<=11)) return v*1.8f+32.0f;
   if(i==3||i==5||i==6) return v*14.5038f;
@@ -272,7 +275,7 @@ static void p4Capture(const P4Snapshot &s,uint32_t now) {
   }
   for(int i=0;i<P4_METRICS;i++) {
     const P4Metric &m=s.metric[i];
-    p4History[p4HistoryCount][i]=(p4Fresh(m,now)&&(int32_t)(m.updated-p4SessionStarted)>=0)?p4American(i,m.value):NAN;
+    p4History[p4HistoryCount][i]=p4Current(m,now)?p4American(i,m.value):NAN;
   }
   p4HistoryElapsed[p4HistoryCount]=now-p4SessionStarted;
   p4HistoryCount++; p4LastSample=now; p4HistoryRevision++;
@@ -314,14 +317,14 @@ static void p4UpdateUi() {
   P4Snapshot s; portENTER_CRITICAL(&p4SnapshotLock); s=p4Snapshot; portEXIT_CRITICAL(&p4SnapshotLock);
   uint32_t now=millis(); char value[48],detail[80]; p4Capture(s,now);p4CsvRefresh();p4ChartDetailRefresh();
   const P4Metric &coolant=s.metric[0];
-  bool hot=s.connected&&p4Fresh(coolant,now)&&(int32_t)(coolant.updated-p4SessionStarted)>=0&&coolant.value>105;
+  bool hot=s.connected&&p4Current(coolant,now)&&coolant.value>105;
   bool critical=hot&&coolant.value>115;
   int status=critical?3:hot?2:s.connected?1:0;
   p4SetText(p4Status,critical?"ENGINE HOT":hot?"COOLANT HIGH":s.connected?"ENGINE ONLINE":"ENGINE OFFLINE");
   static int previousStatus=-1;
   if(previousStatus!=status) { previousStatus=status; uint32_t color=status==1?0x81d4bc:status==2?0xffc15a:0xff9b94; lv_obj_set_style_text_color(p4Status,lv_color_hex(color),0); lv_obj_set_style_bg_color(p4StatusDot,lv_color_hex(color),0); }
   for(int page=0;page<2;page++) for(int slot=0;slot<6;slot++) {
-    int i=page==0?p4Choice[slot]:slot; const P4Metric &m=s.metric[i]; bool fresh=p4Fresh(m,now)&&s.connected&&(int32_t)(m.updated-p4SessionStarted)>=0;
+    int i=page==0?p4Choice[slot]:slot; const P4Metric &m=s.metric[i]; bool fresh=s.connected&&p4Current(m,now);
     p4SetText(p4Titles[page][slot],p4Names[i]);
     if(fresh) p4Format(i,p4American(i,m.value),value,sizeof(value)); else snprintf(value,sizeof(value),"--");
     p4SetText(p4Values[page][slot],value);
@@ -334,8 +337,8 @@ static void p4UpdateUi() {
       if(isfinite(lo)) { char low[24],high[24]; p4Format(i,lo,low,sizeof(low)); p4Format(i,hi,high,sizeof(high)); snprintf(detail,sizeof(detail),"%s - %s",low,high); }
       else snprintf(detail,sizeof(detail),"Collecting history...");
     }
-    else if(i==3&&p4Fresh(s.metric[6],now)) snprintf(detail,sizeof(detail),"Target %.0f psi",p4American(6,s.metric[6].value));
-    else if(i==4&&p4Fresh(s.metric[7],now)) snprintf(detail,sizeof(detail),"Target %.1f psi",p4American(7,s.metric[7].value));
+    else if(i==3&&p4Current(s.metric[6],now)) snprintf(detail,sizeof(detail),"Target %.0f psi",p4American(6,s.metric[6].value));
+    else if(i==4&&p4Current(s.metric[7],now)) snprintf(detail,sizeof(detail),"Target %.1f psi",p4American(7,s.metric[7].value));
     else snprintf(detail,sizeof(detail),"LIVE READING");
     p4SetText(p4Details[page][slot],detail);
     uint32_t color=fresh&&i==0&&m.value>115?0xff6868:fresh&&i==0&&m.value>105?0xffc15a:0xe2efff;
@@ -349,7 +352,10 @@ static void p4UpdateUi() {
   else p4SetText(p4Footer,"Acknowledged alerts stay visible until readings recover");
   bool alarm=false;
   for(uint8_t i=0;i<alerts.count&&i<3;i++)alarm|=alerts.rows[i].active&&!alerts.rows[i].acknowledged;
-  lv_obj_set_style_border_color(p4Nav[3],lv_color_hex(alarm?0xff856f:p4Page==3?0x3eafc9:0x263b4b),0);
+  const lv_color_t alertBorder=lv_color_hex(alarm?0xff856f:p4Page==3?0x3eafc9:0x263b4b);
+  // LVGL invalidates the object even if this style property is set to itself.
+  if(lv_obj_get_style_border_color(p4Nav[3],LV_PART_MAIN).full!=alertBorder.full)
+    lv_obj_set_style_border_color(p4Nav[3],alertBorder,LV_PART_MAIN);
 }
 static bool p4DashboardBegin() {
   p4UiReady=false;p4UiStage=1;

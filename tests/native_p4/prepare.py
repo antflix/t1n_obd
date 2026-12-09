@@ -72,7 +72,8 @@ static lv_color_t pixels[1024*8],*p4Pixels=pixels,frame[1024*600];
 static bool p4BeginBus(){return true;}
 static bool nativeTouch=false;static lv_point_t nativePoint{};
 static void p4TouchRead(lv_indev_drv_t*,lv_indev_data_t *d){d->point=nativePoint;d->state=nativeTouch?LV_INDEV_STATE_PRESSED:LV_INDEV_STATE_RELEASED;}
-static void p4Flush(lv_disp_drv_t *d,const lv_area_t *a,lv_color_t *c){for(int y=a->y1;y<=a->y2;y++)for(int x=a->x1;x<=a->x2;x++)if(x>=0&&x<1024&&y>=0&&y<600)frame[y*1024+x]=*c++;lv_disp_flush_ready(d);}
+static uint64_t fixtureFlushPixels=0;
+static void p4Flush(lv_disp_drv_t *d,const lv_area_t *a,lv_color_t *c){fixtureFlushPixels+=uint64_t(a->x2-a->x1+1)*(a->y2-a->y1+1);for(int y=a->y1;y<=a->y2;y++)for(int x=a->x1;x<=a->x2;x++)if(x>=0&&x<1024&&y>=0&&y<600)frame[y*1024+x]=*c++;lv_disp_flush_ready(d);}
 '''
 main='''
 static void render(const char *path){now+=100;lv_tick_inc(100);lv_refr_now(nullptr);FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\\n1024 600\\n255\\n");for(auto pixel:frame){uint32_t c=lv_color_to32(pixel);unsigned char rgb[]={uint8_t(c>>16),uint8_t(c>>8),uint8_t(c)};fwrite(rgb,1,3,f);}fclose(f);}
@@ -80,6 +81,29 @@ int main(){if(getenv("P4_NATIVE_NO_UI_MEMORY")){assert(!p4DashboardBegin());asse
 assert(p4DashboardBegin());assert(p4UiReady&&p4UiStage==3);
 now+=30;p4DashboardTick();assert(p4DisplayPerf.handler.count==1&&p4DisplayPerf.refresh.count>0);
 assert(p4DisplayPerf.lastRefreshPixels>0);
+{
+  // API snapshots can change generation without a visible disconnected frame.
+  p4Snapshot.connected=true;p4Snapshot.generation=31;
+  p4Snapshot.metric[3]={320,now,true};p4Snapshot.metric[4]={1400,now,true};
+  p4Snapshot.metric[6]={330,now,true};p4Snapshot.metric[7]={1500,now,true};
+  p4UpdateUi();
+  assert(strstr(lv_label_get_text(p4Details[0][3]),"Target"));
+  assert(strstr(lv_label_get_text(p4Details[1][4]),"Target"));
+  ++p4Snapshot.generation;now+=200;
+  p4Snapshot.metric[3].updated=now;p4Snapshot.metric[4].updated=now;
+  p4UpdateUi();
+  assert(!strstr(lv_label_get_text(p4Details[0][3]),"Target"));
+  assert(!strstr(lv_label_get_text(p4Details[1][4]),"Target"));
+  p4Snapshot.metric[6].updated=now;p4Snapshot.metric[7].updated=now;
+  p4UpdateUi();assert(strstr(lv_label_get_text(p4Details[0][3]),"Target"));
+  render("/tmp/p4-test-pressure-targets.ppm");
+  const auto stable=fixtureFlushPixels;
+  p4UpdateUi();lv_refr_now(nullptr);
+  assert(fixtureFlushPixels==stable);
+  p4Snapshot={};p4UpdateUi();
+  puts("LVGL Health: fresh pressure targets, reconnect isolation and zero idle redraw PASS");
+}
+
 
 lv_obj_add_state(p4Nav[2],LV_STATE_PRESSED);
 assert(lv_obj_get_style_outline_width(p4Nav[2],LV_PART_MAIN)==3);
