@@ -1,0 +1,321 @@
+--- a/firmware/t1n_obd/p4_operator_tests.h
++++ b/firmware/t1n_obd/p4_operator_tests.h
+@@ -1,117 +1,133 @@
+ #pragma once
+-// Included after p4Panel/p4Label. All UI objects stay on the LVGL task.
+-static lv_obj_t *p4TestList,*p4TestContent,*p4TestTitle,*p4TestText,*p4TestDetails,*p4TestMore,*p4TestSetup,*p4TestNormal,*p4TestStatus,*p4TestRun,*p4TestStop,*p4TestNext,*p4TestRecover,*p4TestObs[3];
+-static int p4TestSelected=0;static uint32_t p4TestRevision=UINT32_MAX,p4TestOwner=0;
+-static bool p4TestDetailsOpen=false;
++// LVGL-only test presentation. The common runner still owns timing and release.
++static lv_obj_t *p4TestPicker,*p4TestContent,*p4TestText,*p4TestRun,*p4TestNext,*p4TestRetry,
++ *p4TestRecover,*p4TestStatus;
++static int p4TestSelected=0;
++static uint32_t p4TestRevision=UINT32_MAX,p4TestOwner=0;
++static bool p4TestWaiting=false;
++static int p4TestIds[sizeof(OP_GUIDES)/sizeof(OP_GUIDES[0])]{};
++static unsigned p4TestCount=0;
++
+ static void p4TestRefresh();
+-static void p4TestRunGate(bool available){
+- if(available&&lv_obj_has_state(p4TestSetup,LV_STATE_CHECKED))lv_obj_clear_state(p4TestRun,LV_STATE_DISABLED);
+- else lv_obj_add_state(p4TestRun,LV_STATE_DISABLED);
++static void p4TestVisibility(lv_obj_t *o,bool show){
++ if(show)lv_obj_clear_flag(o,LV_OBJ_FLAG_HIDDEN);
++ else lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN);
+ }
+-static void p4TestSetupChanged(lv_event_t *){
+- const auto *g=operatorGuide(p4TestSelected);
+- p4TestRunGate(g&&g->enabled&&!operatorDisplayRead().pending);
++static void p4TestSetEnabled(lv_obj_t *o,bool enabled){
++ if(enabled)lv_obj_clear_state(o,LV_STATE_DISABLED);
++ else lv_obj_add_state(o,LV_STATE_DISABLED);
+ }
+ static void p4TestAction(lv_event_t *event){
+- int action=(int)(intptr_t)lv_event_get_user_data(event);auto v=operatorDisplayRead();
+- bool setup=lv_obj_has_state(p4TestSetup,LV_STATE_CHECKED),normal=lv_obj_has_state(p4TestNormal,LV_STATE_CHECKED);
+- if(action==0&&!setup){p4SetText(p4TestStatus,"Confirm setup first.");return;}
+- if(action==3&&!normal){p4SetText(p4TestStatus,"Check normal physical operation first.");return;}
+- // Stop follows the current owner, even if a Web UI job began after the last refresh.
+- if(action==1&&!v.pending){p4SetText(p4TestStatus,"No test is waiting for Stop.");return;}
+- if(action==0&&v.pending){p4SetText(p4TestStatus,"Stop the active test first.");return;}
+- int observation=action>=10?action-10:0;if(action>=10)action=4;
+- int id=action==1?v.id:p4TestSelected;
+- if(operatorDisplayEnqueue(action,id,v.job,setup||normal,observation)){p4SetText(p4TestStatus,"Request queued. Waiting for scanner…");if(action==0)p4TestOwner=v.job+1;}
+- else p4SetText(p4TestStatus,"A request is pending; wait for its result.");
++ const int action=(int)(intptr_t)lv_event_get_user_data(event);
++ const auto v=operatorDisplayRead();
++ const auto *g=operatorGuide(p4TestSelected);
++ if(p4TestWaiting)return;
++ if(action==0){if(v.pending||!g||!g->enabled||strcmp(g->kind,"Output test"))return;}
++ else if(action==2){if(!v.pending||v.state!=optest::State::Ready||v.id!=p4TestSelected)return;}
++ else if(!v.pending||v.state!=optest::State::StopUnconfirmed)return;
++ // Tapping Start after reading the setup is the operator's confirmation.
++ // Recovery has an explicit, separately labelled physical confirmation.
++ if(operatorDisplayEnqueue(action,action==0?p4TestSelected:v.id,v.job,action==0||action==3)){
++  if(action==0)p4TestOwner=v.job+1;
++  p4TestWaiting=true;
++  for(auto *b:{p4TestRun,p4TestNext,p4TestRetry,p4TestRecover})p4TestSetEnabled(b,false);
++  p4TestSetEnabled(p4TestPicker,false);
++ }else p4SetText(p4TestStatus,"Diagnostics busy. Try again.");
+ }
+-static lv_obj_t *p4TestButton(lv_obj_t *parent,const char *text,int x,int y,int width,int action,uint32_t color){
+- lv_obj_t *b=lv_btn_create(parent);p4PressFeedback(b);lv_obj_set_pos(b,x,y);lv_obj_set_size(b,width,48);lv_obj_set_style_bg_color(b,lv_color_hex(color),0);
+- lv_obj_add_event_cb(b,p4TestAction,LV_EVENT_CLICKED,(void *)(intptr_t)action);lv_obj_t *l=p4Label(b,text,0,0,&lv_font_montserrat_14,0xffffff);lv_obj_center(l);return b;
++static lv_obj_t *p4TestButton(lv_obj_t *parent,const char *text,int x,int width,int action,uint32_t color){
++ auto *b=lv_btn_create(parent);p4PressFeedback(b);lv_obj_set_pos(b,x,282);lv_obj_set_size(b,width,52);
++ lv_obj_set_style_bg_color(b,lv_color_hex(color),0);
++ lv_obj_set_style_bg_color(b,lv_color_hex(0x304353),LV_STATE_DISABLED);
++ lv_obj_add_event_cb(b,p4TestAction,LV_EVENT_CLICKED,(void *)(intptr_t)action);
++ auto *l=p4Label(b,text,0,0,&lv_font_montserrat_20,0xffffff);lv_obj_center(l);return b;
+ }
+-static void p4TestShowGuide(int id){
+- p4TestSelected=id;p4TestDetailsOpen=false;lv_obj_clear_state(p4TestSetup,LV_STATE_CHECKED);lv_obj_clear_state(p4TestNormal,LV_STATE_CHECKED);
+- p4TestRevision=UINT32_MAX;lv_obj_scroll_to_y(p4TestContent,0,LV_ANIM_OFF);
++static void p4TestSelect(lv_event_t *){
++ if(p4TestWaiting||operatorDisplayRead().pending)return;
++ const unsigned option=lv_dropdown_get_selected(p4TestPicker);
++ if(option>=p4TestCount)return;
++ p4TestSelected=p4TestIds[option];
++ p4TestRevision=UINT32_MAX;
++ lv_obj_scroll_to_y(p4TestContent,0,LV_ANIM_OFF);
++ p4TestRefresh();
+ }
+-static void p4TestSelect(lv_event_t *event){
+- auto v=operatorDisplayRead();int id=(int)(intptr_t)lv_event_get_user_data(event);
+- if(v.pending&&v.id!=id){p4SetText(p4TestStatus,"Stop the active test or confirm physical recovery first.");return;}
+- p4TestShowGuide(id);p4TestRefresh();
+-}
+-static void p4TestVisibility(lv_obj_t *o,bool show){if(show)lv_obj_clear_flag(o,LV_OBJ_FLAG_HIDDEN);else lv_obj_add_flag(o,LV_OBJ_FLAG_HIDDEN);}
+ static void p4TestRefresh(){
+- if(!p4TestText)return;auto v=operatorDisplayRead();
+- if(v.pending&&v.id!=p4TestSelected&&operatorGuide(v.id))p4TestShowGuide(v.id);
+- if(p4TestRevision==v.revision)return;p4TestRevision=v.revision;
++ if(!p4TestText)return;
++ const auto v=operatorDisplayRead();
++ if(p4TestRevision==v.revision)return;
++ p4TestRevision=v.revision;
++ p4TestWaiting=false;
++ if(v.pending&&lv_dropdown_is_open(p4TestPicker))lv_dropdown_close(p4TestPicker);
++ if(v.pending&&v.id!=p4TestSelected){
++  for(unsigned i=0;i<p4TestCount;++i)if(p4TestIds[i]==v.id){
++   p4TestSelected=v.id;lv_dropdown_set_selected(p4TestPicker,i);
++   lv_obj_scroll_to_y(p4TestContent,0,LV_ANIM_OFF);break;
++  }
++ }
+  const auto *g=operatorGuide(p4TestSelected);
+- if(!g){p4SetText(p4TestText,"Choose a guide on the left. Browsing sends no diagnostic command.");return;}
+- bool same=v.id==g->id, recovery=same&&v.state==optest::State::StopUnconfirmed;
+- if(v.pending)lv_obj_clear_state(p4TestSetup,LV_STATE_CHECKED);
+- bool showSetup=g->enabled&&!v.pending;
+- bool showObs=same&&!v.active&&!strcmp(g->kind,"Output test");
+- char title[144],summary[940],details[2200],result[530]="Not started. No command sent.";
+- snprintf(title,sizeof(title),"%s  /  %s",g->title,g->module);
+- if(same)snprintf(result,sizeof(result),"%s\nCommand: %s  |  Cleanup: %s\nPhysical observation: %s",
+-  v.message,v.command,v.cleanup,v.observation==1?"Observed (your input)":v.observation==2?"Not observed (your input)":"Not checked");
+- if(!g->enabled)
+-  snprintf(summary,sizeof(summary),"GUIDE ONLY\n%s\n\nSET UP\n%s\n\nEXPECTED\n%s",g->reason,g->setup,g->watch);
+- else if(same&&v.pending)
+-  snprintf(summary,sizeof(summary),"CURRENT TEST\n%s\n\nEXPECTED\n%s",result,g->watch);
+- else if(same&&!lv_obj_has_state(p4TestSetup,LV_STATE_CHECKED))
+-  snprintf(summary,sizeof(summary),"LAST RESULT\n%s\n\nSET UP\n%s\n\nEXPECTED\n%s",result,g->setup,g->watch);
+- else
+-  snprintf(summary,sizeof(summary),"SET UP\n%s\n\nEXPECTED\n%s",g->setup,g->watch);
+- snprintf(details,sizeof(details),"%s%s%sRUN AND STOP\n%s\n%s\n\nWHEN THE TEST ENDS\n%s\n\nSOURCE NOTE\n%s",
+-  same&&!v.pending?"LAST RESULT\n":"",same&&!v.pending?result:"",same&&!v.pending?"\n\n":"",g->run,g->stop,g->implication,g->evidence);
+- if(same&&v.hasSample){size_t n=strlen(details);snprintf(details+n,sizeof(details)-n,"\n\n%s: supply %.2f V; raw selector %u\nActual lamp bit %u; guided command bit %u; + %u / - %u\nBits are readouts, not physical confirmation.",v.fresh?"Fresh":"STALE",v.sample[1]*0.0692,v.sample[0],!!(v.sample[2]&2),!!(v.sample[2]&32),!!(v.sample[2]&4),!!(v.sample[2]&8));}
+- p4SetText(p4TestTitle,title);p4SetText(p4TestText,summary);p4SetText(p4TestDetails,details);
+- lv_obj_update_layout(p4TestContent);
+- int summaryY=lv_obj_get_height(p4TestTitle)+10;
+- lv_obj_set_y(p4TestText,summaryY);
+- int observationY=summaryY+lv_obj_get_height(p4TestText)+12;
+- int detailY=observationY+(showObs?56:0);
+- bool extraAction=same&&(v.state==optest::State::Ready||recovery);
+- lv_obj_set_pos(p4TestMore,extraAction?290:670,247);lv_obj_set_y(p4TestDetails,detailY);
+- p4SetText(lv_obj_get_child(p4TestMore,0),p4TestDetailsOpen?"Hide details":"Steps & details");
+- p4TestVisibility(p4TestMore,true);p4TestVisibility(p4TestDetails,p4TestDetailsOpen);
+- lv_obj_set_pos(p4TestSetup,290,190);lv_obj_set_pos(p4TestNormal,290,190);lv_obj_set_pos(p4TestRecover,670,247);
+- lv_obj_set_height(p4TestContent,showSetup||recovery?182:235);
+- for(int i=0;i<3;i++)lv_obj_set_pos(p4TestObs[i],i*195,observationY);
+- p4TestVisibility(p4TestSetup,showSetup);
+- p4TestVisibility(p4TestRun,showSetup);p4TestRunGate(showSetup);
+- p4SetText(lv_obj_get_child(p4TestStop,0),g->id==29?"Stop read / Back":"STOP TEST");
+- p4TestVisibility(p4TestStop,same&&v.pending);
+- p4SetText(lv_obj_get_child(p4TestNext,0),g->id==28?"Turn lamps ON":"Second LCD pattern");
+- p4TestVisibility(p4TestNext,same&&v.state==optest::State::Ready);
+- p4TestVisibility(p4TestNormal,same&&v.state==optest::State::StopUnconfirmed);
+- p4TestVisibility(p4TestRecover,same&&v.state==optest::State::StopUnconfirmed);
+- for(auto b:p4TestObs)p4TestVisibility(b,same&&!v.active&&!strcmp(g->kind,"Output test"));
+- p4SetText(p4TestStatus,same?v.message:g->enabled?"Complete setup, then Run Test.":"Guide available; command route unavailable.");
+-}
+-static void p4TestToggleDetails(lv_event_t *){
+- p4TestDetailsOpen=!p4TestDetailsOpen;p4TestRevision=UINT32_MAX;p4TestRefresh();
+- lv_obj_scroll_to_view(p4TestDetailsOpen?p4TestDetails:p4TestText,LV_ANIM_OFF);
++ const bool recovery=v.pending&&v.state==optest::State::StopUnconfirmed;
++ const bool ready=v.pending&&v.id==p4TestSelected&&v.state==optest::State::Ready;
++ const bool runnable=g&&g->enabled&&!strcmp(g->kind,"Output test");
++ char summary[900];
++ if(recovery)snprintf(summary,sizeof(summary),"OUTPUT RECOVERY\n\nReturn the output to normal before starting another test. Retry release, or confirm only after checking the output has returned to normal.");
++ else if(ready)snprintf(summary,sizeof(summary),"%s\n\n%s",
++   v.id==28?"Watch both rear lamps, then tap Turn Lamps On.":"Check the first LCD pattern, then tap Next Pattern.",v.id==28?g->watch:"Look for missing or stuck segments.");
++ else if(runnable)snprintf(summary,sizeof(summary),"WHAT TO EXPECT\n%s\n\nSETUP\n%s\nWhen ready, tap Start Test.",g->id==12?"Watch for two LCD patterns. Look for missing or stuck segments.":g->watch,g->setup);
++ else snprintf(summary,sizeof(summary),"No output tests are available.");
++ p4SetText(p4TestText,summary);
++ p4TestSetEnabled(p4TestPicker,p4TestCount&&!v.pending);
++ p4TestVisibility(p4TestRun,!recovery&&!ready);
++ p4TestSetEnabled(p4TestRun,runnable&&!v.pending);
++ p4SetText(lv_obj_get_child(p4TestRun,0),v.pending?"Test in progress…":"Start Test");
++ p4TestVisibility(p4TestNext,ready);p4TestSetEnabled(p4TestNext,ready);
++ p4SetText(lv_obj_get_child(p4TestNext,0),v.id==28?"Turn Lamps On":"Next Pattern");
++ p4TestVisibility(p4TestRetry,recovery);p4TestSetEnabled(p4TestRetry,recovery);
++ p4TestVisibility(p4TestRecover,recovery);p4TestSetEnabled(p4TestRecover,recovery);
++ p4SetText(p4TestStatus,v.id==p4TestSelected&&v.state==optest::State::NoResponse?"No reply from the controller.":
++  v.id==p4TestSelected&&v.state==optest::State::Failed?"Could not run the test. Check setup and try again.":"");
+ }
+ static void p4TestBuild(lv_obj_t *parent){
+- p4TestList=lv_obj_create(parent);lv_obj_set_pos(p4TestList,0,0);lv_obj_set_size(p4TestList,278,342);lv_obj_set_style_pad_all(p4TestList,4,0);lv_obj_set_style_bg_color(p4TestList,lv_color_hex(0x101f2d),0);lv_obj_set_scroll_dir(p4TestList,LV_DIR_VER);lv_obj_set_style_border_color(p4TestList,lv_color_hex(0x344c61),0);
+- int row=0;for(const auto &g:OP_GUIDES){lv_obj_t *b=lv_btn_create(p4TestList);p4PressFeedback(b);lv_obj_set_pos(b,0,row++*77);lv_obj_set_size(b,248,70);lv_obj_set_style_bg_color(b,lv_color_hex(0x20384b),0);lv_obj_add_event_cb(b,p4TestSelect,LV_EVENT_CLICKED,(void *)(intptr_t)g.id);char text[100];snprintf(text,sizeof(text),"%d  %s\n%s%s",g.id,g.title,g.module,g.enabled?"":" / guide only");lv_obj_t *l=p4Label(b,text,0,0,&lv_font_montserrat_14,0xf1f6fb);lv_obj_set_width(l,226);lv_obj_center(l);}
+- p4TestContent=lv_obj_create(parent);lv_obj_set_pos(p4TestContent,290,0);lv_obj_set_size(p4TestContent,680,235);lv_obj_set_style_bg_color(p4TestContent,lv_color_hex(0x101f2d),0);lv_obj_set_style_pad_all(p4TestContent,12,0);lv_obj_set_scroll_dir(p4TestContent,LV_DIR_VER);lv_obj_set_style_border_color(p4TestContent,lv_color_hex(0x344c61),0);
+- p4TestTitle=p4Label(p4TestContent,"Choose a test",0,0,&lv_font_montserrat_20,0xf1f6fb);lv_obj_set_width(p4TestTitle,625);
+- p4TestText=p4Label(p4TestContent,"Browse guides on the left. Browsing sends no diagnostic command.",0,32,&lv_font_montserrat_14,0xe4eef7);lv_obj_set_width(p4TestText,625);
+- p4TestDetails=p4Label(p4TestContent,"",0,68,&lv_font_montserrat_14,0xb6ccdd);lv_obj_set_width(p4TestDetails,625);
+- p4TestMore=lv_btn_create(parent);p4PressFeedback(p4TestMore);lv_obj_set_size(p4TestMore,185,48);lv_obj_set_style_bg_color(p4TestMore,lv_color_hex(0x234253),0);
+- lv_obj_add_event_cb(p4TestMore,p4TestToggleDetails,LV_EVENT_CLICKED,nullptr);
+- lv_obj_t *more=p4Label(p4TestMore,"Steps & details",0,0,&lv_font_montserrat_14,0xffffff);lv_obj_center(more);
+- p4TestVisibility(p4TestMore,false);p4TestVisibility(p4TestDetails,false);
+- p4TestSetup=lv_checkbox_create(parent);lv_checkbox_set_text(p4TestSetup,"Setup complete; fitted equipment matches");lv_obj_set_style_text_font(p4TestSetup,&lv_font_montserrat_14,0);lv_obj_set_size(p4TestSetup,620,48);lv_obj_set_style_text_color(p4TestSetup,lv_color_hex(0xe4eef7),0);
+- p4TestNormal=lv_checkbox_create(parent);lv_checkbox_set_text(p4TestNormal,"I checked: output is normal / needles returned");lv_obj_set_style_text_font(p4TestNormal,&lv_font_montserrat_14,0);lv_obj_set_size(p4TestNormal,665,48);lv_obj_set_style_text_color(p4TestNormal,lv_color_hex(0xe4eef7),0);
+- p4TestRecover=p4TestButton(parent,"Physical recovery & resume",670,247,290,3,0x735025);
+- const char *obs[]={"Not checked","Observed: YES","Observed: NO"};for(int i=0;i<3;i++)p4TestObs[i]=p4TestButton(p4TestContent,obs[i],0,0,185,10+i,0x234253);
+- p4TestRun=p4TestButton(parent,"Run Test",290,247,180,0,0x17617a);p4TestStop=p4TestButton(parent,"STOP TEST",480,247,180,1,0xaa303a);p4TestNext=p4TestButton(parent,"Next: ON / pattern 2",670,247,290,2,0x17617a);
+- lv_obj_set_style_bg_color(p4TestRun,lv_color_hex(0x354755),LV_STATE_DISABLED);
+- lv_obj_add_event_cb(p4TestSetup,p4TestSetupChanged,LV_EVENT_VALUE_CHANGED,nullptr);
+- p4TestRunGate(false);
+- p4TestStatus=p4Label(parent,"Choose a guide. Stop stays visible while a test owns diagnostics.",294,305,&lv_font_montserrat_14,0xb6ccdd);lv_obj_set_width(p4TestStatus,655);lv_label_set_long_mode(p4TestStatus,LV_LABEL_LONG_DOT);
+- p4TestVisibility(p4TestSetup,false);p4TestVisibility(p4TestNormal,false);p4TestVisibility(p4TestRecover,false);p4TestVisibility(p4TestRun,false);p4TestVisibility(p4TestStop,false);p4TestVisibility(p4TestNext,false);for(auto b:p4TestObs)p4TestVisibility(b,false);
++ p4TestPicker=lv_dropdown_create(parent);p4PressFeedback(p4TestPicker);
++ lv_obj_set_pos(p4TestPicker,12,8);lv_obj_set_size(p4TestPicker,952,52);
++ lv_obj_set_style_bg_color(p4TestPicker,lv_color_hex(0x20384b),0);
++ lv_obj_set_style_text_color(p4TestPicker,lv_color_hex(0xf1f6fb),0);
++ lv_obj_set_style_text_font(p4TestPicker,&lv_font_montserrat_20,0);
++ lv_obj_set_style_border_color(p4TestPicker,lv_color_hex(0x344c61),0);
++ lv_obj_set_style_pad_ver(p4TestPicker,12,0);
++ lv_dropdown_clear_options(p4TestPicker);
++ p4TestCount=0;
++ for(const auto &g:OP_GUIDES){
++  if(!g.enabled||strcmp(g.kind,"Output test"))continue;
++  char option[120];snprintf(option,sizeof(option),"%s  /  %s",g.title,g.module);
++  lv_dropdown_add_option(p4TestPicker,option,LV_DROPDOWN_POS_LAST);
++  p4TestIds[p4TestCount++]=g.id;
++ }
++ if(!p4TestCount)lv_dropdown_set_options_static(p4TestPicker,"No output tests");
++ else p4TestSelected=p4TestIds[0];
++ auto *list=lv_dropdown_get_list(p4TestPicker);
++ lv_obj_set_style_max_height(list,310,0);
++ lv_obj_set_style_bg_color(list,lv_color_hex(0x101f2d),0);
++ lv_obj_set_style_text_color(list,lv_color_hex(0xf1f6fb),0);
++ lv_obj_set_style_text_font(list,&lv_font_montserrat_20,0);
++ lv_obj_set_style_border_color(list,lv_color_hex(0x344c61),0);
++ lv_obj_set_style_bg_color(list,lv_color_hex(0x17617a),LV_PART_SELECTED|LV_STATE_CHECKED);
++ lv_obj_set_style_text_line_space(list,19,0);
++ lv_obj_add_event_cb(p4TestPicker,p4TestSelect,LV_EVENT_VALUE_CHANGED,nullptr);
++ p4TestContent=p4Panel(parent,12,70,952,202,0x101f2d);
++ lv_obj_set_style_pad_all(p4TestContent,14,0);
++ lv_obj_set_scroll_dir(p4TestContent,LV_DIR_VER);
++ p4TestText=p4Label(p4TestContent,"",0,0,&lv_font_montserrat_20,0xe4eef7);
++ lv_obj_set_width(p4TestText,912);
++ lv_obj_set_style_text_line_space(p4TestText,3,0);
++ p4TestRun=p4TestButton(parent,"Start Test",12,268,0,0x17617a);
++ p4TestNext=p4TestButton(parent,"Next Pattern",12,268,2,0x17617a);
++ p4TestRetry=p4TestButton(parent,"Retry Release",12,268,1,0x925328);
++ p4TestRecover=p4TestButton(parent,"I Verified Normal Operation",296,370,3,0x375365);
++ p4TestStatus=p4Label(parent,"",296,292,&lv_font_montserrat_14,0xd6ac71);lv_obj_set_width(p4TestStatus,650);
++ p4TestRevision=UINT32_MAX;p4TestRefresh();
+ }
+-static void p4TestLeave(){auto v=operatorDisplayRead();if(p4TestOwner&&v.job==p4TestOwner&&v.active)operatorDisplayEnqueue(5,v.id,v.job,false);p4TestOwner=0;}
++static void p4TestLeave(){
++ if(p4TestPicker)lv_dropdown_close(p4TestPicker);
++ const auto v=operatorDisplayRead();
++ if(p4TestOwner&&v.job==p4TestOwner&&v.active)operatorDisplayEnqueue(5,v.id,v.job,false);
++ p4TestOwner=0;
++}
+--- a/firmware/t1n_obd/p4_lvgl_dashboard.h
++++ b/firmware/t1n_obd/p4_lvgl_dashboard.h
+@@ -300,7 +300,7 @@
+   if(p4ChartsMode&&p4DrawnRevision!=p4HistoryRevision) { for(int slot=0;slot<6;slot++) p4DrawHistory(slot,p4Choice[slot]); p4DrawnRevision=p4HistoryRevision; }
+   if(p4Page==0)p4SetText(p4Footer,p4ChartsMode?"Session charts  |  Tap a tile to change":"Tap a tile to change its measurement");
+   else if(p4Page==1)p4SetText(p4Footer,"Current engine measurements");
+-  else if(p4Page==2)p4SetText(p4Footer,"Confirm setup before Run");
++  else if(p4Page==2)p4SetText(p4Footer,"Select an output test and follow the setup");
+   else p4SetText(p4Footer,"Acknowledged alerts stay visible until readings recover");
+   bool alarm=false;
+   for(uint8_t i=0;i<alerts.count&&i<3;i++)alarm|=alerts.rows[i].active&&!alerts.rows[i].acknowledged;
+--- a/tests/native_p4/prepare.py
++++ b/tests/native_p4/prepare.py
+@@ -53,22 +53,43 @@
+ lv_obj_add_state(p4Nav[2],LV_STATE_DISABLED);
+ assert(lv_obj_get_style_outline_opa(p4Nav[2],LV_PART_MAIN)==LV_OPA_TRANSP);
+ lv_obj_clear_state(p4Nav[2], LV_STATE_PRESSED|LV_STATE_DISABLED);assert(t1n_lvgl_pool_location()==(getenv("P4_NATIVE_NO_PSRAM")?2:1));lv_event_send(p4Nav[2],LV_EVENT_CLICKED,nullptr);render("/tmp/p4-test-catalog.ppm");
+-for(const auto &g:OP_GUIDES){p4TestSelected=g.id;p4TestRevision=UINT32_MAX;p4TestRefresh();lv_obj_update_layout(p4TestContent);assert(lv_obj_get_width(p4TestText)<lv_obj_get_width(p4TestContent));assert(!queued);}
+-p4TestSelected=1;p4TestRevision=UINT32_MAX;p4TestRefresh();p4UpdateUi();render("/tmp/p4-test-blower-ready.ppm");
+-p4TestSelected=10;p4TestRevision=UINT32_MAX;p4TestRefresh();
+-assert(lv_obj_has_state(p4TestRun,LV_STATE_DISABLED));
+-lv_event_send(p4TestRun,LV_EVENT_CLICKED,nullptr);assert(!queued);
+-lv_obj_add_state(p4TestSetup,LV_STATE_CHECKED);lv_event_send(p4TestSetup,LV_EVENT_VALUE_CHANGED,nullptr);
++unsigned option=0,needle=0,lcd=0;
++for(const auto &g:OP_GUIDES){
++ if(!g.enabled||strcmp(g.kind,"Output test"))continue;
++ assert(p4TestIds[option]==g.id);
++ if(g.id==10)needle=option;
++ if(g.id==12)lcd=option;
++ lv_dropdown_set_selected(p4TestPicker,option++);
++ lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
++ assert(p4TestSelected==g.id&&!queued);
++ lv_obj_update_layout(p4TestContent);
++ assert(lv_obj_get_width(p4TestText)<lv_obj_get_width(p4TestContent));
++ assert(strstr(lv_label_get_text(p4TestText),"WHAT TO EXPECT"));
++ assert(!strstr(lv_label_get_text(p4TestText),"Stop"));
++}
++assert(p4TestCount==option&&lv_dropdown_get_option_cnt(p4TestPicker)==option);
++lv_dropdown_set_selected(p4TestPicker,0);lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
++lv_dropdown_open(p4TestPicker);render("/tmp/p4-test-picker.ppm");lv_dropdown_close(p4TestPicker);
++p4UpdateUi();render("/tmp/p4-test-blower-ready.ppm");
++lv_dropdown_set_selected(p4TestPicker,needle);lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
+ assert(!lv_obj_has_state(p4TestRun,LV_STATE_DISABLED));
+-lv_event_send(p4TestRun,LV_EVENT_CLICKED,nullptr);assert(queued==1&&lastAction==0);
+-view.id=10;view.pending=true;view.state=optest::State::StopUnconfirmed;view.revision++;snprintf(view.message,sizeof(view.message),"Stop is unconfirmed. Retry Stop or confirm needles returned.");snprintf(view.command,sizeof(view.command),"acknowledged");snprintf(view.cleanup,sizeof(view.cleanup),"no response");p4TestRevision=UINT32_MAX;p4TestRefresh();assert(!lv_obj_has_flag(p4TestStop,LV_OBJ_FLAG_HIDDEN));assert(lv_obj_has_flag(p4TestRun,LV_OBJ_FLAG_HIDDEN));assert(!lv_obj_has_flag(p4TestRecover,LV_OBJ_FLAG_HIDDEN));
+-lv_event_send(p4TestRecover,LV_EVENT_CLICKED,nullptr);assert(queued==1);lv_obj_add_state(p4TestNormal,LV_STATE_CHECKED);lv_event_send(p4TestRecover,LV_EVENT_CLICKED,nullptr);assert(queued==2&&lastAction==3);lv_obj_clear_state(p4TestNormal,LV_STATE_CHECKED);
+-render("/tmp/p4-test-pointer.ppm");lv_obj_scroll_to_view(p4TestNormal,LV_ANIM_OFF);render("/tmp/p4-test-recovery.ppm");
+-p4TestSelected=11;view.id=10;view.job=63;view.pending=true;view.revision++;
+-p4TestRefresh();assert(p4TestSelected==10);
+-const int beforeStop=queued;
+-lv_event_send(p4TestStop,LV_EVENT_CLICKED,nullptr);
+-assert(queued==beforeStop+1&&lastAction==1&&lastId==10&&lastJob==63);
++lv_event_send(p4TestRun,LV_EVENT_CLICKED,nullptr);
++lv_event_send(p4TestRun,LV_EVENT_CLICKED,nullptr);assert(queued==1&&lastAction==0&&lastId==10);
++view.id=10;view.pending=true;view.active=true;view.state=optest::State::Running;view.revision++;
++p4TestRefresh();assert(lv_obj_has_state(p4TestRun,LV_STATE_DISABLED));assert(lv_obj_has_flag(p4TestRetry,LV_OBJ_FLAG_HIDDEN));render("/tmp/p4-test-pointer.ppm");
++view.state=optest::State::StopUnconfirmed;view.active=false;view.revision++;
++p4TestRefresh();assert(lv_obj_has_flag(p4TestRun,LV_OBJ_FLAG_HIDDEN));assert(!lv_obj_has_flag(p4TestRecover,LV_OBJ_FLAG_HIDDEN));
++render("/tmp/p4-test-recovery.ppm");
++lv_event_send(p4TestRecover,LV_EVENT_CLICKED,nullptr);assert(queued==2&&lastAction==3&&lastId==10);
++view.job=63;view.revision++;p4TestRefresh();
++lv_event_send(p4TestRetry,LV_EVENT_CLICKED,nullptr);
++assert(queued==3&&lastAction==1&&lastId==10&&lastJob==63);
++view.pending=false;view.state=optest::State::Recovered;view.revision++;p4TestRefresh();
++lv_dropdown_set_selected(p4TestPicker,lcd);lv_event_send(p4TestPicker,LV_EVENT_VALUE_CHANGED,nullptr);
++view.id=12;view.pending=true;view.state=optest::State::Ready;view.revision++;p4TestRefresh();
++assert(!lv_obj_has_flag(p4TestNext,LV_OBJ_FLAG_HIDDEN));
++lv_event_send(p4TestNext,LV_EVENT_CLICKED,nullptr);
++assert(queued==4&&lastAction==2&&lastId==12&&lastJob==63);
+ p4AlertsShared.count=3;
+ P4AlertRow &alert=p4AlertsShared.rows[0];
+ alert.id="coolant";alert.label="Coolant temperature";alert.unit="C";alert.action="Stop safely and let the engine cool.";
+@@ -108,7 +129,7 @@
+ lv_mem_monitor(&sm);assert(sm.free_size+1000>=soundFree);
+ puts("LVGL native: sound entry, full-scale controls, simulated failure recovery, and critical visual alert unchanged PASS");
+
+-lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %zu guides, no browse commands, Stop/recovery visibility PASS; arena %zu / %zu bytes (max %zu)\\n",sizeof(OP_GUIDES)/sizeof(OP_GUIDES[0]),memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);
++lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %u runnable output options, no browse commands, one-shot and recovery UI PASS; arena %zu / %zu bytes (max %zu)\\n",p4TestCount,memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);
+ size_t before=memory.free_size;for(int round=0;round<50;round++)for(const auto &g:OP_GUIDES){p4TestSelected=g.id;p4TestRevision=UINT32_MAX;p4TestRefresh();}lv_mem_monitor(&memory);assert(memory.free_size+5000>before);return 0;}
+ '''
+ output=Path(os.environ.get('P4_NATIVE_WORK_DIR','/tmp')).resolve()

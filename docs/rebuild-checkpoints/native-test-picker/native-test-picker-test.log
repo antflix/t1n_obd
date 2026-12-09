@@ -1,0 +1,7 @@
+LVGL native: sound entry, full-scale controls, simulated failure recovery, and critical visual alert unchanged PASS
+LVGL native: 11 runnable output options, no browse commands, one-shot and recovery UI PASS; arena 55256 / 131072 bytes (max 27129)
+LVGL native: sound entry, full-scale controls, simulated failure recovery, and critical visual alert unchanged PASS
+LVGL native: 11 runnable output options, no browse commands, one-shot and recovery UI PASS; arena 55256 / 131072 bytes (max 27129)
+Dashboard memory unavailable; scanner remains online
+Dashboard memory exhaustion: no lv_init or crash PASS
+Software framebuffer screenshots saved; no physical-display verification implied.
