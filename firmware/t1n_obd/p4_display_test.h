@@ -98,6 +98,30 @@ static void rectangle(uint16_t x0,uint16_t y0,uint16_t x1,uint16_t y1,uint16_t c
   uint32_t start=millis(); while((regRead(0x76)&0x80) && millis()-start<500) delay(1);
 }
 
+static volatile uint32_t touchStartAttempts=0;
+static uint32_t touchLastAttemptMs=0;
+// Reset the GSL1680 and load its panel firmware. Wire must already be started.
+static bool p4TouchStart() {
+  touchStartAttempts++; touchLastAttemptMs=millis();
+  digitalWrite(TOUCH_RESET,LOW); delay(20); digitalWrite(TOUCH_RESET,HIGH); delay(50);
+  Wire.beginTransmission(0x40);
+  touchProbeResult=Wire.endTransmission();
+  const bool present=touchProbeResult==0;
+  Serial.printf("GSL1680 I2C address 0x40: %s (attempt %lu)\n",present?"ACK":"no response",(unsigned long)touchStartAttempts);
+  if(!present) return false;
+  touchTestStage=3;
+  touchReady=touch.begin(GSL_PANEL_FIRMWARE,sizeof(GSL_PANEL_FIRMWARE)/sizeof(GSL_PANEL_FIRMWARE[0]));
+  if(touchReady) touchTestStage=4;
+  Serial.printf("GSL1680 panel firmware: %s (stage %d, I2C %d)\n",touchReady?"running":"failed",touch.failureStage,touch.lastI2cError);
+  return touchReady;
+}
+// Called from the display task: keep retrying a failed touch start, slowly,
+// because each attempt blocks the UI for the length of the upload.
+static void p4TouchRetryTick() {
+  if(touchReady||touchTestStage<2||millis()-touchLastAttemptMs<10000)return;
+  p4TouchStart();
+}
+
 static void p4DisplayTestBegin() {
   lcdReady=lcdBegin();
   if(lcdReady) {
@@ -109,20 +133,12 @@ static void p4DisplayTestBegin() {
   pinMode(TOUCH_INT,INPUT);
 #endif
   pinMode(TOUCH_RESET,OUTPUT);
-  digitalWrite(TOUCH_RESET,LOW); delay(20); digitalWrite(TOUCH_RESET,HIGH); delay(50);
   touchTestStage=1;
   if(Wire.begin(TOUCH_SDA,TOUCH_SCL,50000)) {
     touchTestStage=2;
-    Wire.beginTransmission(0x40);
-    touchProbeResult=Wire.endTransmission();
-    bool present=touchProbeResult==0;
-    Serial.printf("GSL1680 I2C address 0x40: %s\n",present?"ACK":"no response");
-    if(present) {
-      touchTestStage=3;
-      touchReady=touch.begin(GSL_PANEL_FIRMWARE,sizeof(GSL_PANEL_FIRMWARE)/sizeof(GSL_PANEL_FIRMWARE[0]));
-      if(touchReady) touchTestStage=4;
-      Serial.printf("GSL1680 panel firmware: %s\n",touchReady?"running":"failed");
-    }
+    // The panel firmware upload (about 1,800 I2C writes) has been seen to fail
+    // part-way on some boots; retry here, then from the display task.
+    for(int i=0;i<3&&!touchReady;i++)p4TouchStart();
   } else Serial.println("Touch I2C failed to start");
 }
 

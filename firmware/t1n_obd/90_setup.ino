@@ -11,7 +11,7 @@ static void p4DisplayTestTask(void *) {
   p4DisplayTestBegin();
   if (!lcdReady) { vTaskDelete(nullptr); return; }
   if (!p4DashboardBegin()) { vTaskDelete(nullptr); return; }
-  for (;;) { p4DashboardTick(); vTaskDelay(pdMS_TO_TICKS(20)); }
+  for (;;) { p4TouchRetryTick(); p4DashboardTick(); vTaskDelay(pdMS_TO_TICKS(20)); }
 }
 #endif
 uint32_t lastDtcScanMs=0,lastWifiRetryMs=0;
@@ -307,7 +307,7 @@ web.on("/advanced",HTTP_GET,[]{if(sdServePage("/www/advanced.html"))return;web.s
 web.on("/update",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store, no-cache, must-revalidate");web.sendHeader("Pragma","no-cache");web.send(200,"text/html; charset=utf-8",updatePage());});
 web.on("/api/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",moduleStatusJson());});
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-web.on("/api/display/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",String("{\"uiLayout\":\"handheld-1\",\"stage\":")+lcdTestStage+",\"initialStatus\":"+lcdInitialStatus+",\"registerCheck\":"+lcdRegisterCheck+",\"touchStage\":"+touchTestStage+",\"touchProbeResult\":"+touchProbeResult+",\"touchFailure\":"+touch.failureStage+",\"touchI2cError\":"+touch.lastI2cError+",\"touchSignature\":"+touch.readyValue+",\"touchReady\":"+(touchReady?"true":"false")+",\"touchReads\":"+p4TouchStats.reads+",\"touchReadFailures\":"+p4TouchStats.failures+",\"touchContacts\":"+p4TouchStats.contacts+",\"touchPresses\":"+p4TouchStats.presses+",\"touchOffPanel\":"+p4TouchStats.offPanel+",\"touchLastX\":"+p4TouchStats.lastX+",\"touchLastY\":"+p4TouchStats.lastY+",\"touchLastCount\":"+p4TouchStats.lastCount+",\"touchLastAgoMs\":"+(p4TouchStats.lastAt?String(millis()-p4TouchStats.lastAt):String("null"))+",\"uiStage\":"+p4UiStage+",\"uiReady\":"+(p4UiReady?"true":"false")+",\"uiMemory\":\""+(t1n_lvgl_pool_location()==1?"psram":t1n_lvgl_pool_location()==2?"internal":"unallocated")+"\",\"psramBytes\":"+ESP.getPsramSize()+",\"psramFree\":"+ESP.getFreePsram()+"}");});
+web.on("/api/display/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",String("{\"uiLayout\":\"handheld-1\",\"stage\":")+lcdTestStage+",\"initialStatus\":"+lcdInitialStatus+",\"registerCheck\":"+lcdRegisterCheck+",\"touchStage\":"+touchTestStage+",\"touchProbeResult\":"+touchProbeResult+",\"touchFailure\":"+touch.failureStage+",\"touchI2cError\":"+touch.lastI2cError+",\"touchSignature\":"+touch.readyValue+",\"touchReady\":"+(touchReady?"true":"false")+",\"touchStartAttempts\":"+touchStartAttempts+",\"touchReads\":"+p4TouchStats.reads+",\"touchReadFailures\":"+p4TouchStats.failures+",\"touchContacts\":"+p4TouchStats.contacts+",\"touchPresses\":"+p4TouchStats.presses+",\"touchOffPanel\":"+p4TouchStats.offPanel+",\"touchLastX\":"+p4TouchStats.lastX+",\"touchLastY\":"+p4TouchStats.lastY+",\"touchLastCount\":"+p4TouchStats.lastCount+",\"touchLastAgoMs\":"+(p4TouchStats.lastAt?String(millis()-p4TouchStats.lastAt):String("null"))+",\"uiStage\":"+p4UiStage+",\"uiReady\":"+(p4UiReady?"true":"false")+",\"uiMemory\":\""+(t1n_lvgl_pool_location()==1?"psram":t1n_lvgl_pool_location()==2?"internal":"unallocated")+"\",\"psramBytes\":"+ESP.getPsramSize()+",\"psramFree\":"+ESP.getFreePsram()+"}");});
 #endif
 web.on("/api/sensors",HTTP_GET,[]{sensorsSend();});
 web.on("/api/history/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",historyStatusJson());});
