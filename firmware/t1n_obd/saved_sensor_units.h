@@ -36,6 +36,7 @@ static const SavedSensorUnit savedSensorUnits[]={
   {0,"boostDuty","%"},
   {0,"drvCurrent","mA"},
   {0,"fuelQty","mm³/stroke"},
+  {0,"fuelRate","L/h"},
   {0,"idleTarget","rpm"},
   {0,"diagIdleTarget","rpm"},
   {0,"speedTarget","km/h"},

@@ -4,6 +4,7 @@
 // never bridges a gap longer than MaxGapMs, so dropouts are not guessed.
 #include <cmath>
 #include <stdint.h>
+#include "fuel_economy.h"
 
 struct P4Trip {
   static constexpr int Metrics=18;
@@ -15,9 +16,14 @@ struct P4Trip {
   bool seen[Metrics]{};
   uint32_t lastSpeedAt=0;
   float lastSpeed=NAN;
+  // Fuel economy: fresh speed and estimated fuel flow, sampled once a second.
+  // Both pause together on a dropout, so the average is a true ratio of
+  // distance to fuel over the time both were known.
+  static constexpr uint32_t FuelStepMs=1000,FuelMaxGapMs=2500;
+  fuel_economy::Trip economy;
 
   void reset(uint32_t now) {
-    meters=0;movingMs=0;startedAt=now;lastSpeedAt=0;lastSpeed=NAN;
+    meters=0;movingMs=0;startedAt=now;lastSpeedAt=0;lastSpeed=NAN;economy.reset();
     for(int i=0;i<Metrics;i++){seen[i]=false;high[i]=-INFINITY;low[i]=INFINITY;}
   }
   // value is in displayed units; non-finite values are ignored.
@@ -39,6 +45,13 @@ struct P4Trip {
     }
     lastSpeedAt=at;lastSpeed=kmh;
   }
+  // One economy step. fresh=false when speed, flow or RPM is not current.
+  void fuel(uint32_t now,bool fresh,float kmh,float litersPerHour,bool running) {
+    if(!fresh){economy.gap();return;}
+    economy.addFlow({now,kmh,litersPerHour,running},FuelMaxGapMs);
+  }
+  fuel_economy::Instant instant(uint32_t now) const {return economy.instant(now,FuelMaxGapMs);}
+  double gallons() const {return economy.liters()/fuel_economy::litersPerUsGallon;}
   // Call when speed is not fresh so the next sample starts a new segment.
   void gap() {lastSpeedAt=0;lastSpeed=NAN;}
   double miles() const {return meters/1609.344;}

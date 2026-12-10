@@ -35,8 +35,14 @@ static void p4TraceTick(uint32_t now) {
       memset(p4TraceSeen,0,sizeof(p4TraceSeen));
       p4TraceGeneration=s.generation;p4TraceAdmitted=s.admittedAt;p4TraceSession=true;p4TraceRevision++;
     }
+    // The idle target is the ECU's goal only while idling; it stays at the
+    // warm-idle value (~680 rpm) when driving. Break its line unless stopped.
+    const P4Metric &speed=s.metric[17];
+    const bool stopped=speed.valid&&uint32_t(now-speed.updated)<10000&&speed.value<2.0f;
+    if(!stopped&&p4Trace[P4_IDLE_TARGET].addBreak(now-s.admittedAt))p4TraceRevision++;
     for(int c=0;c<P4_CHANNELS;c++){
       const P4Metric &m=s.metric[c];
+      if(c==P4_IDLE_TARGET&&!stopped)continue;
       if(!m.valid||m.updated==p4TraceSeen[c]||int32_t(m.updated-s.admittedAt)<0)continue;
       p4TraceSeen[c]=m.updated;
       if(p4Trace[c].add(m.updated-s.admittedAt,m.value))p4TraceRevision++;
@@ -50,7 +56,7 @@ static void p4TraceTick(uint32_t now) {
 static int p4ChartActualOf(int m) { return m==6?3:m==7?4:m; }
 static int p4ChartTargetOf(int m) { return m==3?6:m==4?7:m==16?P4_IDLE_TARGET:-1; }
 static const char *p4ChartTargetName(int c) { return c==P4_IDLE_TARGET?"Idle target":c==6?"Rail target":"Boost target"; }
-static constexpr uint8_t P4_CHANNEL_GROUP[P4_CHANNELS]={0x10,0x12,0x13,0x12,0x12,0x13,0x30,0x30,0x10,0x12,0x12,0x13,0x10,0x18,0x18,0x28,0x10,0x10,0x30};
+static constexpr uint8_t P4_CHANNEL_GROUP[P4_CHANNELS]={0x10,0x12,0x13,0x12,0x12,0x13,0x30,0x30,0x10,0x12,0x12,0x13,0x10,0x18,0x18,0x28,0x10,0x10,0x30,0x28};
 static constexpr uint32_t P4_CHART_WINDOWS[]={60000,300000,900000,0};  // 0 = whole session
 static constexpr const char *P4_CHART_WINDOW_NAMES[]={"1 min","5 min","15 min","All"};
 static constexpr int P4_CHART_WINDOW_COUNT=4, P4_CHART_W=900, P4_CHART_H=292;
@@ -121,7 +127,9 @@ static void p4ChartReadout() {
   p4Format(p4ChartMetric,shown,reading,sizeof(reading));p4SetText(p4ChartReading,reading);
   target[0]=0;
   P4TracePoint t;
-  if(p4ChartTarget>=0&&p4TraceAtOrBefore(p4Trace[p4ChartTarget],s.at,t)){
+  const bool hasTarget=p4ChartTarget>=0&&p4TraceAtOrBefore(p4Trace[p4ChartTarget],s.at,t);
+  if(hasTarget&&!isfinite(t.value))snprintf(target,sizeof(target),"%s: only applies when stopped",p4ChartTargetName(p4ChartTarget));
+  else if(hasTarget){
     const float goal=p4American(p4ChartMetric,t.value);
     char value[32],delta[32];p4Format(p4ChartMetric,goal,value,sizeof(value));p4ChartSigned(shown-goal,delta,sizeof(delta));
     snprintf(target,sizeof(target),"%s %s   (%s)",p4ChartTargetName(p4ChartTarget),value,delta);
@@ -293,8 +301,9 @@ static void p4ChartDetailOpen(int metric) {
 
   p4ChartStats=p4Text(p4ChartOverlay,"",24,462,&lv_font_montserrat_20);
   char legend[96];
-  if(p4ChartTarget>=0)snprintf(legend,sizeof(legend),"#%06lx " LV_SYMBOL_MINUS " Actual#    #%06lx " LV_SYMBOL_MINUS " %s#",
-    (unsigned long)pal.accent,(unsigned long)P4_TARGET_COLOR,p4ChartTargetName(p4ChartTarget));
+  if(p4ChartTarget>=0)snprintf(legend,sizeof(legend),"#%06lx " LV_SYMBOL_MINUS " Actual#    #%06lx " LV_SYMBOL_MINUS " %s%s#",
+    (unsigned long)pal.accent,(unsigned long)P4_TARGET_COLOR,p4ChartTargetName(p4ChartTarget),
+    p4ChartTarget==P4_IDLE_TARGET?" (while stopped)":"");
   else snprintf(legend,sizeof(legend),"#%06lx " LV_SYMBOL_MINUS " %s#",(unsigned long)pal.accent,p4Names[p4ChartMetric]);
   p4ChartLegend=p4Text(p4ChartOverlay,legend,24,500,&lv_font_montserrat_14,&p4StyleMuted);
   lv_label_set_recolor(p4ChartLegend,true);

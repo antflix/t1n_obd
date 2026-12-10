@@ -28,8 +28,9 @@ browser-collected measurements.
 
 ## Layout
 
-A slim status bar shows ECU LINK / NO ECU LINK, engine state (RUNNING above
-400 rpm), the session clock, an alert chip, a DRIVING indicator, a speaker
+A slim status bar shows ECU LINK / NO ECU LINK (CHECKING TCM or CHECKING HVAC,
+with DATA PAUSED, during a scheduled visit to another module), engine state
+(RUNNING above 400 rpm), the session clock, an alert chip, a DRIVING indicator, a speaker
 button that mutes custom alert sounds (the critical siren is never muted) and a
 NIGHT/DAY button. Six nav buttons: Drive, Sensors, Trip, Alerts, Tests, More.
 Swiping left or right moves between Sensors groups and then pages. Swipes never
@@ -41,11 +42,11 @@ open Tests and are ignored while a dialog is open.
   stored in NVS (`p4dashboard/drive`); More → Reset Drive layout restores the
   default after a second tap.
 - **Sensors**: all 18 readings in three groups.
-- **Trip**: distance, moving time, average moving speed and time since reset,
-  plus trip peaks. Distance integrates consecutive fresh ECU speed samples no
-  more than 5 s apart; gaps are not estimated. The trip is kept in RAM across
-  ECU reconnects and lost on scanner restart. Reset takes two taps. Fuel
-  economy is not shown: no ECU field gives a usable fuel flow.
+- **Trip**: instant and trip-average MPG, distance, moving time, average moving
+  speed and time since reset, plus trip peaks. Distance integrates consecutive
+  fresh ECU speed samples no more than 5 s apart; gaps are not estimated. The
+  trip is kept in RAM across ECU reconnects and lost on scanner restart. Reset
+  takes two taps. See Fuel economy below.
 - **Alerts**: the three critical rules plus the Sound / custom alerts dialog.
 - **Tests**: unchanged guided tests.
 - **More**: brightness (separate day and night levels, 30–100 %), night mode,
@@ -67,9 +68,20 @@ when a fresh target is available.
 
 A reading becomes stale 24 s after the ECU measured it. The last value stays
 on screen, dimmed, with its age ("NO FRESH DATA 35 s"), for up to 10 minutes.
-A new ECU session clears all last values and peaks, so a previous session's
-reading is never shown as current. A reading never received 10 s into a
-session is labelled "Not reported by ECU".
+A reading never received 10 s into a session is labelled "Not reported by ECU".
+
+The touchscreen session follows the engine (`engine_session.h`). The scheduled
+transmission (every 4 min, about 15 s) and climate (every 15 min) checks, other
+modules, and short link losses keep the session: last values, peaks, the trend
+trace and the session CSV continue, and the pause shows as a break in the
+chart. Only an engine connection after 10 minutes without any engine reply
+(normally parked with the key off) starts a new session and clears them.
+After a real link loss the scanner retries the engine after 3 s.
+
+`/api/status` → `engineLink` counts engine live requests, failed requests,
+session losses and scheduled visits since boot, with the last failure. Each
+failed engine request is written to the activity log with its error and the
+start of the bytes received, so a dropout can be explained afterwards.
 
 ## Critical-alert takeover
 
@@ -102,7 +114,11 @@ sample spacing shows; silences over 12 s break the line.
 
 Readings with an ECU target show it as a second (orange) line: rail pressure
 with rail target, boost with boost target, and engine RPM with the ECU idle
-target (live group 0x30). Opening a target opens its actual. The readout
+target (live group 0x30). The idle target is only the RPM goal at idle; the
+ECU keeps reporting the warm-idle value (about 680 rpm, slightly higher when
+cold) while driving. Its line is therefore drawn only while the vehicle is
+stopped (fresh speed under 2 km/h), and the readout says it only applies when
+stopped. Opening a target opens its actual. The readout
 shows the newest (or inspected) value, the target at that time and the
 difference; drag on the chart to inspect, which pauses the view until Live.
 The strip under the chart gives min, average, max, swing, the number of
@@ -113,8 +129,26 @@ often (`live_focus.h`). It limits the extra chart slots using the configured
 poll spacing and live-response timeout so the normal reading rotation keeps
 its share when polling is slower. At very slow settings it leaves the normal
 rotation alone. The request expires 5 s after the chart stops renewing it.
-Real update timing depends on ECU response times and competing work. Session
-CSV export still uses the coarse 96-point session cache.
+Real update timing depends on ECU response times and competing work. While a
+chart stays open, scheduled transmission and climate visits are held for up to
+15 minutes so the trace has no pauses. Session CSV export still uses the
+coarse 96-point session cache.
+
+## Fuel economy
+
+Fuel flow is estimated from each live group 0x28 reply's own RPM and momentary
+fuel amount (mm³ per stroke): five cylinders, one injection each per two
+revolutions (`fuel_economy.h`), published as `fuelRate` (L/h) in the sensor
+API and SD history. Saved history is consistent with total injected fuel: about 6 mm³ at a
+warm 680 rpm idle, which is about 0.6 L/h, and 15-minute driving averages
+of roughly 19–22 mpg. It has not been checked against a fill-up.
+
+The Trip page samples fresh speed, fuel flow and RPM once a second (each must
+be under 15 s old) and integrates distance and fuel together, so the trip
+average is total miles over total gallons, never an average of instant
+readings. Any missing input pauses both. Instant shows MPG while moving, IDLE
+with gallons per hour while stopped, 99+ while coasting with fuel cut, and
+"--" when fuel data is not current. Trip fuel used is shown in gallons.
 
 ## Wi-Fi setup
 
@@ -146,6 +180,7 @@ on the serial console.
 
 The display keeps a bounded, in-memory sample cache for the current CR2
 diagnostic connection; samples are spaced five seconds apart initially and
-older points are decimated over longer sessions. It is cleared on reconnect or
-scanner restart and is not recovered from SD. The SD history logger is
+older points are decimated over longer sessions. It is cleared when a new
+engine session starts (see above) or on scanner restart and is not recovered
+from SD. The SD history logger is
 independent of this display cache.

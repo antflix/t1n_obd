@@ -19,6 +19,14 @@ struct P4TraceRing {
     p[head]={at,value}; head=(head+1)%capacity; if(count<capacity)count++;
     return true;
   }
+  // Marks that the value stopped applying (for example an idle target while
+  // driving). Stored as a NAN entry; consecutive breaks collapse into one.
+  bool addBreak(uint32_t at) {
+    if(!capacity||!count||!isfinite(newest().value))return false;
+    if(at<=newest().at)at=newest().at+1;
+    p[head]={at,NAN}; head=(head+1)%capacity; if(count<capacity)count++;
+    return true;
+  }
   const P4TracePoint &get(uint32_t i) const { return p[(head+capacity-count+i)%capacity]; }  // 0 = oldest
   const P4TracePoint &newest() const { return get(count-1); }
   // First index whose time is >= t (count if none).
@@ -34,7 +42,8 @@ struct P4PlotPoint { uint32_t at; float value; };  // NAN value = break the line
 struct P4TraceStats { uint32_t count; float low,high,mean; uint32_t interval; };
 
 // Samples with t0 <= at <= t1. Raw when they fit, else per-bin min/max in time
-// order. A NAN break separates samples more than gapMs apart.
+// order. A NAN break separates samples more than gapMs apart, and stands in
+// for each stored break entry. Stats count real samples only.
 inline int p4TracePlot(const P4TraceRing &ring,uint32_t t0,uint32_t t1,uint32_t gapMs,P4PlotPoint *out,int capacity,P4TraceStats *stats=nullptr) {
   if(stats)*stats={0,NAN,NAN,NAN,0};
   if(!ring.count||t1<t0||capacity<4)return 0;
@@ -42,13 +51,23 @@ inline int p4TracePlot(const P4TraceRing &ring,uint32_t t0,uint32_t t1,uint32_t 
   const uint32_t n=last>first?last-first:0;
   if(!n)return 0;
   if(stats){
-    double sum=0; float lo=INFINITY,hi=-INFINITY;
-    for(uint32_t i=first;i<last;i++){const float v=ring.get(i).value;sum+=v;if(v<lo)lo=v;if(v>hi)hi=v;}
-    stats->count=n;stats->low=lo;stats->high=hi;stats->mean=float(sum/n);
-    stats->interval=n>1?(ring.get(last-1).at-ring.get(first).at)/(n-1):0;
+    double sum=0; float lo=INFINITY,hi=-INFINITY; uint32_t real=0,firstAt=0,lastAt=0;
+    for(uint32_t i=first;i<last;i++){
+      const P4TracePoint &s=ring.get(i);
+      if(!isfinite(s.value))continue;
+      if(!real)firstAt=s.at;
+      lastAt=s.at;real++;sum+=s.value;
+      if(s.value<lo)lo=s.value;
+      if(s.value>hi)hi=s.value;
+    }
+    if(real){stats->count=real;stats->low=lo;stats->high=hi;stats->mean=float(sum/real);}
+    stats->interval=real>1?(lastAt-firstAt)/(real-1):0;
   }
   int used=0;
-  auto push=[&](uint32_t at,float value){ if(used<capacity)out[used++]={at,value}; };
+  auto push=[&](uint32_t at,float value){
+    if(!isfinite(value)&&(!used||!isfinite(out[used-1].value)))return;  // no leading or doubled breaks
+    if(used<capacity)out[used++]={at,value};
+  };
   // Every sample, plus room for a break before each, fits: draw them all.
   if(n*2<=uint32_t(capacity)){
     for(uint32_t i=first;i<last;i++){
@@ -70,6 +89,7 @@ inline int p4TracePlot(const P4TraceRing &ring,uint32_t t0,uint32_t t1,uint32_t 
   for(uint32_t i=first;i<last;i++){
     const P4TracePoint &s=ring.get(i);
     const uint32_t b=uint32_t(uint64_t(s.at-t0)*bins/span);
+    if(!isfinite(s.value)){flush();push(s.at,NAN);bin=UINT32_MAX;continue;}
     if(i>first&&s.at-ring.get(i-1).at>gapMs){flush();push(s.at,NAN);bin=UINT32_MAX;}
     if(b!=bin){flush();bin=b;lo=hi=s;open=true;continue;}
     if(s.value<lo.value)lo=s;

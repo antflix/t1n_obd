@@ -226,7 +226,8 @@ void monitorTick(){
       monitorLog("SESSION_LOST",monTarget,lastError);
       monOwnSession=false;
       monTarget=MOD_ENGINE;
-      monRetryMs=now+10000UL;
+      // Reconnect quickly: a brief engine dropout should cost seconds, not 10 s.
+      monRetryMs=now+3000UL;
     }
     if((int32_t)(now-monRetryMs)>=0)monitorStart(monTarget);
     return;
@@ -239,11 +240,20 @@ void monitorTick(){
   }
   // At least 120 s engine duty before any intermittent diagnostic window.
   if(now-monStartMs<120000UL)return;
+  // Each transmission or climate visit pauses engine data for about 15 s. A
+  // trend chart open on the touchscreen means someone is watching the engine,
+  // so hold visits while it stays open, for at most 15 minutes at a time.
+  static uint32_t monDeferSince=0;
+  const LiveFocus focus=liveFocusRead();
+  if(focus.actual&&int32_t(focus.until-now)>0){
+    if(!monDeferSince)monDeferSince=now?now:1;
+    if(now-monDeferSince<900000UL)return;
+  } else monDeferSince=0;
   if((int32_t)(now-monEgsDue)>=0){
-    monEgsDue=now+240000UL;monitorStart(MOD_EGS);return;
+    monEgsDue=now+240000UL;monDeferSince=0;engineLink.visits++;monitorStart(MOD_EGS);return;
   }
   if((int32_t)(now-monHzrDue)>=0){
-    monHzrDue=now+900000UL;monitorStart(MOD_HZR);return;
+    monHzrDue=now+900000UL;monDeferSince=0;engineLink.visits++;monitorStart(MOD_HZR);return;
   }
 }
 String monitorStatusJson(){

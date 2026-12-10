@@ -15,6 +15,7 @@ program=r'''
 #include <iostream>
 #include "FS.h"
 #include "dtc_detail.h"
+#include "engine_session.h"
 enum ModuleId:uint8_t {MOD_ENGINE=0,MOD_ABS=1,MOD_EGS=2,MOD_HZR=3,MOD_EWM=4,MOD_KI=5};
 uint32_t ticks=0;uint32_t millis(){return ticks;}
 bool testOwn=false;bool pointerOwns(){return testOwn;}
@@ -35,6 +36,9 @@ bool connectModule(ModuleId m){connections.push_back(m);activeModule=m;
 void dtcDetailBeginSession(uint8_t){}
 bool readDTCs(){ticks+=10;return true;}
 void monitorStart(ModuleId);
+struct LiveFocus{uint8_t actual=0,target=0;uint32_t until=0;};
+LiveFocus testFocus;LiveFocus liveFocusRead(){return testFocus;}
+EngineLinkStats engineLink;
 '''+monitor[a:b]+r'''
 MonModule monModules[6];bool monOwnSession=false;
 uint32_t monStartMs=0,monRetryMs=0,monEgsDue=0,monHzrDue=0,monLastClockLogMs=0;
@@ -66,7 +70,7 @@ int main(){
  monitorPersistedSample(0);assert(monModules[0].recentWrites==1);
  // A lost established session has one retry owner and a finite pause.
  diagnosticSession=livePolling=false;unsigned before=connections.size();monitorTick();
- assert(monRetryMs-ticks==10000&&connections.size()==before);
+ assert(monRetryMs-ticks==3000&&connections.size()==before);
  ticks=monRetryMs;monitorTick();assert(diagnosticSession&&livePolling&&connections.size()==before+1);
  // Preserve engine priority and verified shorter secondary visits; never ABS.
  ticks=monStartMs+119999;before=connections.size();monitorTick();assert(connections.size()==before);
@@ -74,6 +78,12 @@ int main(){
  ticks=monStartMs+12000;monitorTick();assert(activeModule==MOD_ENGINE);
  ticks=monStartMs+120000;monEgsDue=ticks+999999;monHzrDue=ticks;monitorTick();assert(activeModule==MOD_HZR);
  ticks=monStartMs+8000;monitorTick();assert(activeModule==MOD_ENGINE);
+ // An open touchscreen trend chart holds visits for up to 15 minutes.
+ ticks=monStartMs+120000;monEgsDue=ticks;testFocus={0x10,0x30,ticks+5000};before=connections.size();
+ monitorTick();assert(connections.size()==before&&activeModule==MOD_ENGINE);
+ ticks+=899000;testFocus.until=ticks+5000;monitorTick();assert(connections.size()==before&&activeModule==MOD_ENGINE);
+ ticks+=2000;testFocus.until=ticks+5000;monitorTick();assert(activeModule==MOD_EGS&&engineLink.visits==3);
+ testFocus={};ticks=monStartMs+12000;monitorTick();assert(activeModule==MOD_ENGINE);
  for(auto id:connections)assert(id!=MOD_ABS&&id!=MOD_EWM&&id!=MOD_KI);
  // Busy work prevents takeover; the retry still recovers afterward.
  diagnosticSession=livePolling=false;monitorTick();ticks=monRetryMs;before=connections.size();busy=true;

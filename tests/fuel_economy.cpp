@@ -56,4 +56,16 @@ int main() {
   t.add({2000, 100, 2000, 30}, 3000);
   assert(t.coveredMs() == 2000);
   assert(t.coveredMs() == 2000 && t.interrupted());
+
+  // Pre-computed flow from one ECU reply behaves like the equivalent sample.
+  Trip f;
+  f.addFlow(Flow{1000, 100, 9, true}, 3000);
+  near(f.instant(1000, 2200).mpg, 26.134953704179235);
+  f.addFlow(Flow{3000, 100, 9, true}, 3000);
+  assert(f.averageMpg(mpg));
+  near(mpg, 26.134953704179235);
+  f.addFlow(Flow{4000, 0, 0, false}, 3000);
+  assert(f.instant(4000, 2200).state == InstantState::EngineOff);
+  f.addFlow(Flow{5000, 0, 1, false}, 3000);  // fuel without a running engine is contradictory
+  assert(f.instant(5000, 2200).state == InstantState::Missing);
 }

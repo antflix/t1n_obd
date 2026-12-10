@@ -17,8 +17,11 @@
 struct P4Metric { float value; uint32_t updated; bool valid; };
 static constexpr int P4_METRICS=18, P4_POINTS=96;
 // Channels past the selectable metrics feed charts only (target lines).
-static constexpr int P4_IDLE_TARGET=18, P4_CHANNELS=19;
-struct P4Snapshot { P4Metric metric[P4_CHANNELS]; bool connected; uint32_t generation,admittedAt; };
+// Channels after the tile metrics are recorded for charts and trip maths only.
+static constexpr int P4_IDLE_TARGET=18, P4_FUEL_RATE=19, P4_CHANNELS=20;
+// module: the ECU the scanner is talking to (0 = engine). While it briefly
+// visits another module, engine readings pause but the session continues.
+struct P4Snapshot { P4Metric metric[P4_CHANNELS]; bool connected; uint8_t module; uint32_t generation,admittedAt; };
 static const char *const p4Names[P4_METRICS]={"Coolant", "Engine oil", "Battery", "Fuel rail", "Boost / MAP", "Low-side fuel", "Rail target", "Boost target", "Intake air", "Fuel temperature", "EGT before cat", "EGT after cat", "Engine load", "EGR duty", "Boost duty", "Fuel quantity", "Engine RPM", "Vehicle speed"};
 static const char *const p4Units[P4_METRICS]={"F","F","V","psi","psi","psi","psi","psi","F","F","F","F","%","%","%","mm3","rpm","mph"};
 static portMUX_TYPE p4SnapshotLock=portMUX_INITIALIZER_UNLOCKED;
@@ -350,9 +353,9 @@ static void p4ApplyAlertAck() {
     }
 }
 static void p4PublishReadings() {
-  const ValueState *v[P4_CHANNELS]={&engCoolant,&engOilTemp,&engBattery,&engRail,&engBoost,&engLowFuel,&engRailTarget,&engBoostTarget,&engIntake,&engFuelTemp,&engEgtPre,&engEgtPost,&engLoad,&engEgr,&engBoostDuty,&engFuelQty,&engRpm,&engSpeed,&engIdleTarget};
+  const ValueState *v[P4_CHANNELS]={&engCoolant,&engOilTemp,&engBattery,&engRail,&engBoost,&engLowFuel,&engRailTarget,&engBoostTarget,&engIntake,&engFuelTemp,&engEgtPre,&engEgtPost,&engLoad,&engEgr,&engBoostDuty,&engFuelQty,&engRpm,&engSpeed,&engIdleTarget,&engFuelRate};
   P4Snapshot s{}; for(int i=0;i<P4_CHANNELS;i++) s.metric[i]=p4Metric(*v[i]);
-  s.connected=cr2Connected&&diagnosticSession;
+  s.connected=cr2Connected&&diagnosticSession;s.module=(uint8_t)activeModule;
   s.generation=p4SessionCsvConnection;s.admittedAt=p4SessionCsvAdmittedAt;
   const uint32_t now=millis();
   P4AlertsSnapshot alerts{};
@@ -426,7 +429,9 @@ static void p4TileLongPress(lv_event_t *event) {
 // Session history: fixed-size cache over the whole connected session. Successive
 // compression halves older points and doubles the interval instead of dropping trip start.
 static void p4Capture(const P4Snapshot &s,uint32_t now) {
-  if(s.connected&&(!p4WasConnected||s.generation!=p4HistoryGeneration||s.admittedAt!=p4SessionAdmittedAt)) {
+  // Only a new engine session clears the cache (engine_session.h). Link losses
+  // and scheduled visits to other modules keep the session and its history.
+  if(s.connected&&(s.generation!=p4HistoryGeneration||s.admittedAt!=p4SessionAdmittedAt)) {
     p4HistoryGeneration=s.generation; p4SessionAdmittedAt=s.admittedAt; p4HistoryCount=0; p4SamplePeriod=5000;
     p4LastSample=now-5000; p4SessionStarted=now; p4HistoryRevision++;
     for(int i=0;i<P4_METRICS;i++){p4Last[i]={0,0,false};p4PeakHigh[i]=-INFINITY;p4PeakLow[i]=INFINITY;}
@@ -465,6 +470,16 @@ static void p4Observe(const P4Snapshot &s,uint32_t now) {
     if(speed.value>4.8f){p4MovingUntil=now+10000;if(!p4MovingUntil)p4MovingUntil=1;}
   } else p4Trip.gap();
   p4Running=s.connected&&p4Current(rpm,now)&&health::engineRunning(rpm.valid,rpm.value);
+  // Fuel economy once a second. Speed, fuel flow and RPM each refresh every few
+  // seconds; a value is held only while it is under 15 s old.
+  static uint32_t fuelAt=0;
+  if(uint32_t(now-fuelAt)>=P4Trip::FuelStepMs){
+    fuelAt=now;
+    const P4Metric &flow=s.metric[P4_FUEL_RATE];
+    auto recent=[&](const P4Metric &m){return s.connected&&p4Current(m,now)&&uint32_t(now-m.updated)<15000&&isfinite(m.value);};
+    const bool fresh=recent(speed)&&recent(flow)&&recent(rpm);
+    p4Trip.fuel(now,fresh,speed.value,flow.value,fresh&&rpm.value>0);
+  }
 }
 // Display-task copy of the same retained points the user sees in the trend view.
 static bool p4SessionCsvBuildSnapshot(int metric,uint32_t owner,uint32_t now,const char *key,session_csv::Snapshot &out){
@@ -595,7 +610,7 @@ static void p4TileRefresh(P4Tile &t,int i,const P4Snapshot &s,uint32_t now) {
 }
 // ---------------------------------------------------------------------------
 // Status bar, alert chip and nav badge.
-static lv_obj_t *p4TripValue[4],*p4TripPeak[9],*p4TripReset,*p4BrightValue,*p4BrightLabel,*p4VolumeValue,*p4NightMode,*p4ToolLock,*p4LayoutReset,*p4SoundRules,*p4WifiButton;
+static lv_obj_t *p4TripValue[6],*p4TripFuelNote[2],*p4TripPeak[9],*p4TripReset,*p4BrightValue,*p4BrightLabel,*p4VolumeValue,*p4NightMode,*p4ToolLock,*p4LayoutReset,*p4SoundRules,*p4WifiButton;
 static constexpr uint8_t p4TripPeakMetric[9]={0,1,4,3,10,8,2,16,17};
 static void p4GoTo(int page);
 static void p4AlertNavRefresh(const P4AlertsSnapshot &alerts,const audible::View &sound) {
@@ -618,11 +633,13 @@ static void p4AlertNavRefresh(const P4AlertsSnapshot &alerts,const audible::View
 }
 static void p4StatusRefresh(const P4Snapshot &s,uint32_t now,const audible::View &sound) {
   const P4Palette &p=p4Pal();
-  p4SetText(p4Status,s.connected?"ECU LINK":"NO ECU LINK");
+  // A scheduled check of another module pauses engine readings for ~15 s.
+  const bool visiting=s.connected&&s.module!=0;
+  p4SetText(p4Status,!s.connected?"NO ECU LINK":!visiting?"ECU LINK":s.module==2?"CHECKING TCM":s.module==3?"CHECKING HVAC":"OTHER MODULE");
   p4Tint(p4Status,s.connected?p.text:p.muted);
-  p4Fill(p4StatusDot,s.connected?p.ok:p.dim);
+  p4Fill(p4StatusDot,!s.connected?p.dim:visiting?p.warn:p.ok);
   const bool rpmLive=s.connected&&p4Current(s.metric[16],now);
-  p4SetText(p4EngineState,p4Running?"ENGINE RUNNING":rpmLive?"ENGINE OFF":"ENGINE --");
+  p4SetText(p4EngineState,visiting?"DATA PAUSED":p4Running?"ENGINE RUNNING":rpmLive?"ENGINE OFF":"ENGINE --");
   p4Tint(p4EngineState,p4Running?p.ok:p.muted);
   char clock[40];
   if(s.connected&&p4SessionStarted){
@@ -755,12 +772,15 @@ static void p4TripResetClicked(lv_event_t *) {
 static void p4BuildTrip(lv_obj_t *page) {
   lv_obj_t *left=p4Card(page,0,0,484,448);
   p4Text(left,"TRIP",20,16,&lv_font_montserrat_20,&p4StyleMuted);
-  static const char *const names[4]={"DISTANCE  mi","MOVING TIME","AVERAGE MOVING  mph","SINCE RESET  h:mm"};
-  for(int i=0;i<4;i++){
-    const int x=20+(i%2)*232,y=58+(i/2)*136;
+  // Fuel economy first, then distance and time. Index order is kept stable.
+  static const char *const names[6]={"DISTANCE  mi","MOVING TIME","AVERAGE MOVING  mph","SINCE RESET  h:mm","INSTANT  mpg","TRIP AVERAGE  mpg"};
+  static const uint8_t cell[6]={2,3,4,5,0,1};
+  for(int i=0;i<6;i++){
+    const int x=20+(cell[i]%2)*232,y=50+(cell[i]/2)*100;
     p4Text(left,names[i],x,y,&lv_font_montserrat_14,&p4StyleMuted);
-    p4TripValue[i]=p4Text(left,"--",x,y+24,&p4_font_dash_44);
+    p4TripValue[i]=p4Text(left,"--",x,y+20,&p4_font_dash_44);
   }
+  for(int i=0;i<2;i++)p4TripFuelNote[i]=p4Text(left,"",20+i*232,124,&lv_font_montserrat_14,&p4StyleMuted);
   p4TripReset=p4Button(left,"Reset trip",20,352,444,76,p4TripResetClicked);
   lv_obj_t *right=p4Card(page,496,0,496,448);
   p4Text(right,"TRIP PEAKS",20,16,&lv_font_montserrat_20,&p4StyleMuted);
@@ -771,7 +791,7 @@ static void p4BuildTrip(lv_obj_t *page) {
     p4TripPeak[i]=p4Text(right,"--",0,0,&lv_font_montserrat_20);
     lv_obj_align(p4TripPeak[i],LV_ALIGN_TOP_RIGHT,-20,52+i*38);
   }
-  p4Text(right,"No fuel economy: the ECU reports no usable fuel flow.",20,404,&lv_font_montserrat_14,&p4StyleMuted);
+  p4Text(right,"MPG is estimated from the ECU's injected fuel amount.\nCompare it with a fill-up before relying on it.",20,392,&lv_font_montserrat_14,&p4StyleMuted);
 }
 static void p4TripRefresh(uint32_t now) {
   char text[40];
@@ -782,6 +802,23 @@ static void p4TripRefresh(uint32_t now) {
   if(isfinite(avg))snprintf(text,sizeof(text),"%.0f",avg);else snprintf(text,sizeof(text),"--");
   p4SetText(p4TripValue[2],text);
   snprintf(text,sizeof(text),"%lu:%02lu",since/3600ul,(since/60ul)%60ul);p4SetText(p4TripValue[3],text);
+  // Instant: MPG while moving; fuel per hour while stopped.
+  const fuel_economy::Instant fuel=p4Trip.instant(now);
+  const double gph=fuel.litersPerHour/fuel_economy::litersPerUsGallon;
+  char note[48]="";
+  const bool cruising=fuel.mpg*gph*fuel_economy::kmPerMile>=P4Trip::MovingKmh;  // speed of the same sample
+  if(fuel.state==fuel_economy::InstantState::Estimated&&cruising){
+    if(fuel.mpg>=99.5)snprintf(text,sizeof(text),"99+");else snprintf(text,sizeof(text),"%.1f",fuel.mpg);
+    snprintf(note,sizeof(note),"%.2f gal/h",gph);
+  } else if(fuel.state==fuel_economy::InstantState::Estimated){snprintf(text,sizeof(text),"IDLE");snprintf(note,sizeof(note),"%.2f gal/h stopped",gph);}
+  else if(fuel.state==fuel_economy::InstantState::NoFuel){snprintf(text,sizeof(text),"99+");snprintf(note,sizeof(note),"Coasting, no fuel");}
+  else if(fuel.state==fuel_economy::InstantState::EngineOff){snprintf(text,sizeof(text),"--");snprintf(note,sizeof(note),"Engine off");}
+  else {snprintf(text,sizeof(text),"--");snprintf(note,sizeof(note),"Waiting for fuel data");}
+  p4SetText(p4TripValue[4],text);p4SetText(p4TripFuelNote[0],note);
+  double mpg;
+  if(p4Trip.economy.averageMpg(mpg))snprintf(text,sizeof(text),"%.1f",mpg);else snprintf(text,sizeof(text),"--");
+  p4SetText(p4TripValue[5],text);
+  snprintf(note,sizeof(note),"%.2f gal used",p4Trip.gallons());p4SetText(p4TripFuelNote[1],note);
   for(int i=0;i<9;i++){
     const int m=p4TripPeakMetric[i];
     if(!p4Trip.seen[m])snprintf(text,sizeof(text),"--");

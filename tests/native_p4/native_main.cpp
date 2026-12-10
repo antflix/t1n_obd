@@ -1,5 +1,6 @@
 
 // Test body appended after the production dashboard source by prepare.py.
+#include "engine_session.h"
 static void render(const char *path){now+=100;lv_tick_inc(100);lv_refr_now(nullptr);FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n1024 600\n255\n");for(auto pixel:frame){uint32_t c=lv_color_to32(pixel);unsigned char rgb[]={uint8_t(c>>16),uint8_t(c>>8),uint8_t(c)};fwrite(rgb,1,3,f);}fclose(f);}
 static const char *text(lv_obj_t *label){return lv_label_get_text(label);}
 static bool hidden(lv_obj_t *o){return lv_obj_has_flag(o,LV_OBJ_FLAG_HIDDEN);}
@@ -553,17 +554,46 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   lv_event_send(p4Nav[P4_TRIP],LV_EVENT_CLICKED,nullptr);assert(p4Page==P4_TRIP);
   p4Trip.reset(now);
   p4Snapshot={};p4Snapshot.connected=true;p4Snapshot.generation=95;p4Snapshot.admittedAt=now;
-  for(int i=0;i<120;i++){now+=1000;live(17,96.56f);live(0,88+i/20.f);live(16,2100);p4UpdateUi();}
+  for(int i=0;i<120;i++){now+=1000;live(17,96.56f);live(0,88+i/20.f);live(16,2100);live(P4_FUEL_RATE,10);p4UpdateUi();}
   assert(!strcmp(text(p4TripValue[0]),"2.0")&&!strcmp(text(p4TripValue[1]),"0:01:59"));
+  // 60 mph on 10 L/h (2.64 gal/h) is 22.7 mpg, instant and as a trip ratio.
+  assert(!strcmp(text(p4TripValue[4]),"22.7")&&!strcmp(text(p4TripValue[5]),"22.7"));
+  assert(strstr(text(p4TripFuelNote[0]),"2.64 gal/h")&&strstr(text(p4TripFuelNote[1]),"0.09 gal used"));
   assert(!strcmp(text(p4TripValue[2]),"60")&&strstr(text(p4TripPeak[8]),"60 mph")&&strstr(text(p4TripPeak[7]),"2100 rpm"));
   render("/tmp/p4-test-trip.ppm");
+  // Stopped at idle: fuel per hour instead of MPG; the average does not move.
+  for(int i=0;i<5;i++){now+=1000;live(17,0);live(16,680);live(P4_FUEL_RATE,0.6f);p4UpdateUi();}
+  assert(!strcmp(text(p4TripValue[4]),"IDLE")&&strstr(text(p4TripFuelNote[0]),"0.16 gal/h")&&!strcmp(text(p4TripValue[5]),"22.7"));
+  // Stale fuel flow pauses economy and shows it is waiting, without a guess.
+  for(int i=0;i<20;i++){now+=1000;live(17,96.56f);live(16,2100);p4UpdateUi();}
+  assert(!strcmp(text(p4TripValue[4]),"--")&&strstr(text(p4TripFuelNote[0]),"Waiting"));
   // Reconnect keeps the trip; reset takes two taps.
   ++p4Snapshot.generation;p4Snapshot.admittedAt=now;p4UpdateUi();
-  assert(!strcmp(text(p4TripValue[0]),"2.0"));
+  assert(!strcmp(text(p4TripValue[0]),"2.3"));
   lv_event_send(p4TripReset,LV_EVENT_CLICKED,nullptr);assert(p4Trip.meters>0&&strstr(text(lv_obj_get_child(p4TripReset,0)),"Tap again"));
-  lv_event_send(p4TripReset,LV_EVENT_CLICKED,nullptr);assert(p4Trip.meters==0&&!strcmp(text(p4TripValue[0]),"0.0"));
+  lv_event_send(p4TripReset,LV_EVENT_CLICKED,nullptr);assert(p4Trip.meters==0&&!strcmp(text(p4TripValue[0]),"0.0")&&!strcmp(text(p4TripValue[5]),"--"));
   p4Snapshot={};now+=11000;p4UpdateUi();
-  puts("LVGL Trip: distance from fresh speed only, moving time, peaks, reconnect survival and two-tap reset PASS");
+  puts("LVGL Trip: distance from fresh speed only, moving time, instant/average MPG, idle fuel flow, peaks, reconnect survival and two-tap reset PASS");
+}
+
+{
+  // A scheduled transmission visit or a short link loss pauses engine data
+  // but keeps the session: readings dim with their age instead of vanishing.
+  lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
+  p4Snapshot={};p4Snapshot.connected=true;p4Snapshot.generation=96;p4Snapshot.admittedAt=now;
+  now+=1000;live(0,90);live(16,700);p4UpdateUi();
+  const uint32_t started=p4SessionStarted;
+  assert(!strcmp(text(p4Status),"ECU LINK")&&started);
+  p4Snapshot.module=2;now+=30000;p4UpdateUi();
+  assert(!strcmp(text(p4Status),"CHECKING TCM")&&!strcmp(text(p4EngineState),"DATA PAUSED"));
+  assert(strcmp(text(p4Drive[0].value),"--")&&strstr(text(p4Drive[0].detail),"NO FRESH DATA")&&strstr(text(p4Drive[0].detail),"30 s"));
+  render("/tmp/p4-test-visit.ppm");
+  p4Snapshot.module=0;p4Snapshot.connected=false;now+=3000;p4UpdateUi();
+  assert(strcmp(text(p4Drive[0].value),"--"));
+  p4Snapshot.connected=true;now+=2000;live(0,91);p4UpdateUi();
+  assert(p4SessionStarted==started&&!strcmp(text(p4Status),"ECU LINK")&&!strstr(text(p4Drive[0].detail),"NO FRESH"));
+  p4Snapshot={};now+=11000;p4UpdateUi();
+  puts("LVGL link pauses: transmission visit and short loss keep the session and last readings PASS");
 }
 
 {
@@ -666,6 +696,22 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   g.add(0,1);g.add(1000,2);g.add(20000,3);g.add(21000,4);
   n=p4TracePlot(g,0,30000,12000,out,64);assert(n==5&&isnan(out[2].value)&&out[3].value==3);
   P4TracePoint at;assert(p4TraceAtOrBefore(g,19999,at)&&at.value==2&&p4TraceAtOrBefore(g,0,at)&&at.value==1);
+  // A stored break (target no longer applies) splits the line, collapses
+  // repeats, never leads, and is left out of the stats.
+  static P4TracePoint breakMemory[16];P4TraceRing b;b.bind(breakMemory,16);
+  assert(!b.addBreak(5));b.add(0,680);b.add(1000,680);
+  assert(b.addBreak(1000)&&b.newest().at==1001&&!b.addBreak(1500)&&b.count==3);
+  b.add(2000,690);b.add(3000,690);
+  n=p4TracePlot(b,0,4000,12000,out,64,&st);
+  assert(n==5&&isnan(out[2].value)&&out[3].value==690&&st.count==4&&st.low==680&&st.high==690);
+  assert(p4TraceAtOrBefore(b,1500,at)&&isnan(at.value));
+  n=p4TracePlot(b,0,4000,12000,out,9,&st);assert(n>=3&&!isnan(out[0].value));  // thinned path keeps the break
+  {bool br=false;for(int i=0;i<n;i++)br|=isnan(out[i].value);assert(br);}
+  // Engine session identity: visits and short losses continue it; only ten
+  // minutes without any engine reply (parked) starts a fresh one.
+  assert(!engineSessionContinues(1000,0,false)&&engineSessionContinues(20000,5000,true));
+  assert(engineSessionContinues(ENGINE_SESSION_CONTINUE_MS-1,0,true)&&!engineSessionContinues(ENGINE_SESSION_CONTINUE_MS,0,true));
+  assert(engineSessionContinues(5000,0xFFFFF000u,true));  // millis rollover
   float mn,mx,step;int iv;
   p4NiceAxis(655,748,mn,mx,step,iv);assert(mn==650&&mx==750&&step==25&&iv==4);
   p4NiceAxis(14.1f,14.1f,mn,mx,step,iv);assert(iv>=1&&iv<=6&&mn<=13.96f&&mx>=14.24f);
@@ -693,7 +739,7 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   p4Snapshot={};p4Snapshot.connected=true;p4Snapshot.generation=300;p4Snapshot.admittedAt=now;
   p4UpdateUi();p4TraceTick(now);
   for(int i=0;i<120;i++){
-    now+=500;live(16,700+45*sinf(i*1.3f));
+    now+=500;live(16,700+45*sinf(i*1.3f));live(17,0);
     if(i%4==0)live(P4_IDLE_TARGET,680);
     p4TraceTick(now);
   }
@@ -723,6 +769,16 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
     now+=2000;live(16,705);p4TraceTick(now);assert(p4ChartT1==paused);  // frozen while inspecting
     lv_event_send(p4ChartLive,LV_EVENT_CLICKED,nullptr);
     assert(!p4ChartPaused&&!p4ChartInspecting&&hidden(p4ChartLive)&&strstr(text(p4ChartTime),"Latest"));
+    // Driving: the ECU keeps reporting the warm-idle target, but it is not a
+    // goal for RPM while moving, so its line stops and the readout says why.
+    const uint32_t idleTargets=p4Trace[P4_IDLE_TARGET].count;
+    for(int i=0;i<40;i++){now+=500;live(17,60);live(16,1800);if(i%4==0)live(P4_IDLE_TARGET,680);p4TraceTick(now);}
+    assert(p4Trace[P4_IDLE_TARGET].count==idleTargets+1&&isnan(p4Trace[P4_IDLE_TARGET].newest().value));
+    p4ChartForce=true;p4ChartDetailRefresh();
+    assert(strstr(text(p4ChartTargetText),"only applies when stopped")&&strstr(text(p4ChartLegend),"while stopped"));
+    for(int i=0;i<8;i++){now+=500;live(17,0);live(16,690);if(i%4==0)live(P4_IDLE_TARGET,680);p4TraceTick(now);}
+    assert(isfinite(p4Trace[P4_IDLE_TARGET].newest().value));
+    p4ChartForce=true;p4ChartDetailRefresh();assert(strstr(text(p4ChartTargetText),"Idle target 680 rpm"));
     // Twelve more minutes: the 15 min window thins but keeps the swing; no dots.
     for(int i=0;i<2880;i++){now+=250;live(16,700+45*sinf(i*1.3f));p4TraceTick(now);}
     lv_event_send(p4ChartWindowButton[2],LV_EVENT_CLICKED,nullptr);
@@ -743,7 +799,7 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   for(int i=0;i<20;i++){p4ChartDetailOpen(16);p4ChartDetailClose(nullptr);}
   lv_mem_monitor(&chartMem);assert(chartMem.free_size+1000>=chartFree);
   p4Snapshot={};now+=11000;p4UpdateUi();
-  puts("LVGL trend chart: idle RPM hunt with idle target, inspect/pause/live, windows, thinning, sample dots and focus PASS");
+  puts("LVGL trend chart: idle RPM hunt with idle target (stopped only), inspect/pause/live, windows, thinning, sample dots and focus PASS");
 }
 lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
 

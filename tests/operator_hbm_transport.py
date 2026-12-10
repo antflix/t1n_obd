@@ -52,6 +52,10 @@ size_t readPin15CompensatedResponse(uint8_t *raw,size_t,uint8_t *frame,size_t &f
 }
 size_t readUntilEcuFrame(uint8_t*,size_t,uint8_t*,size_t&,size_t,uint32_t){assert(false);return 0;}
 void waitP3Ready(){}
+// Touchscreen session admission is engine-only (engine_session.h).
+uint32_t engineLastContactMs=0;bool engineContacted=false;unsigned admissions=0;
+inline bool engineSessionContinues(uint32_t,uint32_t,bool){return false;}
+void sessionCsvNewConnection(){admissions++;}
 '''
 pre+=fn(t,'bool sendKwpPayload(')+fn(m,'bool connectFastModule(')
 pre+=r'''
@@ -62,7 +66,7 @@ int main(){uint8_t b[256];size_t n;
   assert(writes.size()==1&&(writes[0]==std::vector<uint8_t>{0x81,0xb0,0xf3,0x81,0xa5}));
   assert(!uartWrites&&!livePolling&&!busy);if(!ok)assert(!diagnosticSession);
  }
- mode="ok";assert(connectFastModule(MOD_HBM));
+ mode="ok";assert(connectFastModule(MOD_HBM));assert(!admissions);  // other modules never start a touchscreen session
  for(auto q:{operator_hbm::enter,operator_hbm::fan,operator_hbm::zero,operator_hbm::exit}){
   for(auto fault:{"ok","timeout","wrong_address","wrong_tester","truncated","bad_checksum","negative","pending"}){
    mode=fault;auto count=writes.size();n=0;

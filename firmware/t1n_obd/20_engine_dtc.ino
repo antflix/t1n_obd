@@ -1,4 +1,5 @@
 #include "egs_freeze_frame.h"
+#include "fuel_economy.h"
 extern uint32_t lastDtcScanMs; // scheduled scan timestamp, defined in 90_setup.ino
 // Shared negative-response descriptions, also used by HVAC diagnostics.
 String kwpNrcText(uint8_t nrc){switch(nrc){case 0x10:return"General reject";case 0x11:return"Service not supported";case 0x12:return"Sub-function not supported";case 0x21:return"Busy / repeat request";case 0x22:return"Conditions not correct";case 0x31:return"Request out of range";case 0x33:return"Security access denied";case 0x35:return"Invalid key";case 0x36:return"Exceeded attempts";case 0x37:return"Required delay not expired";case 0x78:return"Response pending";default:return"Unknown NRC 0x"+hex2(nrc);}}
@@ -70,6 +71,15 @@ String decodeLiveGroup(uint8_t id,const uint8_t*frame,size_t fn){
   if(id==0x28){
     if(have(2,2))out+=metricLine("RPM",be16(p+2),"rpm",0);
     if(have(4,2)){double v=be16(p+4)*0.01;setNum(engFuelQty,v,"mm³/stroke",2);out+=metricLine("Momentary fuel amount",v,"mm3/stroke",2);}
+    // Fuel flow from this reply's own RPM and fuel amount, so both describe the
+    // same moment (fuel_economy.h). The engine-off reply can carry a stale
+    // amount with zero RPM; that is no flow, not a fault.
+    if(have(2,2)&&have(4,2)){
+      const double rpm=be16(p+2),qty=be16(p+4)*0.01;
+      const fuel_economy::Sample sample{0,0,rpm,rpm>0?qty:0};
+      if(fuel_economy::valid(sample)){const double lph=fuel_economy::litersPerHour(sample);setNum(engFuelRate,lph,"L/h",2);out+=metricLine("Estimated fuel flow",lph,"L/h",2);}
+      else engFuelRate.valid=false;
+    }
     bool selective=false;for(size_t i=6;i<rem&&i<28;i++)if(p[i]){selective=true;break;}
     for(int cyl=0;cyl<5;cyl++){size_t off=6+cyl*2;if(!selective)engCylRpm[cyl].valid=false;else if(have(off,2)){double v=be16(p+off);setNum(engCylRpm[cyl],v,"rpm",0);out+=metricLine("Cylinder "+String(cyl+1)+" selective RPM",v,"rpm",0);}}
     for(int cyl=0;cyl<5;cyl++){size_t off=18+cyl*2;if(!selective)engCylCorr[cyl].valid=false;else if(have(off,2)){double v=sbe16(p+off)*0.01;setNum(engCylCorr[cyl],v,"mm³/stroke",2);out+=metricLine("Cylinder "+String(cyl+1)+" fuel correction",v,"mm3/stroke",2);}}
@@ -91,7 +101,23 @@ String decodeLiveGroup(uint8_t id,const uint8_t*frame,size_t fn){
   }
   return out.length()?out:"Positive response received; no built-in decoded fields for this packet.\n";
 }
-bool pollLiveGroup(LiveGroup&g){uint8_t payload[]={0x21,g.id};uint8_t r[256];size_t rn=0;if(!sendKwpPayload(payload,sizeof(payload),r,rn,500)){g.raw=lastRxHex;g.decoded="No valid response: "+lastError+"\n";notePollResult(false);return false;}g.raw=bytesHex(r,rn);g.decoded=decodeLiveGroup(g.id,r,rn);notePollResult(true);return true;}
+#include "engine_session.h"
+uint32_t engineLastContactMs=0;bool engineContacted=false;
+EngineLinkStats engineLink;
+bool pollLiveGroup(LiveGroup&g){
+  uint8_t payload[]={0x21,g.id};uint8_t r[256];size_t rn=0;engineLink.requests++;
+  if(!sendKwpPayload(payload,sizeof(payload),r,rn,500)){
+    g.raw=lastRxHex;g.decoded="No valid response: "+lastError+"\n";
+    // Record each failed engine request so a dropout can be explained later.
+    engineLink.failures++;engineLink.lastFailureMs=millis();
+    snprintf(engineLink.lastFailure,sizeof(engineLink.lastFailure),"21 %02X: %s",g.id,lastError.c_str());
+    activity("Engine request 21 "+hex2(g.id)+" failed ("+String(consecutiveRequestFailures+1)+" in a row): "+lastError+(lastRxHex.length()?"; RX "+lastRxHex.substring(0,60):""));
+    notePollResult(false);return false;
+  }
+  g.raw=bytesHex(r,rn);g.decoded=decodeLiveGroup(g.id,r,rn);
+  engineLastContactMs=millis();engineContacted=true;
+  notePollResult(true);return true;
+}
 String allLiveText(){String s;for(int i=0;i<LIVE_GROUP_COUNT;i++){LiveGroup&g=liveGroups[i];if(!g.enabled&&!g.raw.length())continue;s+="=== 21 "+hex2(g.id)+" - "+String(g.name)+" ===\n";if(g.decoded.length())s+=g.decoded;else s+="Waiting for data...\n";if(g.raw.length())s+="RAW: "+g.raw+"\n";s+="\n";}return s.length()?s:"No live data yet.";}
 #include "live_focus.h"
 static LiveGroup *liveGroupById(uint8_t id){for(int i=0;i<LIVE_GROUP_COUNT;i++)if(liveGroups[i].id==id)return &liveGroups[i];return nullptr;}

@@ -93,7 +93,7 @@ static const char* FIRMWARE_VERSION = "1.10.47-abs-manual-start-stop-r3";
 static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification-r2";
 #else
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-static const char* FIRMWARE_VERSION = "1.10.64-p4-trend-charts-r1";
+static const char* FIRMWARE_VERSION = "1.10.65-p4-mpg-link-r1";
 #else
 static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";
 #endif
@@ -207,7 +207,7 @@ struct ValueState {
 ValueState engRpm, engSpeed, engLoad, engCoolant, engIntake, engFuelTemp, engOilTemp, engEgtPre, engEgtPost;
 ValueState engMaf, engPedal1, engPedal2, engAtmos, engBattery, engSensor5v1, engSensor5v2, engOilQuality, engOilLevel;
 ValueState engLowFuel, engLowFuelRawV, engLowFuelDiag, engLowFuelMin;
-ValueState engBoost, engBoostTarget, engRail, engRailTarget, engEgr, engBoostDuty, engDrvCurrent, engFuelQty;
+ValueState engBoost, engBoostTarget, engRail, engRailTarget, engEgr, engBoostDuty, engDrvCurrent, engFuelQty, engFuelRate;
 ValueState engCylCorr[5], engCylRpm[5];
 ValueState engIdleTarget, engDiagIdleTarget, engSpeedTarget, engAirMassTarget, engEgrAirMassTarget;
 ValueState engFuelReqADR, engFuelReqFGR, engFuelReqPWG, engFuelReqSync;
