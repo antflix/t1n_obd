@@ -10,4 +10,6 @@ function readTheme(element){
 }
 window.T1NCharts=createCharts(echarts,window.T1NData,readTheme);
 import {startCriticalAlerts} from './critical-alerts.js';
-if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startCriticalAlerts,{once:true});else startCriticalAlerts();
+import {startAudibleAlerts} from './audible-alerts.js';
+function startControls(){startCriticalAlerts();startAudibleAlerts();}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',startControls,{once:true});else startControls();

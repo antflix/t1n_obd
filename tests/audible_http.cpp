@@ -1,6 +1,7 @@
 // Actual firmware HTTP handlers, no MCU, speaker, networking or diagnostic I/O.
 #include <cassert>
 #include <cstdio>
+#include <iostream>
 #include <string>
 #include <utility>
 #include <vector>
@@ -62,8 +63,35 @@ static void action(Form data,int code,unsigned before,unsigned added=0){
   assert(web.status==code&&calls==before+added&&web.type=="application/json");
 }
 
-int main(){
+int main(int argc,char **argv){
   state.revision=23;state.hardware=audible::HardwareStatus::Ready;
+  state.savedRevision=23;
+  // Offline browser tests consume the real GET schema and submit their exact
+  // URL-encoded forms to this handler. No server, sockets, MCU or audio output.
+  if(argc==2&&std::string(argv[1])=="--status"){
+    audibleStatus();std::cout<<web.body;return 0;
+  }
+  if(argc==2&&std::string(argv[1])=="--form"){
+    std::string raw;std::getline(std::cin,raw);
+    auto decode=[](const std::string &text){
+      std::string out;
+      for(size_t i=0;i<text.size();++i){
+        if(text[i]=='+')out+=' ';
+        else if(text[i]=='%'&&i+2<text.size()){
+          unsigned n=0;assert(std::sscanf(text.substr(i+1,2).c_str(),"%x",&n)==1);out+=char(n);i+=2;
+        }else out+=text[i];
+      }
+      return out;
+    };
+    for(size_t start=0;start<raw.size();){
+      const auto end=raw.find('&',start),eq=raw.find('=',start);
+      assert(eq!=std::string::npos&&(end==std::string::npos||eq<end));
+      web.form.emplace_back(decode(raw.substr(start,eq-start)),decode(raw.substr(eq+1,end==std::string::npos?end:end-eq-1)));
+      if(end==std::string::npos)break;
+      start=end+1;
+    }
+    audibleAction();std::cout<<web.status<<'\t'<<web.body;return 0;
+  }
   audibleStatus();assert(web.status==200&&web.cache=="no-store"&&calls==0);
   assert(web.body.find("\"revision\":23")!=std::string::npos);
   assert(web.body.find("\"id\":\"custom4\"")!=std::string::npos);
