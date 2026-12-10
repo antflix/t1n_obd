@@ -15,6 +15,7 @@ void driveLogEvent(const String &line);
 #include <algorithm>
 #include "engine_session.h"
 #include "fuel_economy.h"
+#include "drive_log_sequence.h"
 
 static const char DRIVE_DIR[]="/t1nlogs/drives";
 static constexpr uint64_t DRIVE_LOG_CAP_BYTES=200ULL*1048576ULL, DRIVE_LOG_MIN_FREE=48ULL*1048576ULL;
@@ -131,12 +132,18 @@ static void driveLogOpen(uint32_t now){
   std::vector<DriveFileInfo> files;uint64_t total=0;
   driveLogScan(files,total);
   driveLogTrim(files,total);
-  uint32_t seq=files.empty()?0:files.back().seq;
+  const uint32_t scanned=files.empty()?0:files.back().seq;
   Preferences pref;
-  if(pref.begin("drivelog",false)){seq=std::max<uint32_t>(seq,pref.getUInt("seq",0))+1;if(seq>99999)seq=1;pref.putUInt("seq",seq);pref.end();}
-  else seq++;
-  char path[48];driveLogPath(seq,path,sizeof(path));
+  const bool havePrefs=pref.begin("drivelog",false);
+  const uint32_t saved=havePrefs?pref.getUInt("seq",0):0;
+  char path[48];
+  const uint32_t seq=drive_log::nextAvailable(saved,scanned,[&](uint32_t candidate){
+    driveLogPath(candidate,path,sizeof(path));
+    return SD.exists(path);
+  });
+  if(!seq){if(havePrefs)pref.end();d.writeErrors++;return;}
   File f=SD.open(path,FILE_WRITE);
+  if(havePrefs){if(f)pref.putUInt("seq",seq);pref.end();}
   if(!f){d.writeErrors++;return;}
   d.file=f;d.open=true;d.full=false;d.used=0;d.seq=seq;d.startedMs=now;d.epoch=historyNow();
   d.lastFlushMs=now;d.lastSampleMs=0;d.lastTripRowMs=now;d.rows=0;d.events=0;d.bytes=0;
