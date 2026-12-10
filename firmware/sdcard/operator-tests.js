@@ -1,27 +1,44 @@
 /* Shared Tests surface. GETs never run tests; all outputs need explicit actions. */
 window.createOperatorTests=function(root){
  const escape=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
- let catalog=[],selected=0,status={},owner=0,visible=true,inFlight=false,filter='',renderKey='',notice='';
+ let catalog=[],selected=null,status={},owner=0,visible=true,inFlight=false,filter='',renderKey='',notice='';
  const call=async(path,options={})=>{const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),9000);try{const res=await fetch(path,{cache:'no-store',...options,signal:controller.signal});const data=await res.json();return {ok:res.ok,data};}finally{clearTimeout(timer);}};
  root.classList.add('operator-tests');
- root.innerHTML='<div class="ot-toolbar"><h2>Tests</h2><input type="search" aria-label="Find a test" placeholder="Find a test or module"></div><p class="ot-notice" role="status"></p><div class="ot-list"></div><div class="ot-detail" hidden></div>';
- const list=root.querySelector('.ot-list'),detail=root.querySelector('.ot-detail'),note=root.querySelector('.ot-notice');
+ root.innerHTML='<div class="ot-toolbar"><h2>Tests</h2><input type="search" aria-label="Find a test" placeholder="Find a test or module"></div><p class="ot-notice" role="status"></p><div class="ot-current"></div><div class="ot-list"></div><div class="ot-detail" hidden></div>';
+ const list=root.querySelector('.ot-list'),detail=root.querySelector('.ot-detail'),note=root.querySelector('.ot-notice'),current=root.querySelector('.ot-current');
+ const currentId=()=>Number.isInteger(status.id)&&status.id>0?status.id:0;
+ const hasCurrent=()=>!!(status.id||status.pending||status.active||status.state&&status.state!=='idle');
+ const needsAttention=()=>!!(status.pending||status.active||status.state==='stop unconfirmed');
+ function select(id){selected=id;notice='';renderKey='';detail.innerHTML='';detail.scrollTop=0;}
  function renderList(){
-  const groups=new Map();for(const t of catalog.filter(t=>(t.title+' '+t.module+' '+t.id).toLowerCase().includes(filter.toLowerCase()))){if(!groups.has(t.module))groups.set(t.module,[]);groups.get(t.module).push(t);}
-  list.innerHTML=[...groups].map(([module,tests])=>`<section><h3>${escape(module)}</h3><div class="ot-cards">${tests.map(t=>`<button class="ot-card" data-guide="${t.id}"><span class="ot-number">${t.id}</span><span><strong>${escape(t.title)}</strong><small>${escape(t.kind)} · ${t.enabled?'Setup required':'Guide · unavailable'}</small></span><span aria-hidden="true">›</span></button>`).join('')}</div></section>`).join('')||'<p>No matching tests.</p>';
+  const groups=new Map();for(const t of catalog.filter(t=>t.enabled&&(t.title+' '+t.module+' '+t.id).toLowerCase().includes(filter.trim().toLowerCase()))){if(!groups.has(t.module))groups.set(t.module,[]);groups.get(t.module).push(t);}
+  list.innerHTML=[...groups].map(([module,tests])=>`<section><h3>${escape(module)}</h3><div class="ot-cards">${tests.map(t=>`<button class="ot-card" data-guide="${t.id}"><span class="ot-number">${t.id}</span><span><strong>${escape(t.title)}</strong><small>${escape(t.kind)} · Setup required</small></span><span aria-hidden="true">›</span></button>`).join('')}</div></section>`).join('')||'<p class="ot-empty" role="status">No runnable tests match. Try another test name or module.</p>';
  }
  function draw(){
-  note.textContent=notice||(status.pending?'A test owns diagnostics. Stop or complete physical recovery before starting another test.':'Choose a test. Opening a guide sends no diagnostic commands.');
-  list.hidden=!!selected;root.querySelector('.ot-toolbar').hidden=!!selected;detail.hidden=!selected;
-  const t=catalog.find(t=>t.id===selected);if(!t)return;
-  const same=status.id===selected,s=same?status:{},active=!!s.active,uncertain=s.state==='stop unconfirmed',locked=!!status.pending;
-  const key=JSON.stringify([selected,s,inFlight,notice]);if(key===renderKey)return;renderKey=key;
+  if(selected!==null&&!catalog.some(t=>t.id===selected&&t.enabled)&&(!hasCurrent()||currentId()!==selected)){
+   selected=null;renderKey='';detail.innerHTML='';
+  }
+  note.textContent=notice||(needsAttention()?'A test owns diagnostics. Stop or complete physical recovery before starting another test.':'Choose a test. Opening a guide sends no diagnostic commands.');
+  // Browse uses enabled entries only. Current job/result access never uses that
+  // filter: a retained or newer firmware job can have a disabled or unknown ID.
+  const same=hasCurrent()&&currentId()===selected;
+  current.hidden=!hasCurrent()||same;
+  current.innerHTML=current.hidden?'':`<p>${escape(status.state)} · ${escape(status.message)}<br><button data-current>${needsAttention()?'View current test / Stop &amp; recovery':'View last test result'}</button></p>`;
+  list.hidden=selected!==null;root.querySelector('.ot-toolbar').hidden=selected!==null;detail.hidden=selected===null;
+  const known=catalog.find(t=>t.id===selected);
+  const t=known||(same?{id:currentId(),enabled:false,title:currentId()?'Test #'+currentId():'Current diagnostic job',module:'Current job',kind:'Status / recovery',
+   reason:'This job is not in the matching browser catalog. Reconnect with matching UI assets; do not start another test while recovery is pending.',
+   setup:'Check the current output and the status below.',run:'No new test is available from this status view.',watch:'Verify the physical output and normal controls.',
+   stop:'Use Stop or the explicit physical-recovery confirmation below when available.',implication:'Keep the job and reply evidence. A command reply does not prove physical recovery.',evidence:''}:null);
+  if(!t)return;
+  const s=same?status:{},active=!!s.active,uncertain=s.state==='stop unconfirmed',locked=needsAttention();
+  const key=JSON.stringify([selected,s,locked,inFlight,notice]);if(key===renderKey)return;renderKey=key;
   const checked=detail.querySelector('[data-setup]')?.checked||false;
   const actions=`  <div class="ot-actions">
   ${t.enabled&&!locked?`<button data-action="start" class="ot-primary" ${inFlight?'disabled':''}>${same?'Run again':'Run Test'}</button>`:''}
-  ${same&&s.pending?`<button data-action="stop" class="ot-stop" ${inFlight?'disabled':''}>${uncertain?'Retry Stop':t.kind==='Read only'?'Stop read / Back':'Stop Test'}</button>`:''}
-  ${same&&s.state==='ready'?`<button data-action="next" class="ot-primary" ${inFlight||selected===28&&!s.fresh?'disabled':''}>${selected===28?'Turn lamps ON':'Second LCD pattern'}</button>`:''}
-  ${same&&uncertain?'<label class="ot-check ot-recovery"><input type="checkbox" data-normal> I checked: '+(selected===10?'needles returned to normal key-on readings.':selected===1?'blower is off and the normal knob works.':selected===3?'normal fresh-air and recirc controls work.':selected===28?'reversing lamps are off.':'normal instrument readings and indications are restored.')+'</label><button data-action="recover" class="ot-recovery-button">Confirm physical recovery &amp; resume</button>':''}
+  ${same&&(s.pending||active||uncertain)?`<button data-action="stop" class="ot-stop" ${inFlight?'disabled':''}>${uncertain?'Retry Stop':t.kind==='Read only'?'Stop read / Back':'Stop Test'}</button>`:''}
+  ${same&&t.enabled&&s.state==='ready'?`<button data-action="next" class="ot-primary" ${inFlight||selected===28&&!s.fresh?'disabled':''}>${selected===28?'Turn lamps ON':'Second LCD pattern'}</button>`:''}
+  ${same&&uncertain?'<label class="ot-check ot-recovery"><input type="checkbox" data-normal> I checked: '+(selected===10?'needles returned to normal key-on readings.':selected===1?'blower is off and the normal knob works.':selected===3?'normal fresh-air and recirc controls work.':selected===28?'reversing lamps are off.':known?'normal instrument readings and indications are restored.':'the physical output is off and normal controls work.')+'</label><button data-action="recover" class="ot-recovery-button">Confirm physical recovery &amp; resume</button>':''}
   </div>`;
   detail.innerHTML=`<button data-back class="ot-back">‹ All tests</button><div class="ot-heading"><span>${escape(t.module)} / #${t.id} / ${escape(t.kind)}</span><h2>${escape(t.title)}</h2></div>${actions}
   ${!t.enabled?`<p class="ot-blocked"><strong>Unavailable</strong><br>${escape(t.reason)}</p>`:''}
@@ -49,13 +66,14 @@ window.createOperatorTests=function(root){
  function cancelOnLeave(){if(owner&&status.pending&&owner===status.job&&status.active){navigator.sendBeacon('/api/tests/action',new URLSearchParams({action:'cancel',job:owner}));owner=0;}}
  root.addEventListener('input',e=>{if(e.target.type==='search'){filter=e.target.value;renderList();}});
  root.addEventListener('click',e=>{const el=e.target.closest('button');if(!el)return;
-  if(el.dataset.guide){selected=Number(el.dataset.guide);notice='';renderKey='';detail.innerHTML='';draw();detail.scrollTop=0;}
-  else if(el.hasAttribute('data-back')){if(status.pending&&status.id===selected){notice='Stop Test first. If Stop is unconfirmed, retry or explicitly confirm normal physical operation.';draw();return;}selected=0;draw();}
+  if(el.dataset.guide){const id=Number(el.dataset.guide);if(!catalog.some(t=>t.id===id&&t.enabled))return;select(needsAttention()?currentId():id);draw();}
+  else if(el.hasAttribute('data-current')){if(hasCurrent()){select(currentId());draw();}}
+  else if(el.hasAttribute('data-back')){if(status.pending&&currentId()===selected){notice='Stop Test first. If Stop is unconfirmed, retry or explicitly confirm normal physical operation.';draw();return;}selected=null;draw();}
   else if(el.dataset.action)action(el.dataset.action);
   else if(el.dataset.observe!==undefined)action('observe',Number(el.dataset.observe));
  });
- async function refresh(){if(!visible||inFlight)return;try{const r=await call('/api/tests/status');if(!r.ok)throw Error();status=r.data;if(status.pending&&!selected){selected=status.id;renderKey='';}draw();}catch(e){notice='Scanner status unavailable. Stop may be unconfirmed; reconnect and verify the physical output.';note.textContent=notice;}}
- const ready=call('/operator-tests.json').then(r=>{if(!r.ok||!Array.isArray(r.data.tests))throw Error();catalog=r.data.tests;renderList();draw();return refresh();}).catch(()=>{note.textContent='Test catalog unavailable. Reload the matching firmware/UI assets.';});
+ async function refresh(){if(!visible||inFlight)return;try{const r=await call('/api/tests/status');if(!r.ok)throw Error();status=r.data;if(needsAttention()&&selected!==currentId())select(currentId());draw();}catch(e){notice='Scanner status unavailable. Stop may be unconfirmed; reconnect and verify the physical output.';note.textContent=notice;}}
+ const ready=call('/operator-tests.json').then(r=>{if(!r.ok||!Array.isArray(r.data.tests))throw Error();catalog=r.data.tests;}).catch(()=>{notice='Test catalog unavailable. Reload the matching firmware/UI assets.';}).then(()=>{renderList();draw();return refresh();});
  const timer=setInterval(refresh,1000);window.addEventListener('pagehide',cancelOnLeave);
  return {ready,setVisible(value){if(!value)cancelOnLeave();visible=value;if(value)refresh();},destroy(){cancelOnLeave();clearInterval(timer);window.removeEventListener('pagehide',cancelOnLeave);}};
 };
