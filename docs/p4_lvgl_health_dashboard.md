@@ -109,12 +109,12 @@ The strip under the chart gives min, average, max, swing, the number of
 updates and their average spacing.
 
 While a chart is open the engine poller reads that chart's live groups more
-often (`live_focus.h`): actual, target, actual, then the normal rotation, at
-the configured request spacing. With the default 300 ms spacing the charted
-reading updates about every 0.8 s instead of every 3-4 s, and the other groups
-still refresh about every 14 s. The request expires 5 s after the chart stops
-renewing it. The session CSV export still uses the coarse 96-point session
-cache.
+often (`live_focus.h`). It limits the extra chart slots using the configured
+poll spacing and live-response timeout so the normal reading rotation keeps
+its share when polling is slower. At very slow settings it leaves the normal
+rotation alone. The request expires 5 s after the chart stops renewing it.
+Real update timing depends on ECU response times and competing work. Session
+CSV export still uses the coarse 96-point session cache.
 
 ## Wi-Fi setup
 

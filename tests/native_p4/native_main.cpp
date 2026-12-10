@@ -674,6 +674,18 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   const LiveFocus f{0x10,0x30,1000};
   assert(liveFocusPick(f,500,0)==0x10&&liveFocusPick(f,500,1)==0x30&&liveFocusPick(f,500,2)==0x10&&!liveFocusPick(f,500,3));
   assert(!liveFocusPick(f,1000,0)&&liveFocusPick(LiveFocus{0x12,0,1000},0,1)==0x12);
+  assert(liveFocusCycle(100,8)==4&&liveFocusCycle(300,8)==3&&liveFocusCycle(800,8)==1);
+  assert(liveFocusCycle(700,8)==2&&liveFocusCycle(UINT32_MAX,8)==1&&liveFocusCycle(300,0)==1);
+  for(uint32_t gap:{100u,300u,700u,800u,1500u}){
+    const auto cycle=liveFocusCycle(gap,8);
+    uint32_t normal=0,actual=0,target=0;
+    for(uint32_t i=0;i<cycle*8*2;i++){
+      const auto g=liveFocusPick(f,500,i,cycle);
+      if(!g)normal++;else if(g==0x10)actual++;else if(g==0x30)target++;
+    }
+    assert(normal==16&&8*cycle*(gap+500)<=20000);
+    assert(cycle==1?(!actual&&!target):(actual&&target));
+  }
   puts("Trend trace: ring, min/max thinning, gap breaks, nice axis and poller focus pattern PASS");
 
   // RPM hunting at idle, updated every 0.5 s, with the ECU idle target.

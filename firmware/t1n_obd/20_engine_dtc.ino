@@ -99,7 +99,9 @@ void engineLivePollTick(){if(!livePolling||!diagnosticSession||busy)return;if((i
   // A touchscreen trend chart asks for its own groups more often (live_focus.h).
   static uint32_t focusSlot=0;
   const LiveFocus f=liveFocusRead();
-  const uint8_t focus=liveFocusPick(f,millis(),focusSlot);
+  uint32_t enabledCount=0;
+  for(const auto &group:liveGroups)if(group.enabled)enabledCount++;
+  const uint8_t focus=liveFocusPick(f,millis(),focusSlot,liveFocusCycle(cfg.pollIntervalMs,enabledCount));
   if(focus||(f.actual&&int32_t(f.until-millis())>0))focusSlot++;
   if(focus){LiveGroup *g=liveGroupById(focus);if(g&&g->enabled){busy=true;pollLiveGroup(*g);busy=false;nextPollMs=millis()+cfg.pollIntervalMs;return;}}
   for(int tries=0;tries<LIVE_GROUP_COUNT;tries++){pollIndex%=LIVE_GROUP_COUNT;LiveGroup&g=liveGroups[pollIndex++];if(g.enabled){busy=true;pollLiveGroup(g);busy=false;nextPollMs=millis()+cfg.pollIntervalMs;return;}}nextPollMs=millis()+cfg.pollIntervalMs;}
