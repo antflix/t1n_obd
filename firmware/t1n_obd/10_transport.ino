@@ -29,7 +29,7 @@ void appendRamLog(String &text,const String &line,size_t limit){
   }
   text+='\n';
 }
-void activity(const String&s){String line="["+uptimeText()+"] "+s;appendRamLog(activityLogText,line,ACTIVITY_LOG_BYTES);Serial.print("ACT ");Serial.println(line);}
+void activity(const String&s){String line="["+uptimeText()+"] "+s;appendRamLog(activityLogText,line,ACTIVITY_LOG_BYTES);driveLogEvent(s);Serial.print("ACT ");Serial.println(line);}
 void logx(const String&s){String line="["+String(millis())+"ms] "+s;Serial.println(line);appendRamLog(logText,line,RAW_LOG_BYTES);}
 void setStatus(const String&s){scannerStatus=s;logx("STATUS: "+s);}
 void waitUntilUs(uint32_t target){while((int32_t)(target-micros())>0){int32_t left=(int32_t)(target-micros());if(left>2000)delayMicroseconds(400);}}

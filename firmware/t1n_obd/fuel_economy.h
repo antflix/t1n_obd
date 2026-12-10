@@ -95,6 +95,13 @@ class Trip {
     mpg = (km_/kmPerMile)/(liters_/litersPerUsGallon);
     return true;
   }
+  // Restores saved totals after a restart; the next sample starts a segment.
+  void restore(double km, double liters, uint64_t coveredMs) {
+    reset();
+    if (std::isfinite(km) && km >= 0 && std::isfinite(liters) && liters >= 0) {
+      km_ = km; liters_ = liters; coveredMs_ = coveredMs;
+    }
+  }
   bool interrupted() const { return interrupted_; }
   uint64_t coveredMs() const { return coveredMs_; }
   double km() const { return km_; }

@@ -153,6 +153,53 @@ readings. Any missing input pauses both. Instant shows MPG while moving, IDLE
 with gallons per hour while stopped, 99+ while coasting with fuel cut, and
 "--" when fuel data is not current. Trip fuel used is shown in gallons.
 
+Instant MPG and Trip MPG are also ordinary readings (Sensors → Economy & more,
+Drive tiles, trend charts); a saved Drive layout without an MPG tile gets
+Instant MPG in its last compact slot once. Their detail lines show the trip
+average and gallons used. MPG is derived on the display, so it has no saved
+microSD history; fuel flow, accelerator, rail-valve current and barometer do.
+
+Trip → Fill-up takes the gallons pumped to fill the tank to full (locked
+while moving). The first entry marks a full tank. Each later one compares the
+pumped fuel with the uncalibrated estimate since the last fill-up
+(`p4_fuel_cal.h`): under 15 L of estimate is too soon, and a ratio outside
+0.5–2.0 is ignored as a likely partial fill; both just restart the
+measurement. The factor is all counted pumped fuel over all counted estimate,
+limited to 0.6–1.6, and scales fuel flow, gallons and MPG everywhere.
+
+The trip (distance, moving time, peaks, fuel) and the fill-up calibration are
+kept in NVS (`p4trip`), saved at most every 5 minutes while they change, when
+the engine stops, and on a reset or fill-up, so they survive key-off and
+restarts until Reset trip.
+
+## Second K-line (UART3)
+
+Every module has its own TLIN1027 transceiver; only the UART was shared. The
+engine keeps UART2 for its whole session. The scheduled transmission (every
+4 min, 12 s) and climate (every 15 min, 8 s) checks now run on UART3 over
+their own transceivers (`21_kline_context.ino`), one transaction per loop
+pass between engine polls, so the engine is never disconnected for them and
+the trend-chart deferral no longer applies. A swap exchanges the per-session
+globals (port, pins, module, session flags, timers) with a parked copy; only
+the main loop swaps, between transactions. Opening that module's channel for
+anything else, a guided test, the shared probe or ABS qualification first
+closes the second session. `/api/status` reports `secondKline` (supported,
+active, visits, failures, last module and age). Not yet verified on the van.
+
+## Drive logs (microSD)
+
+`38_drive_log.ino` writes one CSV per engine session to
+`/t1nlogs/drives/drive-NNNNN.csv`: every engine reading as it changes, the
+transmission and climate readings from their checks, a blank value when a
+reading is lost, trip miles and gallons every 10 s, and every activity-log
+line (link losses, visits, faults). Rows are buffered in 16 KB of PSRAM and
+written every 5 s. A drive ends 10 minutes after the last engine reply and
+adds a summary row to `index.csv` (duration, miles, raw and calibrated
+gallons, MPG, top speed). The oldest drives are deleted past 200 MB or when
+under 48 MB is free; a single file stops growing at 64 MB. Open
+`http://<scanner>/drives` to download; `/api/drives` lists them. Downloads
+are sent a few KB per loop pass without blocking engine polling.
+
 ## Wi-Fi setup
 
 More → Wi-Fi network scans for networks (strongest entry per name, strongest
@@ -171,6 +218,11 @@ LVGL: `touchReads`, `touchReadFailures`, `touchContacts` (reads with a point),
 `touchPresses` (new presses passed to LVGL), `touchOffPanel` (contacts outside
 1024 x 600), and the last raw point and its age. Each new press is also logged
 on the serial console.
+
+## Cylinder balance
+
+Group 0x28's per-cylinder block (selective RPM and fuel corrections) has
+been all zeros in every recorded reply, so there is no cylinder-balance page.
 
 ## Not yet verified on hardware
 

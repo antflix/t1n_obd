@@ -181,6 +181,8 @@ void finishDtcScan(){
 }
 void dtcDetailTick(){
   if(!dtcScan.pending)return;
+  // A scan owned by the other K-line session continues in that session.
+  if((uint8_t)activeModule!=dtcScan.module&&kParkedHas((ModuleId)dtcScan.module))return;
   if(!diagnosticSession||(uint8_t)activeModule!=dtcScan.module){finishDtcScan();return;}
   if(busy||(int32_t)(millis()-dtcScan.due)<0||(int32_t)(millis()-nextPollMs)<0)return;
   uint8_t i=dtcScan.index;uint16_t code=dtcScan.codes[i];

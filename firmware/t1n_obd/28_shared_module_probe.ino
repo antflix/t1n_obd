@@ -30,6 +30,7 @@ String runSharedProbe(unsigned i){
   const SharedProbeTarget &t=sharedTargets[i];
   int ch=-1;for(int k=0;k<4;k++)if(K_OBD[k]==t.obd)ch=k;
   if(ch<0)return "{\"error\":\"OBD channel not wired\"}";
+  auxStop("a module probe is starting");
   busy=true;livePolling=false;diagnosticSession=false;cr2Connected=false;
   allRelaysOff();TX_PIN=K_TX[ch];RX_PIN=K_RX[ch];pinMode(RX_PIN,INPUT_PULLUP);
   activeEcuAddr=t.address;
@@ -159,6 +160,7 @@ String runPin15TimingTest(int fallAdvance,int riseAdvance,uint8_t address){
      riseAdvance-fallAdvance>85)
     return "{\"error\":\"Invalid timing parameters\"}";
   if(K_OBD[1]!=15)return "{\"error\":\"Chip 2 is not on OBD15\"}";
+  auxStop("a timing test is starting");
   busy=true;
   livePolling=false;diagnosticSession=false;cr2Connected=false;
   allRelaysOff();TX_PIN=K_TX[1];RX_PIN=K_RX[1];pinMode(RX_PIN,INPUT_PULLUP);

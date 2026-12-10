@@ -21,6 +21,7 @@ using std::isfinite;
 #include "session_csv.h"
 #include "health_limits.h"
 #include "p4_trip.h"
+#include "p4_fuel_cal.h"
 #include <map>
 #include <string>
 #include <vector>
@@ -41,7 +42,7 @@ static std::map<std::string,std::vector<uint8_t>> nvs;static unsigned nvsWrites=
 struct Preferences {
  bool begin(const char *ns,bool){return !strcmp(ns,"p4dashboard");}
  size_t getBytesLength(const char *k){auto i=nvs.find(k);return i==nvs.end()?0:i->second.size();}
- void getBytes(const char *k,void *out,size_t n){auto i=nvs.find(k);if(i!=nvs.end()&&i->second.size()==n)memcpy(out,i->second.data(),n);}
+ size_t getBytes(const char *k,void *out,size_t n){auto i=nvs.find(k);if(i!=nvs.end()&&i->second.size()==n){memcpy(out,i->second.data(),n);return n;}return 0;}
  void putBytes(const char *k,const void *in,size_t n){nvs[k].assign((const uint8_t*)in,(const uint8_t*)in+n);++nvsWrites;}
  uint8_t getUChar(const char *k,uint8_t d){auto i=nvs.find(k);return i==nvs.end()||i->second.size()!=1?d:i->second[0];}
  void putUChar(const char *k,uint8_t v){putBytes(k,&v,1);}
@@ -50,6 +51,7 @@ struct Preferences {
  void end(){}
 };
 struct Log {void println(const char *s){puts(s);}} Serial;
+static volatile float driveFuelCal=1.0f;  // 38_drive_log.ino
 static uint32_t now=100;static uint32_t millis(){return now;}
 static uint32_t micros(){return 1000u*now;}
 struct NativeCsvLock {bool held=false;bool tryLock(){if(held)return false;held=true;return true;}void unlock(){held=false;}};

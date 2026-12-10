@@ -21,6 +21,7 @@ static void hold(int x,int y,uint32_t ms){
 static void live(int i,float v){p4Snapshot.metric[i]={v,now,true};}
 int main(){if(getenv("P4_NATIVE_NO_UI_MEMORY")){assert(!p4DashboardBegin());assert(p4UiStage==-2&&!p4UiReady);puts("Dashboard memory exhaustion: no lv_init or crash PASS");return 0;}
 assert(p4DashboardBegin());assert(p4UiReady&&p4UiStage==3);
+assert(p4Choice[7]==P4_MPG_NOW&&nvs.count("mpgTile"));
 now+=30;p4DashboardTick();assert(p4DisplayPerf.handler.count==1&&p4DisplayPerf.refresh.count>0);
 assert(p4DisplayPerf.lastRefreshPixels>0);
 assert(p4InputDriver.long_press_time==700&&p4Backlight==100&&!p4Night);
@@ -93,6 +94,8 @@ render("/tmp/p4-test-drive-offline.ppm");
     assert(lv_obj_has_state(p4SensorTabs[page],LV_STATE_CHECKED));
     for(int i=0;i<6;i++)assert(strcmp(text(p4Sensor[i].title),p4Names[page*6+i])==0);
   }
+  assert(!strcmp(text(p4Sensor[0].title),"Instant MPG")&&!strcmp(text(p4Sensor[5].title),"Barometer"));
+  lv_event_send(p4SensorTabs[2],LV_EVENT_CLICKED,nullptr);
   assert(!strcmp(text(p4Sensor[4].value),"900")&&!strcmp(text(p4Sensor[4].unit),"rpm"));
   assert(!strcmp(text(p4Sensor[5].value),"62")&&!strcmp(text(p4Sensor[5].unit),"mph"));
   now+=11000;live(17,100.f);live(16,900.f);p4UpdateUi();
@@ -109,7 +112,8 @@ render("/tmp/p4-test-drive-offline.ppm");
   swipe(300,800,300);assert(p4SensorGroup==0);
   swipe(300,800,300);assert(p4Page==P4_DRIVE&&!p4ChartOverlay&&!p4Picker);
   swipe(800,300,300);assert(p4Page==P4_SENSORS);
-  swipe(800,300,300);swipe(800,300,300);swipe(800,300,300);assert(p4Page==P4_TRIP);
+  swipe(800,300,300);swipe(800,300,300);swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==3);
+  swipe(800,300,300);assert(p4Page==P4_TRIP);
   swipe(800,300,300);assert(p4Page==P4_ALERTS);
   swipe(800,300,300);assert(p4Page==P4_MORE);
   swipe(800,300,300);assert(p4Page==P4_MORE);
@@ -118,7 +122,7 @@ render("/tmp/p4-test-drive-offline.ppm");
   lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   assert(queued==beforeRequests&&!p4Picker);
   p4Snapshot={};p4UpdateUi();
-  puts("LVGL Sensors: all 18 readings, unreported labels, stale dimming, swipe groups/pages and no commands PASS");
+  puts("LVGL Sensors: all 24 readings, unreported labels, stale dimming, swipe groups/pages and no commands PASS");
 }
 
 {
@@ -584,7 +588,34 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   assert(!strcmp(text(p4TripValue[0]),"2.3"));
   lv_event_send(p4TripReset,LV_EVENT_CLICKED,nullptr);assert(p4Trip.meters>0&&strstr(text(lv_obj_get_child(p4TripReset,0)),"Tap again"));
   lv_event_send(p4TripReset,LV_EVENT_CLICKED,nullptr);assert(p4Trip.meters==0&&!strcmp(text(p4TripValue[0]),"0.0")&&!strcmp(text(p4TripValue[5]),"--"));
+  // Fill-up: first entry marks a full tank, the next one calibrates MPG.
+  for(int i=0;i<12;i++){now+=1000;live(17,0);live(16,680);p4UpdateUi();}
+  assert(!p4Driving());
+  p4Tank.clear();p4FuelCal=1;
+  lv_event_send(p4TripFill,LV_EVENT_CLICKED,nullptr);assert(p4FillOverlay&&!strcmp(lv_textarea_get_text(p4FillField),""));
+  lv_textarea_set_text(p4FillField,"12");lv_event_send(p4FillSave,LV_EVENT_CLICKED,nullptr);
+  assert(p4Tank.baseline&&!p4Tank.fills&&strstr(text(p4FillMessage),"Full tank marked"));
+  p4Tank.tank.restore(500,60,3600000);
+  lv_textarea_set_text(p4FillField,"1.");lv_event_send(p4FillSave,LV_EVENT_CLICKED,nullptr);
+  assert(strstr(text(p4FillMessage),"not used")&&!p4Tank.fills);
+  p4Tank.tank.restore(50,5,600000);
+  lv_textarea_set_text(p4FillField,"1.5");lv_event_send(p4FillSave,LV_EVENT_CLICKED,nullptr);
+  assert(strstr(text(p4FillMessage),"Too little fuel")&&!p4Tank.fills);
+  p4Tank.tank.restore(500,60,3600000);
+  lv_textarea_set_text(p4FillField,"17.2");lv_event_send(p4FillSave,LV_EVENT_CLICKED,nullptr);
+  assert(p4Tank.fills==1&&fabs(p4FuelCal-17.2*3.785411784/60)<0.001&&strstr(text(p4FillMessage),"Calibration updated"));
+  assert(strstr(text(p4FillInfo),"from 1 fill-up"));
+  render("/tmp/p4-test-fillup.ppm");
+  lv_event_send(p4FillClear,LV_EVENT_CLICKED,nullptr);assert(p4Tank.fills==1&&strstr(text(lv_obj_get_child(p4FillClear,0)),"Tap again"));
+  lv_event_send(p4FillClear,LV_EVENT_CLICKED,nullptr);assert(!p4Tank.fills&&!p4Tank.baseline&&p4FuelCal==1);
+  p4Tank.tank.restore(500,60,3600000);p4Tank.baseline=true;p4Tank.fillUp(17.2);p4FuelCal=p4Tank.factor;
+  p4FillClose(nullptr);lv_timer_handler();assert(!p4FillOverlay);
+  p4UpdateUi();assert(strstr(text(p4TripCalNote),"calibrated")&&strstr(text(p4TripCalNote),"1 fill-up"));
+  // Moving locks the fill-up entry.
+  now+=1000;live(17,50);p4UpdateUi();lv_event_send(p4TripFill,LV_EVENT_CLICKED,nullptr);assert(!p4FillOverlay);
+  p4Tank.clear();p4FuelCal=1;
   p4Snapshot={};now+=11000;p4UpdateUi();
+  puts("LVGL Fill-up: full tank, too-soon, calibration, two-tap clear and moving lock PASS");
   puts("LVGL Trip: distance from fresh speed only, moving time, instant/average MPG, idle fuel flow, peaks, reconnect survival and two-tap reset PASS");
 }
 

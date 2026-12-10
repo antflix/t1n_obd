@@ -93,14 +93,22 @@ static const char* FIRMWARE_VERSION = "1.10.47-abs-manual-start-stop-r3";
 static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification-r2";
 #else
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-static const char* FIRMWARE_VERSION = "1.10.65-p4-mpg-link-r1";
+static const char* FIRMWARE_VERSION = "1.10.66-p4-dual-kline-r1";
 #else
 static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";
 #endif
 #endif
 WebServer web(80);
 uint32_t lastMainLoopMs=0;
-HardwareSerial KL(2);
+// K-line UARTs: the engine's session on UART2 and, on the P4, a second session
+// for scheduled module checks on UART3 (21_kline_context.ino). KL names the
+// UART of whichever session context is loaded.
+HardwareSerial KLMain(2);
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+HardwareSerial KLAux(3);
+#endif
+HardwareSerial *klPort=&KLMain;
+#define KL (*klPort)
 Preferences prefs;
 
 // ---------------- Configurable scanner settings ----------------
@@ -191,6 +199,15 @@ int relayIndexForModule(ModuleId m);
 bool selectRelayForModule(ModuleId m);
 String relayDiagnosticsJson();
 bool manualRelayTest(int idx,String &result);
+int kReservedChannel();
+bool kParkedHas(ModuleId m);
+bool auxSupported(ModuleId m);
+bool auxActive();
+void driveLogEvent(const String &line);void driveLogBegin();void driveLogTick();void driveSendTick();void driveLogRoutes();
+bool auxStart(ModuleId mod,uint32_t limitMs);
+void auxStop(const char *why);
+void auxTick();
+void kContextBegin();
 ModuleId activeModule = MOD_ENGINE;
 uint8_t activeEcuAddr = 0x12;
 ModuleId requestedModule = MOD_ENGINE;

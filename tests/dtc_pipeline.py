@@ -24,6 +24,7 @@ FaultInbox faultInbox;String faultInboxError;bool faultInboxDirty=false;
 bool faultInboxSave(){faultInboxDirty=false;return true;}
 uint32_t ticks=0,epoch=0;uint32_t millis(){return ticks;}uint32_t historyNow(){return epoch;}
 bool busy=false,diagnosticSession=true,eventsWritable=true;uint8_t activeModule=0;
+enum ModuleId : uint8_t {};bool kParkedHas(ModuleId){return false;}  // no second K-line here
 uint32_t nextPollMs=0;struct {uint32_t pollIntervalMs=1000;}cfg;String dtcText;
 std::map<std::string,String> saved;std::map<std::string,uint32_t> times;unsigned writes=0;
 struct Preferences{

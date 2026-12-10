@@ -285,6 +285,7 @@ void absQualificationStatus(){
 }
 void absQualificationStart(){
   if(!absQualificationAvailable())return;
+  auxStop("ABS qualification is starting");
   bool readOnly=web.arg("mode")=="read-only";
   if((web.arg("mode").length()&&!readOnly)||web.arg("confirm")!=(readOnly?"parked-key-on-engine-off-read-only":ABS_QUAL_CONFIRM)){
     web.send(400,"application/json","{\"error\":\"Confirm parked, ignition ON, engine stopped and OBD connected\"}");return;

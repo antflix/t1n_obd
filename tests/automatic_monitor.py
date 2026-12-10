@@ -39,12 +39,17 @@ void monitorStart(ModuleId);
 struct LiveFocus{uint8_t actual=0,target=0;uint32_t until=0;};
 LiveFocus testFocus;LiveFocus liveFocusRead(){return testFocus;}
 EngineLinkStats engineLink;
+// Second K-line (21_kline_context.ino): off unless a test turns it on.
+bool testAux=false,testAuxActive=false;std::vector<ModuleId> auxStarts;
+bool auxSupported(ModuleId m){return testAux&&(m==MOD_EGS||m==MOD_HZR);}
+bool auxActive(){return testAuxActive;}
+bool auxStart(ModuleId m,uint32_t){auxStarts.push_back(m);testAuxActive=true;return true;}
 '''+monitor[a:b]+r'''
 MonModule monModules[6];bool monOwnSession=false;
 uint32_t monStartMs=0,monRetryMs=0,monEgsDue=0,monHzrDue=0,monLastClockLogMs=0;
 ModuleId monTarget=MOD_ENGINE;String monLastError;
 '''
-for sig in ['void monitorBegin(', 'void monitorStart(', 'void monitorTick(', 'void monitorPersistedSample(']:program+=function(monitor,sig)+'\n'
+for sig in ['void monitorBegin(', 'void monitorStart(', 'void monitorBeside(', 'void monitorTick(', 'void monitorPersistedSample(']:program+=function(monitor,sig)+'\n'
 a=routes.index(' const char* manualRoutes[]');b=routes.index('\n });',a)+len('\n });')
 program+=r'''
 constexpr int HTTP_POST=1;
@@ -99,7 +104,16 @@ int main(){
   entry.second();assert(web.status==409&&web.body.find("AUTOMATIC_MONITORING")!=String::npos);
   assert(connections.size()==before&&monTarget==priorTarget&&diagnosticSession==priorSession);
  }
- std::cout<<"Automatic monitor: browser-free boot, 200 failures/recovery, one retry owner, session loss, secondary visits, no ABS, busy/wrap and manual HTTP409 PASS\n";
+ {
+  // With a second K-line, checks run beside the engine: no engine reconnect.
+  busy=false;diagnosticSession=livePolling=true;activeModule=monTarget=MOD_ENGINE;ticks+=200000;monStartMs=ticks-120000;
+  testAux=true;testFocus={0x10,0,ticks+60000};ModuleId priorModule=activeModule;before=connections.size();
+  monEgsDue=ticks;monitorTick();assert(auxStarts.size()==1&&auxStarts[0]==MOD_EGS&&activeModule==priorModule&&connections.size()==before);
+  monHzrDue=ticks;monitorTick();assert(auxStarts.size()==1);  // one aux session at a time
+  testAuxActive=false;monitorTick();assert(auxStarts.size()==2&&auxStarts[1]==MOD_HZR&&connections.size()==before);
+  testAux=testAuxActive=false;testFocus={};diagnosticSession=livePolling=false;
+ }
+ std::cout<<"Automatic monitor: second K-line checks beside the engine, browser-free boot, 200 failures/recovery, one retry owner, session loss, secondary visits, no ABS, busy/wrap and manual HTTP409 PASS\n";
 #ifdef T1N_ABS_OFF_QUALIFICATION
  before=connections.size();qualificationOwns=true;monRetryMs=ticks;
  monitorStart(MOD_ABS);monitorTick();assert(connections.size()==before);

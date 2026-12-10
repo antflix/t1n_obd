@@ -1,4 +1,5 @@
 #include "../firmware/t1n_obd/fuel_economy.h"
+#include "../firmware/t1n_obd/p4_fuel_cal.h"
 #include <cassert>
 #include <limits>
 
@@ -68,4 +69,28 @@ int main() {
   assert(f.instant(4000, 2200).state == InstantState::EngineOff);
   f.addFlow(Flow{5000, 0, 1, false}, 3000);  // fuel without a running engine is contradictory
   assert(f.instant(5000, 2200).state == InstantState::Missing);
+
+  // Restore after a restart keeps totals; the next sample starts a new segment.
+  Trip r;r.restore(100,10,3600000);
+  assert(r.averageMpg(mpg)&&r.coveredMs()==3600000);
+  r.addFlow(Flow{1000,100,9,true},3000);assert(r.km()==100&&r.liters()==10);
+  r.restore(-1,5,0);assert(r.km()==0&&r.liters()==0);
+
+  // Fill-up calibration: first entry marks a full tank, then pumped/estimated.
+  P4FuelCal cal;
+  assert(cal.fillUp(0)==P4FuelCal::Result::Invalid&&cal.fillUp(80)==P4FuelCal::Result::Invalid);
+  assert(cal.fillUp(20)==P4FuelCal::Result::Started&&cal.baseline&&cal.factor==1.0f);
+  // One hour at 80 km/h on 10 L/h (estimated): 80 km, 10 L.
+  for(uint32_t t=0;t<=3600000;t+=1000)cal.add(t,true,80,10,true);
+  near(cal.tank.liters(),10);
+  assert(cal.fillUp(3)==P4FuelCal::Result::TooSoon&&cal.factor==1.0f&&cal.tank.liters()==0);
+  for(uint32_t t=0;t<=7200000;t+=1000)cal.add(t,true,80,10,true);  // 20 L estimated
+  assert(cal.fillUp(20*1.1/litersPerUsGallon)==P4FuelCal::Result::Calibrated&&cal.fills==1);
+  assert(std::abs(cal.factor-1.1f)<1e-4f&&cal.tank.liters()==0);
+  for(uint32_t t=0;t<=7200000;t+=1000)cal.add(t,true,80,10,true);
+  assert(cal.fillUp(60)==P4FuelCal::Result::Rejected&&cal.fills==1);  // 227 L for 20 L: a typo
+  for(uint32_t t=0;t<=3*3600000u;t+=1000)cal.add(t,true,80,10,true);  // 30 L estimated
+  assert(cal.fillUp(30*1.0/litersPerUsGallon)==P4FuelCal::Result::Calibrated&&cal.fills==2);
+  assert(std::abs(cal.factor-float(52.0/50.0))<1e-4f);  // (22+30)/(20+30), by fuel amount
+  cal.add(0,false,0,0,false);cal.clear();assert(!cal.baseline&&cal.factor==1.0f);
 }

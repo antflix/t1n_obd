@@ -22,10 +22,11 @@ struct P4SavedTrendJob {
   bool start(uint32_t generation,uint8_t metric,Range window,uint32_t tick){
     static const char *const keys[]={"coolant","oilTemp","battery","rail",
       "boost","lowFuel","railTarget","boostTarget","intake","fuelTemp","egtPre",
-      "egtPost","load","egr","boostDuty","fuelQty","rpm","speed"};
+      "egtPost","load","egr","boostDuty","fuelQty","rpm","speed",
+      "","","fuelRate","pedal1","drvCurrent","atmos"};  // MPG is derived, not saved
     static const char *const ranges[]={"1h","24h","7d","30d","all"};
     if(!generation||metric>=sizeof(keys)/sizeof(*keys)||
-       (unsigned)window>=sizeof(ranges)/sizeof(*ranges))return false;
+       (unsigned)window>=sizeof(ranges)/sizeof(*ranges)||!*keys[metric])return false;
     cancel();
     view.generation=generation;view.state=State::Reading;started=tick;
     id=keys[metric];range=ranges[(unsigned)window];return true;

@@ -19,6 +19,7 @@ class String:public std::string {public:using std::string::string;String(const s
 constexpr int HTTP_GET=0,HTTP_POST=1;
 Fake operatorIO;Runner operatorRun(operatorIO);uint32_t ticks=0;uint32_t millis(){return ticks;}
 bool operatorOwns(){return operatorRun.owns();}
+void auxStop(const char*){}  // second K-line (21_kline_context.ino)
 String jsonEscape(const String&s){return s;}
 String operatorStatusJson(){return "{\"state\":\"fixture\"}";}
 struct Web {std::map<std::string,std::function<void()>> routes;std::map<std::string,String> args;String body;int code=0;

@@ -33,7 +33,9 @@ void allRelaysOff() {
   // Legacy name retained for existing session/config call sites.
   // Never drive a K-line dominant as part of channel switching.
   if(uartAttached){KL.end();uartAttached=false;}
-  for(int i=0;i<4;i++)if(relayGpioUsable(K_TX[i])){pinMode(K_TX[i],OUTPUT);digitalWrite(K_TX[i],HIGH);}
+  // Leave the other session's channel alone: its UART owns that TX pin.
+  const int reserved=kReservedChannel();
+  for(int i=0;i<4;i++)if(i!=reserved&&relayGpioUsable(K_TX[i])){pinMode(K_TX[i],OUTPUT);digitalWrite(K_TX[i],HIGH);}
 }
 void initRelayRouting(){
   allRelaysOff();

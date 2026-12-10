@@ -158,7 +158,7 @@ String operatorStatusJson(){
 }
 void operatorSendStatus(int code=200){web.sendHeader("Cache-Control","no-store");web.send(code,"application/json",operatorStatusJson());}
 bool operatorAction(const String &action,int id,uint32_t job,bool confirmed,int observation){
- if(action=="start")return operatorRun.start(id,confirmed,millis());
+ if(action=="start"){auxStop("a guided test is starting");return operatorRun.start(id,confirmed,millis());}
  if(action=="stop"||action=="cancel")return operatorRun.stop(job);
  if(action=="next")return operatorRun.next(job,millis());
  if(action=="recover")return operatorRun.recover(job,confirmed);

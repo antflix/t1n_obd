@@ -37,6 +37,7 @@ using WebServer=FakeWeb;
 enum ModuleId {MOD_ENGINE,MOD_ABS};
 ModuleId activeModule=MOD_ENGINE,monTarget=MOD_ENGINE;
 bool busy=false,diagnosticSession=true,cr2Connected=true,livePolling=true,hzrFanOverrideActive=false;
+void auxStop(const char*){}  // second K-line (21_kline_context.ino)
 bool absKm20=true,monOwnSession=true,goodVariant=true,connectOkay=true;
 struct {bool pending=false;}dtcScan;
 struct {uint32_t baud=10400,p3MinMs=60,byteSpacingUs=5952;uint8_t testerAddr=0xf3;}cfg;

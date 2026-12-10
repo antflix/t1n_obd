@@ -205,6 +205,17 @@ void monitorStart(ModuleId mod){
     dtcDetailBeginSession((uint8_t)mod);readDTCs();lastDtcScanMs=millis();
   }
 }
+// A scheduled check on the auxiliary K-line session; the engine keeps running.
+void monitorBeside(ModuleId mod,uint32_t limitMs){
+  MonModule &m=monModules[(uint8_t)mod];
+  if(auxStart(mod,limitMs)){
+    m.connects++;m.lastConnectionMs=millis();
+    monitorLog("CONNECTED",mod,moduleName(mod)+String(" (second K-line)"));
+  } else {
+    m.failures++;
+    monitorLog("CONNECT_FAILED",mod,"second K-line: "+lastError);
+  }
+}
 void monitorTick(){
 #ifdef T1N_ABS_OFF_QUALIFICATION
   if(absQualificationOwnsUart())return;
@@ -240,20 +251,28 @@ void monitorTick(){
   }
   // At least 120 s engine duty before any intermittent diagnostic window.
   if(now-monStartMs<120000UL)return;
-  // Each transmission or climate visit pauses engine data for about 15 s. A
-  // trend chart open on the touchscreen means someone is watching the engine,
-  // so hold visits while it stays open, for at most 15 minutes at a time.
+  // With a second UART (21_kline_context.ino) the transmission and climate
+  // checks run beside the engine session, which stays connected.
+  if(auxActive())return;
+  const bool beside=auxSupported(MOD_EGS)&&auxSupported(MOD_HZR);
+  // Without it, each visit pauses engine data for about 15 s. A trend chart
+  // open on the touchscreen means someone is watching the engine, so hold
+  // visits while it stays open, for at most 15 minutes at a time.
   static uint32_t monDeferSince=0;
   const LiveFocus focus=liveFocusRead();
-  if(focus.actual&&int32_t(focus.until-now)>0){
+  if(!beside&&focus.actual&&int32_t(focus.until-now)>0){
     if(!monDeferSince)monDeferSince=now?now:1;
     if(now-monDeferSince<900000UL)return;
   } else monDeferSince=0;
   if((int32_t)(now-monEgsDue)>=0){
-    monEgsDue=now+240000UL;monDeferSince=0;engineLink.visits++;monitorStart(MOD_EGS);return;
+    monEgsDue=now+240000UL;monDeferSince=0;
+    if(beside)monitorBeside(MOD_EGS,12000UL);else{engineLink.visits++;monitorStart(MOD_EGS);}
+    return;
   }
   if((int32_t)(now-monHzrDue)>=0){
-    monHzrDue=now+900000UL;monDeferSince=0;engineLink.visits++;monitorStart(MOD_HZR);return;
+    monHzrDue=now+900000UL;monDeferSince=0;
+    if(beside)monitorBeside(MOD_HZR,8000UL);else{engineLink.visits++;monitorStart(MOD_HZR);}
+    return;
   }
 }
 String monitorStatusJson(){

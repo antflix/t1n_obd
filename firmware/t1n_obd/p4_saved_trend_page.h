@@ -55,6 +55,7 @@ static void p4SavedTick(){
     case State::Unavailable: status="No microSD history. View readings from this session.";break;
     case State::ClockRequired: status="Clock not set. Select All retained.";break;
     case State::Busy: status="History is busy. Change range or reopen to retry.";break;
+    case State::Invalid: status=p4SavedMetricIndex==P4_MPG_NOW||p4SavedMetricIndex==P4_MPG_TRIP?"MPG is worked out live, not saved. See Trip and the drive logs.":"Could not read saved history.";break;
     default: status="Could not read saved history.";break;
   }
   lv_obj_invalidate(p4SavedPlot);

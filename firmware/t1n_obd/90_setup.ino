@@ -179,6 +179,7 @@ void setupRoutes(){
  web.collectHeaders(cacheHeaders,1);
  sessionCsvRoutes();
 #endif
+ driveLogRoutes();
 #ifdef T1N_ABS_OFF_QUALIFICATION
  absQualificationRoutes();
 #endif
@@ -359,7 +360,7 @@ if(absQualificationOwnsUart())return;
 #endif
 if(operatorOwns()){Update.abort();return;}if(up.status==UPLOAD_FILE_START){livePolling=false;diagnosticSession=false;releaseKL();if(!up.filename.endsWith(".bin")){Update.abort();return;}Update.begin(UPDATE_SIZE_UNKNOWN,U_FLASH);}else if(up.status==UPLOAD_FILE_WRITE){if(!Update.hasError())Update.write(up.buf,up.currentSize);}else if(up.status==UPLOAD_FILE_END){if(!Update.hasError())Update.end(true);}else if(up.status==UPLOAD_FILE_ABORTED)Update.abort();});
 }
-void setup(){Serial.begin(115200);logText.reserve(RAW_LOG_BYTES);activityLogText.reserve(ACTIVITY_LOG_BYTES);pinMode(RX_PIN,INPUT);loadAllSettings();applyWifiSettings();initRelayRouting();releaseKL();// Connect the station *before* starting SoftAP. A single-radio ESP32 otherwise
+void setup(){Serial.begin(115200);logText.reserve(RAW_LOG_BYTES);activityLogText.reserve(ACTIVITY_LOG_BYTES);pinMode(RX_PIN,INPUT);loadAllSettings();applyWifiSettings();initRelayRouting();kContextBegin();releaseKL();// Connect the station *before* starting SoftAP. A single-radio ESP32 otherwise
 // has to arbitrate channels while authenticating to AntNet.
 WiFi.mode(WIFI_STA);WiFi.setSleep(false);WiFi.onEvent(wifiEventLog);
 WiFi.setAutoReconnect(true);
@@ -374,7 +375,7 @@ WiFi.mode(WIFI_AP_STA);WiFi.softAP(apSSID.c_str(),apPASS.c_str());
 p4SessionCsvMutex.begin();
 p4HistoryMutex.begin();
 #endif
-sdInitialize();historyBegin();pointerBegin();monitorBegin();setupRoutes();web.begin();activity("T1N Scanner "+String(FIRMWARE_VERSION)+" booted");logx(String("T1N Scanner ")+FIRMWARE_VERSION+" ready");logx(String("AP http://")+WiFi.softAPIP().toString()+" | station "+(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():String("not connected")));setStatus("DISCONNECTED - SELECT MODULE");
+sdInitialize();driveLogBegin();historyBegin();pointerBegin();monitorBegin();setupRoutes();web.begin();activity("T1N Scanner "+String(FIRMWARE_VERSION)+" booted");logx(String("T1N Scanner ")+FIRMWARE_VERSION+" ready");logx(String("AP http://")+WiFi.softAPIP().toString()+" | station "+(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():String("not connected")));setStatus("DISCONNECTED - SELECT MODULE");
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
 audibleBegin();
 if(xTaskCreatePinnedToCore(p4DisplayTestTask,"display-ui",12288,nullptr,1,nullptr,0)!=pdPASS)
@@ -398,12 +399,13 @@ web.handleClient();
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
 sessionCsvTick();
 #endif
+driveSendTick();driveLogTick();
 #ifdef T1N_ABS_OFF_QUALIFICATION
 if(absQualificationOwnsUart()){
  absQualificationTick();if(!absQualificationHolding()){criticalAlertsTick();historyQueryTick();}
 }else
 #endif
-{operatorTick();if(!operatorOwns()){hzrFanTick();dtcDetailTick();engineIdentificationTick();livePollTick();criticalAlertsTick();historyTick();historyQueryTick();monitorTick();if(diagnosticSession&&!busy&&!dtcScan.pending&&(activeModule==MOD_ENGINE||activeModule==MOD_EGS)&&millis()-lastDtcScanMs>=60000){readDTCs();lastDtcScanMs=millis();}if(diagnosticSession&&activeModule!=MOD_ABS&&!busy&&!livePolling&&!pointerOwns()&&millis()-lastGoodTrafficMs>=cfg.keepaliveIntervalMs){busy=true;testerPresent();busy=false;}}}if(wifiSSID.length()&&WiFi.status()!=WL_CONNECTED&&millis()-lastWifiRetryMs>90000){
+{operatorTick();if(operatorOwns())auxStop("a guided test owns the K-lines");else{hzrFanTick();dtcDetailTick();engineIdentificationTick();livePollTick();auxTick();criticalAlertsTick();historyTick();historyQueryTick();monitorTick();if(diagnosticSession&&!busy&&!dtcScan.pending&&(activeModule==MOD_ENGINE||activeModule==MOD_EGS)&&millis()-lastDtcScanMs>=60000){readDTCs();lastDtcScanMs=millis();}if(diagnosticSession&&activeModule!=MOD_ABS&&!busy&&!livePolling&&!pointerOwns()&&millis()-lastGoodTrafficMs>=cfg.keepaliveIntervalMs){busy=true;testerPresent();busy=false;}}}if(wifiSSID.length()&&WiFi.status()!=WL_CONNECTED&&millis()-lastWifiRetryMs>90000){
  lastWifiRetryMs=millis();wifiConnectAttempts++;
  // Do not forcibly disconnect an already-connecting station every 30 seconds.
  WiFi.begin(wifiSSID.c_str(),wifiPASS.c_str());
