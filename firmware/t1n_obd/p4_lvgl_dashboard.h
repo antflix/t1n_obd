@@ -16,7 +16,9 @@
 // on the display task and never opens ECU sessions or accesses browser history.
 struct P4Metric { float value; uint32_t updated; bool valid; };
 static constexpr int P4_METRICS=18, P4_POINTS=96;
-struct P4Snapshot { P4Metric metric[P4_METRICS]; bool connected; uint32_t generation,admittedAt; };
+// Channels past the selectable metrics feed charts only (target lines).
+static constexpr int P4_IDLE_TARGET=18, P4_CHANNELS=19;
+struct P4Snapshot { P4Metric metric[P4_CHANNELS]; bool connected; uint32_t generation,admittedAt; };
 static const char *const p4Names[P4_METRICS]={"Coolant", "Engine oil", "Battery", "Fuel rail", "Boost / MAP", "Low-side fuel", "Rail target", "Boost target", "Intake air", "Fuel temperature", "EGT before cat", "EGT after cat", "Engine load", "EGR duty", "Boost duty", "Fuel quantity", "Engine RPM", "Vehicle speed"};
 static const char *const p4Units[P4_METRICS]={"F","F","V","psi","psi","psi","psi","psi","F","F","F","F","%","%","%","mm3","rpm","mph"};
 static portMUX_TYPE p4SnapshotLock=portMUX_INITIALIZER_UNLOCKED;
@@ -348,8 +350,8 @@ static void p4ApplyAlertAck() {
     }
 }
 static void p4PublishReadings() {
-  const ValueState *v[P4_METRICS]={&engCoolant,&engOilTemp,&engBattery,&engRail,&engBoost,&engLowFuel,&engRailTarget,&engBoostTarget,&engIntake,&engFuelTemp,&engEgtPre,&engEgtPost,&engLoad,&engEgr,&engBoostDuty,&engFuelQty,&engRpm,&engSpeed};
-  P4Snapshot s{}; for(int i=0;i<P4_METRICS;i++) s.metric[i]=p4Metric(*v[i]);
+  const ValueState *v[P4_CHANNELS]={&engCoolant,&engOilTemp,&engBattery,&engRail,&engBoost,&engLowFuel,&engRailTarget,&engBoostTarget,&engIntake,&engFuelTemp,&engEgtPre,&engEgtPost,&engLoad,&engEgr,&engBoostDuty,&engFuelQty,&engRpm,&engSpeed,&engIdleTarget};
+  P4Snapshot s{}; for(int i=0;i<P4_CHANNELS;i++) s.metric[i]=p4Metric(*v[i]);
   s.connected=cr2Connected&&diagnosticSession;
   s.generation=p4SessionCsvConnection;s.admittedAt=p4SessionCsvAdmittedAt;
   const uint32_t now=millis();
@@ -978,6 +980,7 @@ static bool p4DashboardBegin() {
   if(!p4BeginBus()) { p4UiStage=-1;Serial.println("LT7381 8080 bus initialization failed"); return false; }
   if(!t1n_lvgl_pool_alloc(LV_MEM_SIZE)) { p4UiStage=-2;Serial.println("Dashboard memory unavailable; scanner remains online"); return false; }
   p4UiStage=2;
+  p4TraceBegin();  // PSRAM trend trace; charts say so when it is unavailable
   lv_init(); lv_disp_draw_buf_init(&p4DrawBuffer,p4Pixels,nullptr,1024*8);
   lv_disp_drv_init(&p4DisplayDriver); p4DisplayDriver.hor_res=1024; p4DisplayDriver.ver_res=600;
   p4DisplayDriver.flush_cb=p4Flush; p4DisplayDriver.monitor_cb=p4RefreshMonitor; p4DisplayDriver.draw_buf=&p4DrawBuffer; lv_disp_drv_register(&p4DisplayDriver);
@@ -1021,6 +1024,7 @@ static bool p4DashboardBegin() {
 }
 static void p4DashboardTick() {
   uint32_t now=millis(); lv_tick_inc(now-p4LastTick); p4LastTick=now;
+  p4TraceTick(now);
   if(now-p4LastUi>=1000) {
     p4LastUi=now;const uint32_t start=micros();
     P4DisplayPerf::begin(p4DisplayPerf.ui,start);p4UpdateUi();

@@ -88,6 +88,34 @@ stoppable), alert rule editing and Save, CSV export, saved history, Drive tile
 changes, Wi-Fi changes and layout reset. Brightness, night mode, mute, volume
 and alert acknowledgment stay available.
 
+## Trend charts
+
+Tap any Drive or Sensors tile to open its trend. Every genuine ECU update is
+kept in a per-reading PSRAM trace (4,096 updates per reading, about 55 minutes
+at fast updates and several hours at normal rotation); nothing is
+interpolated. The chart offers 1 min, 5 min, 15 min and whole-session windows,
+scales its Y axis to the visible data with labelled ticks, and labels the time
+axis with session time. When a window holds more updates than the chart can
+draw, each bin keeps its minimum and maximum, so oscillations such as idle
+hunting stay visible. Points are drawn as dots while sparse, so the true
+sample spacing shows; silences over 12 s break the line.
+
+Readings with an ECU target show it as a second (orange) line: rail pressure
+with rail target, boost with boost target, and engine RPM with the ECU idle
+target (live group 0x30). Opening a target opens its actual. The readout
+shows the newest (or inspected) value, the target at that time and the
+difference; drag on the chart to inspect, which pauses the view until Live.
+The strip under the chart gives min, average, max, swing, the number of
+updates and their average spacing.
+
+While a chart is open the engine poller reads that chart's live groups more
+often (`live_focus.h`): actual, target, actual, then the normal rotation, at
+the configured request spacing. With the default 300 ms spacing the charted
+reading updates about every 0.8 s instead of every 3-4 s, and the other groups
+still refresh about every 14 s. The request expires 5 s after the chart stops
+renewing it. The session CSV export still uses the coarse 96-point session
+cache.
+
 ## Wi-Fi setup
 
 More → Wi-Fi network scans for networks (strongest entry per name, strongest

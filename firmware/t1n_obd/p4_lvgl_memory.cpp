@@ -22,3 +22,8 @@ extern "C" void *t1n_lvgl_pool_alloc(size_t size) {
 }
 
 extern "C" int t1n_lvgl_pool_location(void) { return poolLocation; }
+
+// The touchscreen trend trace is too large for internal RAM; PSRAM or nothing.
+extern "C" void *t1n_trace_alloc(size_t size) {
+  return size ? heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : nullptr;
+}

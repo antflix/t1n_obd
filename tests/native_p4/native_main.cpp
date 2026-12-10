@@ -458,25 +458,23 @@ p4AlertsShared={};p4UpdateUi();
   puts("LVGL session CSV: More entry, QR link, metric selection, no-data buttons, genuine snapshot serialization, expiry, reconnect and driving lock PASS");
   lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   assert(p4Choice[0]==0);
-  now+=15000;live(0,82.f);p4UpdateUi();
-  now+=5000;live(0,88.f);p4UpdateUi();
-  now+=30000;p4Snapshot.metric[0].valid=false;p4UpdateUi();
-  now+=5000;live(0,93.f);p4UpdateUi();
+  now+=15000;live(0,82.f);p4UpdateUi();p4TraceTick(now);
+  now+=5000;live(0,88.f);p4UpdateUi();p4TraceTick(now);
+  now+=30000;p4Snapshot.metric[0].valid=false;p4UpdateUi();p4TraceTick(now);
+  now+=5000;live(0,93.f);p4UpdateUi();p4TraceTick(now);
   lv_event_send(p4Drive[0].card,LV_EVENT_SHORT_CLICKED,nullptr);
-  assert(p4ChartOverlay&&p4ChartMetric==0);
-  const int last=p4HistoryCount-1;
-  assert(p4ChartPick==last);
-  auto *x=lv_chart_get_x_array(p4ChartDetail,p4ChartDetailSeries);
-  auto *y=lv_chart_get_y_array(p4ChartDetail,p4ChartDetailSeries);
-  assert(x[0]==0&&x[last]==1000&&y[last]==970);
-  assert(!strcmp(text(p4ChartReading),"199 F"));
+  assert(p4ChartOverlay&&p4ChartMetric==0&&p4ChartTarget<0);
+  {const LiveFocus f=liveFocusRead();assert(f.actual==0x10&&!f.target&&int32_t(f.until-now)>0);}
+  if(p4TraceReady())assert(!strcmp(text(p4ChartReading),"199 F")&&strstr(text(p4ChartTime),"Latest"));
   render("/tmp/p4-test-chart-detail.ppm");
   lv_event_send(p4ChartClose,LV_EVENT_CLICKED,nullptr);
-  assert(!p4ChartOverlay&&queued==before);
+  assert(!p4ChartOverlay&&queued==before&&!liveFocusPick(liveFocusRead(),now,0));
+  // One warm-up: LVGL keeps scratch buffers after first use; repeats must stay flat.
+  p4ChartDetailOpen(0);p4ChartDetailClose(nullptr);
   lv_mem_monitor_t chartMem;lv_mem_monitor(&chartMem);const size_t chartFree=chartMem.free_size;
   for(int i=0;i<30;i++){p4ChartDetailOpen(0);p4ChartDetailClose(nullptr);}
   lv_mem_monitor(&chartMem);assert(chartMem.free_size+1000>=chartFree);
-  puts("LVGL XY session chart: opened from a Drive tile tap, stable repeated opens PASS");
+  puts("LVGL trend chart: opened from a Drive tile tap, focus request, stable repeated opens PASS");
 }
 
 lv_event_send(p4Nav[P4_MORE],LV_EVENT_CLICKED,nullptr);
@@ -645,6 +643,95 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   lv_event_send(p4WifiButton,LV_EVENT_CLICKED,nullptr);assert(p4WifiOverlay&&p4WifiTake(r));
   lv_event_send(lv_obj_get_child(p4WifiOverlay,1),LV_EVENT_CLICKED,nullptr);assert(!p4WifiOverlay);
   puts("LVGL Wi-Fi: scan list, dedupe/sort, password entry and validation, open network, queued save, status, swipe and driving lock PASS");
+}
+
+{
+  // Trace ring: genuine updates only, oldest dropped when full.
+  static P4TracePoint small[8];P4TraceRing r;r.bind(small,8);
+  for(uint32_t t=0;t<10;t++)assert(r.add(t*100,float(t)));
+  assert(r.count==8&&r.get(0).at==200&&r.newest().at==900&&!r.add(900,1)&&!r.add(800,1)&&!r.add(1000,NAN));
+  assert(r.lowerBound(250)==1&&r.lowerBound(0)==0&&r.lowerBound(5000)==8);
+  P4PlotPoint out[64];P4TraceStats st;
+  int n=p4TracePlot(r,0,2000,1000,out,64,&st);
+  assert(n==8&&st.count==8&&st.low==2&&st.high==9&&fabsf(st.mean-5.5f)<1e-4f&&st.interval==100);
+  // Thinning keeps every bin's extremes: a 700 +/- 40 hunt survives 2000 -> 60 points.
+  static P4TracePoint bigMemory[4096];P4TraceRing osc;osc.bind(bigMemory,4096);
+  for(uint32_t i=0;i<2000;i++)osc.add(i*250,700+40*sinf(i*0.9f));
+  n=p4TracePlot(osc,0,2000*250,5000,out,60,&st);
+  float lo=1e9,hi=-1e9;for(int i=0;i<n;i++){lo=fminf(lo,out[i].value);hi=fmaxf(hi,out[i].value);}
+  assert(n<=60&&n>=40&&lo==st.low&&hi==st.high&&st.high-st.low>79&&st.interval==250);
+  for(int i=1;i<n;i++)assert(out[i].at>=out[i-1].at);
+  // A silence longer than the gap limit breaks the line instead of bridging it.
+  static P4TracePoint gapMemory[16];P4TraceRing g;g.bind(gapMemory,16);
+  g.add(0,1);g.add(1000,2);g.add(20000,3);g.add(21000,4);
+  n=p4TracePlot(g,0,30000,12000,out,64);assert(n==5&&isnan(out[2].value)&&out[3].value==3);
+  P4TracePoint at;assert(p4TraceAtOrBefore(g,19999,at)&&at.value==2&&p4TraceAtOrBefore(g,0,at)&&at.value==1);
+  float mn,mx,step;int iv;
+  p4NiceAxis(655,748,mn,mx,step,iv);assert(mn==650&&mx==750&&step==25&&iv==4);
+  p4NiceAxis(14.1f,14.1f,mn,mx,step,iv);assert(iv>=1&&iv<=6&&mn<=13.96f&&mx>=14.24f);
+  p4NiceAxis(NAN,NAN,mn,mx,step,iv);assert(mx>mn&&iv>=1);
+  // Poller focus: actual, target, actual, normal rotation; expiry ends it.
+  const LiveFocus f{0x10,0x30,1000};
+  assert(liveFocusPick(f,500,0)==0x10&&liveFocusPick(f,500,1)==0x30&&liveFocusPick(f,500,2)==0x10&&!liveFocusPick(f,500,3));
+  assert(!liveFocusPick(f,1000,0)&&liveFocusPick(LiveFocus{0x12,0,1000},0,1)==0x12);
+  puts("Trend trace: ring, min/max thinning, gap breaks, nice axis and poller focus pattern PASS");
+
+  // RPM hunting at idle, updated every 0.5 s, with the ECU idle target.
+  lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
+  p4Snapshot={};p4Snapshot.connected=true;p4Snapshot.generation=300;p4Snapshot.admittedAt=now;
+  p4UpdateUi();p4TraceTick(now);
+  for(int i=0;i<120;i++){
+    now+=500;live(16,700+45*sinf(i*1.3f));
+    if(i%4==0)live(P4_IDLE_TARGET,680);
+    p4TraceTick(now);
+  }
+  p4UpdateUi();
+  p4ChartDetailOpen(16);
+  assert(p4ChartOverlay&&p4ChartMetric==16&&p4ChartTarget==P4_IDLE_TARGET);
+  {const LiveFocus focus=liveFocusRead();assert(focus.actual==0x10&&focus.target==0x30);}
+  if(p4TraceReady()){
+    assert(p4Trace[16].count==120&&p4Trace[P4_IDLE_TARGET].count==30);
+    int points=0,targets=0;lv_coord_t ylo=1000,yhi=0;
+    for(int i=0;i<P4_PLOT;i++){
+      if(p4ChartAY[i]!=LV_CHART_POINT_NONE){points++;if(p4ChartAY[i]<ylo)ylo=p4ChartAY[i];if(p4ChartAY[i]>yhi)yhi=p4ChartAY[i];}
+      if(p4ChartTY[i]!=LV_CHART_POINT_NONE)targets++;
+    }
+    assert(points==120&&targets==30&&yhi-ylo>500);  // the hunt fills the plot height
+    assert(strstr(text(p4ChartTargetText),"Idle target 680 rpm")&&strstr(text(p4ChartStats),"every 0.5 s")&&strstr(text(p4ChartStats),"Swing"));
+    assert(lv_obj_get_style_width(p4ChartDetail,LV_PART_INDICATOR)==6);  // sparse: sample dots shown
+    assert(lv_obj_has_state(p4ChartWindowButton[0],LV_STATE_CHECKED)&&hidden(p4ChartLive)&&!strcmp(text(p4ChartXLabel[4]),"now"));
+    render("/tmp/p4-test-chart-rpm.ppm");
+    // Drag to inspect pauses the view at that sample; Live resumes.
+    lv_obj_update_layout(lv_scr_act());
+    lv_area_t plot;lv_obj_get_coords(p4ChartDetail,&plot);
+    hold(plot.x1+(plot.x2-plot.x1)/4,(plot.y1+plot.y2)/2,100);
+    assert(p4ChartPaused&&p4ChartInspecting&&!hidden(p4ChartLive)&&!hidden(p4ChartMarker)&&strstr(text(p4ChartTime),"At 00:1"));
+    render("/tmp/p4-test-chart-inspect.ppm");
+    const uint32_t paused=p4ChartT1;
+    now+=2000;live(16,705);p4TraceTick(now);assert(p4ChartT1==paused);  // frozen while inspecting
+    lv_event_send(p4ChartLive,LV_EVENT_CLICKED,nullptr);
+    assert(!p4ChartPaused&&!p4ChartInspecting&&hidden(p4ChartLive)&&strstr(text(p4ChartTime),"Latest"));
+    // Twelve more minutes: the 15 min window thins but keeps the swing; no dots.
+    for(int i=0;i<2880;i++){now+=250;live(16,700+45*sinf(i*1.3f));p4TraceTick(now);}
+    lv_event_send(p4ChartWindowButton[2],LV_EVENT_CLICKED,nullptr);
+    points=0;for(int i=0;i<P4_PLOT;i++)if(p4ChartAY[i]!=LV_CHART_POINT_NONE)points++;
+    assert(points>200&&points<=P4_PLOT&&lv_obj_get_style_width(p4ChartDetail,LV_PART_INDICATOR)==0);
+    assert(lv_obj_has_state(p4ChartWindowButton[2],LV_STATE_CHECKED)&&!lv_obj_has_state(p4ChartWindowButton[0],LV_STATE_CHECKED));
+    render("/tmp/p4-test-chart-15min.ppm");
+    lv_event_send(p4ChartWindowButton[3],LV_EVENT_CLICKED,nullptr);
+    assert(p4ChartT0==0&&lv_obj_has_state(p4ChartWindowButton[3],LV_STATE_CHECKED));
+    // A target channel opened directly shows its actual with the target line.
+    p4ChartDetailClose(nullptr);p4ChartDetailOpen(6);assert(p4ChartMetric==3&&p4ChartTarget==6);
+  } else {
+    assert(!hidden(p4ChartEmpty)&&strstr(text(p4ChartEmpty),"PSRAM"));
+  }
+  p4ChartDetailClose(nullptr);
+  assert(!p4ChartOverlay&&!liveFocusPick(liveFocusRead(),now,0));
+  lv_mem_monitor_t chartMem;lv_mem_monitor(&chartMem);const size_t chartFree=chartMem.free_size;
+  for(int i=0;i<20;i++){p4ChartDetailOpen(16);p4ChartDetailClose(nullptr);}
+  lv_mem_monitor(&chartMem);assert(chartMem.free_size+1000>=chartFree);
+  p4Snapshot={};now+=11000;p4UpdateUi();
+  puts("LVGL trend chart: idle RPM hunt with idle target, inspect/pause/live, windows, thinning, sample dots and focus PASS");
 }
 lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
 

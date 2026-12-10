@@ -59,6 +59,7 @@ static unsigned updates=0,ticks=0;
 static void lv_tick_inc(uint32_t delta){ticks+=delta;}
 static void p4UpdateUi(){++updates;clockUs+=100;}
 static void p4SavedTick(){}
+static void p4TraceTick(uint32_t){}
 static void lv_timer_handler(){
  clockUs+=90;
  lv_area_t a{0,0,9,9};lv_disp_drv_t driver;lv_color_t buf[100]{};
