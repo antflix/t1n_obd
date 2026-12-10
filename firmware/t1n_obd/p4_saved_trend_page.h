@@ -4,7 +4,7 @@
 
 static lv_obj_t *p4SavedOpen,*p4SavedPage,*p4SavedMetric,*p4SavedRange,*p4SavedPlot,
   *p4SavedMessage,*p4SavedUpper,*p4SavedLower,*p4SavedStartLabel,*p4SavedEndLabel;
-static lv_obj_t *p4SavedChart,*p4SavedAlarm;
+static lv_obj_t *p4SavedChart,*p4SavedAlarm,*p4SavedSession,*p4SavedLegend;
 static lv_chart_series_t *p4SavedAverage;
 static lv_coord_t p4SavedX[HISTORY_QUERY_LIMIT],p4SavedY[HISTORY_QUERY_LIMIT];
 // Lives on the More page; browsing saved history is a parked task.
@@ -40,6 +40,7 @@ static void p4SavedTick(){
     return;
   }
   if(!p4SavedPage)return;
+  p4Enable(p4SavedSession,!p4Driving());
   if(p4SavedDirty){
     p4SavedToken=p4HistoryBridge.submit(p4SavedMetricIndex,(Range)lv_dropdown_get_selected(p4SavedRange));
     if(!p4SavedToken)return;
@@ -51,12 +52,14 @@ static void p4SavedTick(){
   switch(p4SavedView.state){
     case State::Ready: break;
     case State::Empty: status="No saved records in this range.";break;
-    case State::Unavailable: status="No microSD history. Session charts still work.";break;
+    case State::Unavailable: status="No microSD history. View readings from this session.";break;
     case State::ClockRequired: status="Clock not set. Select All retained.";break;
     case State::Busy: status="History is busy. Change range or reopen to retry.";break;
     default: status="Could not read saved history.";break;
   }
   lv_obj_invalidate(p4SavedPlot);
+  p4AlertShow(p4SavedSession,p4SavedView.state==State::Unavailable);
+  p4AlertShow(p4SavedLegend,p4SavedView.state==State::Ready);
   if(status){p4SetText(p4SavedMessage,status);return;}
   char summary[85];
   snprintf(summary,sizeof(summary),"%u saved records%s",p4SavedView.count,p4SavedView.truncated?"  |  Showing newest only":"");
@@ -110,12 +113,20 @@ static void p4SavedChanged(lv_event_t *){
   p4SavedView={};p4SavedToken=0;p4SavedDirty=true;
   lv_obj_add_flag(p4SavedChart,LV_OBJ_FLAG_HIDDEN);
   p4SetText(p4SavedMessage,"Reading microSD…");
+  p4AlertShow(p4SavedSession,false);p4AlertShow(p4SavedLegend,false);
   p4SetText(p4SavedUpper,"");p4SetText(p4SavedLower,"");
   p4SetText(p4SavedStartLabel,"");p4SetText(p4SavedEndLabel,"");lv_obj_invalidate(p4SavedPlot);
 }
 static void p4SavedBack(lv_event_t *){
   p4SavedCancel=true;p4SavedDirty=false;p4SavedToken=0;
   if(p4SavedPage){lv_obj_del(p4SavedPage);p4SavedPage=nullptr;}
+}
+static void p4SavedOpenSession(lv_event_t *){
+  if(!p4SavedPage||p4Driving()||p4SavedView.state!=P4SavedTrendJob::State::Unavailable||
+     p4SavedMetricIndex>=P4_METRICS)return;
+  const unsigned metric=p4SavedMetricIndex;
+  p4SavedBack(nullptr);
+  p4ChartDetailOpen(metric);
 }
 static void p4MakeSavedPage(lv_event_t *){
   if(p4SavedPage||p4ChartOverlay||p4Page!=P4_MORE||p4Driving())return;
@@ -184,6 +195,7 @@ static void p4MakeSavedPage(lv_event_t *){
   auto *back=p4Panel(p4SavedPage,28,512,148,60,0x192b39);
   lv_obj_add_flag(back,LV_OBJ_FLAG_CLICKABLE);p4PressFeedback(back);lv_obj_add_event_cb(back,p4SavedBack,LV_EVENT_CLICKED,nullptr);
   lv_obj_center(p4Label(back,LV_SYMBOL_LEFT "  Back",0,0,&lv_font_montserrat_20,0xf3f9fe));
-  p4Label(p4SavedPage,"Dot: average   |   Bar: recorded range",245,531,&lv_font_montserrat_20,0xb9ccd9);
+  p4SavedLegend=p4Label(p4SavedPage,"Dot: average   |   Bar: recorded range",245,531,&lv_font_montserrat_20,0xb9ccd9);
+  p4SavedSession=p4Button(p4SavedPage,"View session chart",245,512,310,60,p4SavedOpenSession);
   p4SavedChanged(nullptr);
 }

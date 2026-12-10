@@ -53,7 +53,8 @@ open Tests and are ignored while a dialog is open.
   alert volume, alert rules and sound, session CSV export (with a QR code that
   opens the download), saved microSD history, and Drive layout reset. The session CSV needs no microSD.
   Its screen shows how many readings and blank rows are retained, and fixes
-  those counts when the download code is created.
+  those counts when the download code is created. Saved history offers a direct
+  link to the same measurement’s session chart if microSD history is unavailable.
 
 ## Readings and colors
 

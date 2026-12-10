@@ -503,7 +503,11 @@ lv_dropdown_set_selected(p4SavedMetric,16);lv_event_send(p4SavedMetric,LV_EVENT_
 assert(p4SavedView.count==0&&p4HistoryBridge.selected==16&&hidden(p4SavedChart));
 p4HistoryBridge.state=P4SavedTrendJob::State::Unavailable;
 p4HistoryBridge.ready=true;p4SavedTick();assert(strstr(text(p4SavedMessage),"No microSD"));
-p4SavedBack(nullptr);p4SavedTick();assert(!p4SavedPage&&p4HistoryBridge.cancels==1);
+assert(!hidden(p4SavedSession)&&hidden(p4SavedLegend));
+render("/tmp/p4-test-saved-no-card.ppm");
+lv_event_send(p4SavedSession,LV_EVENT_CLICKED,nullptr);p4SavedTick();
+assert(!p4SavedPage&&p4HistoryBridge.cancels==1&&p4ChartOverlay&&p4ChartMetric==16);
+p4ChartDetailClose(nullptr);assert(!p4ChartOverlay&&p4Page==P4_MORE);
 lv_mem_monitor_t histMem;lv_mem_monitor(&histMem);auto histFree=histMem.free_size;
 for(int i=0;i<30;i++){p4MakeSavedPage(nullptr);p4SavedBack(nullptr);p4SavedTick();}
 lv_mem_monitor(&histMem);assert(histMem.free_size+1000>=histFree);
