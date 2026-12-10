@@ -183,7 +183,7 @@ static void driveLogIndex(uint32_t now){
   double mpg=NAN;const double econMiles=d.econ.km()/fuel_economy::kmPerMile;
   if(gal*cal>0.01)mpg=econMiles/(gal*cal);
   char row[200];
-  snprintf(row,sizeof(row),"%s,%lu,%lu,%.2f,%.3f,%.3f,%s,%.0f,%lu,%lu,%lu\n",d.name,(unsigned long)d.epoch,(unsigned long)((now-d.startedMs)/1000u),
+  snprintf(row,sizeof(row),"%s,%lu,%lu,%.2f,%.3f,%.3f,%s,%.0f,%lu,%lu,%lu\n",d.name,(unsigned long)d.epoch,(unsigned long)engineRecordedDurationSeconds(d.startedMs,engineLastContactMs,now),
     miles,gal,gal*cal,isfinite(mpg)?String(mpg,1).c_str():"",d.maxKph/1.609344,(unsigned long)d.rows,(unsigned long)d.events,(unsigned long)d.bytes);
   f.print(row);f.close();
 }

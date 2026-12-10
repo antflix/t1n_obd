@@ -195,7 +195,8 @@ reading is lost, trip miles and gallons every 10 s, and every activity-log
 line (link losses, visits, faults). Rows are buffered in 16 KB of PSRAM and
 written every 5 s. A drive ends 10 minutes after the last engine reply and
 adds a summary row to `index.csv` (duration, miles, raw and calibrated
-gallons, MPG, top speed). The oldest drives are deleted past 200 MB or when
+gallons, MPG, top speed). Summary duration ends at the last engine reply;
+the ten-minute wait to finalize the file is not counted. The oldest drives are deleted past 200 MB or when
 under 48 MB is free; a single file stops growing at 64 MB. Open
 `http://<scanner>/drives` to download; `/api/drives` lists them. Downloads
 are sent a few KB per loop pass without blocking engine polling.
