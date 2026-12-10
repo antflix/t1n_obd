@@ -126,13 +126,29 @@ static void p4Flush(lv_disp_drv_t *driver,const lv_area_t *area,lv_color_t *pixe
   // LVGL can reuse this buffer only after its one pending DMA completes.
   lv_disp_flush_ready(driver);
 }
+// Touch evidence for /api/display/status: what the panel reported, not what
+// LVGL did with it. Written only by the display task.
+struct P4TouchStats { uint32_t reads,failures,contacts,presses,offPanel,lastAt; uint16_t lastX,lastY; uint8_t lastCount; };
+static volatile P4TouchStats p4TouchStats{};
 static void p4TouchRead(lv_indev_drv_t *,lv_indev_data_t *data) {
   const uint32_t start=micros();
   P4DisplayPerf::begin(p4DisplayPerf.input,start,1000u*LV_INDEV_DEF_READ_PERIOD);
   GslTouch points[5]; uint8_t count=0;
-  if(touchReady && touch.readTouch(points,5,count) && count && points[0].x<1024 && points[0].y<600) {
+  const bool read=touchReady && touch.readTouch(points,5,count);
+  p4TouchStats.reads++; if(touchReady&&!read)p4TouchStats.failures++;
+  static bool was=false;  // LVGL zeroes data before each read
+  if(read && count) {
+    p4TouchStats.contacts++; p4TouchStats.lastX=points[0].x; p4TouchStats.lastY=points[0].y;
+    p4TouchStats.lastCount=count; p4TouchStats.lastAt=millis();
+  }
+  if(read && count && points[0].x<1024 && points[0].y<600) {
     data->point.x=points[0].x; data->point.y=points[0].y; data->state=LV_INDEV_STATE_PRESSED;
-  } else data->state=LV_INDEV_STATE_RELEASED;
+    if(!was){p4TouchStats.presses++;Serial.printf("Touch press %u,%u\n",points[0].x,points[0].y);}
+    was=true;
+  } else {
+    if(read&&count&&!was){p4TouchStats.offPanel++;Serial.printf("Touch outside panel %u,%u\n",points[0].x,points[0].y);}
+    data->state=LV_INDEV_STATE_RELEASED; was=read&&count;
+  }
   P4DisplayPerf::end(p4DisplayPerf.input,micros()-start);
 }
 static void p4RefreshMonitor(lv_disp_drv_t *,uint32_t,uint32_t pixels){
@@ -464,6 +480,7 @@ static bool p4SessionCsvBuildSnapshot(int metric,uint32_t owner,uint32_t now,con
 #include "p4_session_csv_page.h"
 #include "p4_session_chart_detail.h"
 #include "p4_saved_trend_page.h"
+#include "p4_wifi_page.h"
 // ---------------------------------------------------------------------------
 // Reading tiles.
 static lv_obj_t *p4ValueRow(lv_obj_t *parent,int x,int y,const lv_font_t *font,P4Tile &t) {
@@ -576,7 +593,7 @@ static void p4TileRefresh(P4Tile &t,int i,const P4Snapshot &s,uint32_t now) {
 }
 // ---------------------------------------------------------------------------
 // Status bar, alert chip and nav badge.
-static lv_obj_t *p4TripValue[4],*p4TripPeak[9],*p4TripReset,*p4BrightValue,*p4BrightLabel,*p4VolumeValue,*p4NightMode,*p4ToolLock,*p4LayoutReset,*p4SoundRules;
+static lv_obj_t *p4TripValue[4],*p4TripPeak[9],*p4TripReset,*p4BrightValue,*p4BrightLabel,*p4VolumeValue,*p4NightMode,*p4ToolLock,*p4LayoutReset,*p4SoundRules,*p4WifiButton;
 static constexpr uint8_t p4TripPeakMetric[9]={0,1,4,3,10,8,2,16,17};
 static void p4GoTo(int page);
 static void p4AlertNavRefresh(const P4AlertsSnapshot &alerts,const audible::View &sound) {
@@ -835,11 +852,12 @@ static void p4BuildMore(lv_obj_t *page) {
   p4Text(left,"Mute custom sounds from the speaker button above.",20,384,&lv_font_montserrat_14,&p4StyleMuted);
   lv_obj_t *right=p4Card(page,496,0,496,448);
   p4Text(right,"TOOLS",20,16,&lv_font_montserrat_20,&p4StyleMuted);
-  p4SoundRules=p4Button(right,LV_SYMBOL_BELL "  Alert rules and sound",20,52,456,64,p4SoundRulesClicked);
-  p4CsvButton=p4Button(right,LV_SYMBOL_DOWNLOAD "  Export session CSV",20,128,456,64,p4CsvOpen);
-  p4SavedOpen=p4Button(right,LV_SYMBOL_SD_CARD "  Saved history",20,204,456,64,p4MakeSavedPage);
-  p4LayoutReset=p4Button(right,LV_SYMBOL_REFRESH "  Reset Drive layout",20,280,456,64,p4LayoutResetClicked);
-  p4Text(right,"Long-press a Drive tile to change it.\nTap a tile to see its trend.",20,356,&lv_font_montserrat_14,&p4StyleMuted);
+  p4SoundRules=p4Button(right,LV_SYMBOL_BELL "  Alert rules and sound",20,52,456,60,p4SoundRulesClicked);
+  p4CsvButton=p4Button(right,LV_SYMBOL_DOWNLOAD "  Export session CSV",20,120,456,60,p4CsvOpen);
+  p4SavedOpen=p4Button(right,LV_SYMBOL_SD_CARD "  Saved history",20,188,456,60,p4MakeSavedPage);
+  p4WifiButton=p4Button(right,LV_SYMBOL_WIFI "  Wi-Fi network",20,256,456,60,p4WifiOpen);
+  p4LayoutReset=p4Button(right,LV_SYMBOL_REFRESH "  Reset Drive layout",20,324,456,60,p4LayoutResetClicked);
+  p4Text(right,"Long-press a Drive tile to change it.\nTap a tile to see its trend.",20,394,&lv_font_montserrat_14,&p4StyleMuted);
   p4ToolLock=p4Text(right,"Locked while moving",0,0,&lv_font_montserrat_20);
   lv_obj_align(p4ToolLock,LV_ALIGN_TOP_RIGHT,-20,16); lv_obj_add_flag(p4ToolLock,LV_OBJ_FLAG_HIDDEN);
 }
@@ -852,7 +870,7 @@ static void p4MoreRefresh(const audible::View &sound,uint32_t now) {
   snprintf(text,sizeof(text),"%u%%",unsigned(sound.settings.volume)); p4SetText(p4VolumeValue,text);
   const bool locked=p4Driving();
   p4Show(p4ToolLock,locked); p4Tint(p4ToolLock,p4Pal().warn);
-  p4Enable(p4SoundRules,!locked); p4Enable(p4LayoutReset,!locked);
+  p4Enable(p4SoundRules,!locked); p4Enable(p4LayoutReset,!locked); p4Enable(p4WifiButton,!locked);
   const bool armed=!locked&&p4LayoutArmedUntil&&int32_t(p4LayoutArmedUntil-now)>0;
   if(!armed)p4LayoutArmedUntil=0;
   p4SetText(lv_obj_get_child(p4LayoutReset,0),armed?"Tap again to reset layout":LV_SYMBOL_REFRESH "  Reset Drive layout");
@@ -860,7 +878,7 @@ static void p4MoreRefresh(const audible::View &sound,uint32_t now) {
 // ---------------------------------------------------------------------------
 // Navigation.
 static bool p4ModalOpen() {
-  return p4Picker||p4ChartOverlay||p4SoundOverlay||p4SavedPage||
+  return p4Picker||p4ChartOverlay||p4SoundOverlay||p4SavedPage||p4WifiOverlay||
     (p4CsvPage&&!lv_obj_has_flag(p4CsvPage,LV_OBJ_FLAG_HIDDEN))||(p4Takeover&&!lv_obj_has_flag(p4Takeover,LV_OBJ_FLAG_HIDDEN));
 }
 static void p4ChromeRefresh() {
@@ -922,6 +940,7 @@ static void p4UpdateUi() {
   p4ChromeRefresh();
   p4AlertNavRefresh(alerts,sound);
   p4TakeoverRefresh(alerts);
+  p4WifiRefresh();
   if(p4ToastUntil&&int32_t(now-p4ToastUntil)>=0){p4ToastUntil=0;p4Show(p4Toast,false);}
 }
 static void p4BuildChrome(lv_obj_t *screen) {

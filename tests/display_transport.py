@@ -30,6 +30,7 @@ struct lv_indev_data_t{struct {int x,y;}point;int state;};
 static constexpr int LV_INDEV_STATE_PRESSED=1,LV_INDEV_STATE_RELEASED=0;
 static uint32_t clockUs=0;
 static uint32_t micros(){return clockUs;}
+static uint32_t millis(){return clockUs/1000;}
 static P4DisplayPerf p4DisplayPerf;
 static void *p4Io=nullptr,*p4TransferDone=nullptr;
 static bool outstanding=false,inIsr=false;
@@ -39,7 +40,7 @@ static std::vector<std::pair<int,int>> registers;
 static void xSemaphoreGiveFromISR(void*,int *wake){assert(inIsr&&outstanding);signalCount++;*wake=pdTRUE;}
 static int xSemaphoreTake(void*,int);
 static void lv_disp_flush_ready(lv_disp_drv_t*){assert(!outstanding);ready++;}
-struct Log{int messages=0;void println(const char*){messages++;}}Serial;
+struct Log{int messages=0;void println(const char*){messages++;}void printf(const char*,...){messages++;}}Serial;
 static int esp_lcd_panel_io_tx_param(void*,int reg,const void *data,int bytes){
  assert(!outstanding&&bytes==1);registers.emplace_back(reg,*(const uint8_t*)data);clockUs+=10;
  return ++regCount==failReg?-1:ESP_OK;
@@ -55,7 +56,6 @@ struct Touch{bool down=true;unsigned x=250,y=150;bool readTouch(GslTouch *p,int 
 tick_hal=r'''
 static uint32_t p4LastUi=0,p4LastTick=0;
 static unsigned updates=0,ticks=0;
-static uint32_t millis(){return clockUs/1000;}
 static void lv_tick_inc(uint32_t delta){ticks+=delta;}
 static void p4UpdateUi(){++updates;clockUs+=100;}
 static void p4SavedTick(){}
@@ -90,6 +90,8 @@ int main(){
  lv_indev_data_t data{};p4TouchRead(nullptr,&data);assert(data.state==LV_INDEV_STATE_PRESSED&&data.point.x==250);
  clockUs+=90000;touch.down=false;p4TouchRead(nullptr,&data);assert(data.state==LV_INDEV_STATE_RELEASED);
  touch.down=true;touch.x=1024;p4TouchRead(nullptr,&data);assert(data.state==LV_INDEV_STATE_RELEASED);
+ assert(p4TouchStats.reads==3&&p4TouchStats.failures==0&&p4TouchStats.contacts==2&&p4TouchStats.presses==1);
+ assert(p4TouchStats.offPanel==1&&p4TouchStats.lastX==1024&&p4TouchStats.lastY==150&&p4TouchStats.lastCount==1&&Serial.messages==3);
  assert(p4DisplayPerf.input.count==3&&p4DisplayPerf.input.maxUs==300&&p4DisplayPerf.input.skippedSlots==2);
  p4RefreshMonitor(nullptr,0,2048);assert(p4DisplayPerf.refresh.count==1&&p4DisplayPerf.refresh.lastStartUs==clockUs&&p4DisplayPerf.lastRefreshPixels==2048);
  assert(p4DisplayPerf.handler.count==0&&p4DisplayPerf.ui.count==0);

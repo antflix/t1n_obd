@@ -115,6 +115,64 @@ static void engineIdentificationTick() {
   else activity("CR2 identification 1A "+hex2(request[1])+": no reply");
   busy=false;
 }
+// Switch the station to settings already saved in the "t1nwifi" namespace,
+// which applyWifiSettings() prefers over the build default at the next boot.
+void wifiUseSaved(const String &ssid,const String &password,const char *source){
+  wifiSSID=ssid;wifiPASS=password;wifiConfigSource=source;lastWifiRetryMs=millis();
+  WiFi.disconnect();wifiConnectAttempts++;WiFi.begin(wifiSSID.c_str(),wifiPASS.c_str());
+}
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+// Touchscreen Wi-Fi setup: services p4_wifi_bridge.h from the main loop.
+static void p4WifiService(){
+  static p4wifi::View v{};static uint32_t scanStarted=0,lastPublish=0;static bool scanning=false;
+  bool changed=false;
+  p4wifi::Request r;
+  if(p4WifiTake(r)){
+    if(r.ask==p4wifi::Ask::Scan&&!scanning){
+      const int16_t started=WiFi.scanNetworks(true,false);
+      if(started==WIFI_SCAN_FAILED){WiFi.scanDelete();v.scan=p4wifi::Scan::Failed;snprintf(v.message,sizeof(v.message),"Scan failed. The radio may be busy reconnecting; try again.");}
+      else {scanning=true;scanStarted=millis();v.scan=p4wifi::Scan::Running;v.message[0]=0;}
+      changed=true;
+    } else if(r.ask==p4wifi::Ask::Connect){
+      if(!p4wifi::valid(r.ssid,r.password))snprintf(v.message,sizeof(v.message),"Password must be 8 to 63 characters.");
+      else {
+        Preferences wp;
+        if(!wp.begin("t1nwifi",false))snprintf(v.message,sizeof(v.message),"Unable to save Wi-Fi settings.");
+        else {
+          wp.putString("ssid",r.ssid);wp.putString("password",r.password);wp.end();
+          wifiUseSaved(String(r.ssid),String(r.password),"Touchscreen saved settings");
+          snprintf(v.message,sizeof(v.message),"Saved. Connecting to %s...",r.ssid);
+          activity(String("Wi-Fi network changed from the touchscreen to ")+r.ssid);
+        }
+      }
+      changed=true;
+    }
+    p4wifi::wipe(r.password,sizeof(r.password));
+  }
+  if(scanning){
+    const int16_t n=WiFi.scanComplete();
+    if(n>=0){
+      v.count=0;
+      for(int i=0;i<n;i++)v.count=p4wifi::merge(v.networks,v.count,WiFi.SSID(i).c_str(),WiFi.RSSI(i),WiFi.encryptionType(i)==WIFI_AUTH_OPEN);
+      WiFi.scanDelete();scanning=false;v.scan=p4wifi::Scan::Done;
+      if(!v.count)snprintf(v.message,sizeof(v.message),"No networks found. Move closer or try again.");
+      changed=true;
+    } else if(n==WIFI_SCAN_FAILED||millis()-scanStarted>20000){
+      WiFi.scanDelete();scanning=false;v.scan=p4wifi::Scan::Failed;
+      snprintf(v.message,sizeof(v.message),"Scan failed. The radio may be busy reconnecting; try again.");changed=true;
+    }
+  }
+  if(!changed&&millis()-lastPublish<1000)return;
+  lastPublish=millis();
+  const bool connected=WiFi.status()==WL_CONNECTED;
+  char ssid[33];snprintf(ssid,sizeof(ssid),"%s",wifiSSID.c_str());
+  char ip[16];snprintf(ip,sizeof(ip),"%s",connected?WiFi.localIP().toString().c_str():"");
+  if(connected!=v.connected||strcmp(ssid,v.ssid)||strcmp(ip,v.ip))changed=true;
+  v.connected=connected;memcpy(v.ssid,ssid,sizeof(ssid));memcpy(v.ip,ip,sizeof(ip));
+  if(changed)v.revision++;
+  p4WifiPublish(v);
+}
+#endif
 void setupRoutes(){
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
  const char* cacheHeaders[]={"If-None-Match"};
@@ -225,9 +283,8 @@ web.on("/wifi/save",HTTP_POST,[]{
   if(!ssid.length()||ssid.length()>32||password.length()<8||password.length()>63){web.send(400,"text/plain","Invalid Wi-Fi network or password length");return;}
   Preferences wp;if(!wp.begin("t1nwifi",false)){web.send(500,"text/plain","Unable to save Wi-Fi settings");return;}
   wp.putString("ssid",ssid);wp.putString("password",password);wp.end();
-  wifiSSID=ssid;wifiPASS=password;wifiConfigSource="Web UI saved settings";lastWifiRetryMs=millis();
   web.sendHeader("Location","/wifi",true);web.send(303,"text/plain","Saved; reconnecting");
-  WiFi.disconnect();wifiConnectAttempts++;WiFi.begin(wifiSSID.c_str(),wifiPASS.c_str());
+  wifiUseSaved(ssid,password,"Web UI saved settings");
 });
 web.on("/",HTTP_GET,[]{
   if(sdServePage("/www/index.html"))return;
@@ -250,7 +307,7 @@ web.on("/advanced",HTTP_GET,[]{if(sdServePage("/www/advanced.html"))return;web.s
 web.on("/update",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store, no-cache, must-revalidate");web.sendHeader("Pragma","no-cache");web.send(200,"text/html; charset=utf-8",updatePage());});
 web.on("/api/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",moduleStatusJson());});
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-web.on("/api/display/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",String("{\"uiLayout\":\"handheld-1\",\"stage\":")+lcdTestStage+",\"initialStatus\":"+lcdInitialStatus+",\"registerCheck\":"+lcdRegisterCheck+",\"touchStage\":"+touchTestStage+",\"touchProbeResult\":"+touchProbeResult+",\"touchFailure\":"+touch.failureStage+",\"touchI2cError\":"+touch.lastI2cError+",\"touchSignature\":"+touch.readyValue+",\"touchReady\":"+(touchReady?"true":"false")+",\"uiStage\":"+p4UiStage+",\"uiReady\":"+(p4UiReady?"true":"false")+",\"uiMemory\":\""+(t1n_lvgl_pool_location()==1?"psram":t1n_lvgl_pool_location()==2?"internal":"unallocated")+"\",\"psramBytes\":"+ESP.getPsramSize()+",\"psramFree\":"+ESP.getFreePsram()+"}");});
+web.on("/api/display/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",String("{\"uiLayout\":\"handheld-1\",\"stage\":")+lcdTestStage+",\"initialStatus\":"+lcdInitialStatus+",\"registerCheck\":"+lcdRegisterCheck+",\"touchStage\":"+touchTestStage+",\"touchProbeResult\":"+touchProbeResult+",\"touchFailure\":"+touch.failureStage+",\"touchI2cError\":"+touch.lastI2cError+",\"touchSignature\":"+touch.readyValue+",\"touchReady\":"+(touchReady?"true":"false")+",\"touchReads\":"+p4TouchStats.reads+",\"touchReadFailures\":"+p4TouchStats.failures+",\"touchContacts\":"+p4TouchStats.contacts+",\"touchPresses\":"+p4TouchStats.presses+",\"touchOffPanel\":"+p4TouchStats.offPanel+",\"touchLastX\":"+p4TouchStats.lastX+",\"touchLastY\":"+p4TouchStats.lastY+",\"touchLastCount\":"+p4TouchStats.lastCount+",\"touchLastAgoMs\":"+(p4TouchStats.lastAt?String(millis()-p4TouchStats.lastAt):String("null"))+",\"uiStage\":"+p4UiStage+",\"uiReady\":"+(p4UiReady?"true":"false")+",\"uiMemory\":\""+(t1n_lvgl_pool_location()==1?"psram":t1n_lvgl_pool_location()==2?"internal":"unallocated")+"\",\"psramBytes\":"+ESP.getPsramSize()+",\"psramFree\":"+ESP.getFreePsram()+"}");});
 #endif
 web.on("/api/sensors",HTTP_GET,[]{sensorsSend();});
 web.on("/api/history/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",historyStatusJson());});
@@ -329,6 +386,7 @@ void loop(){lastMainLoopMs=millis();
 operatorDisplayTick();
 p4HistoryBridge.tick(millis());
 audibleTick();
+p4WifiService();
 p4ApplyAlertAck();
 static uint32_t p4PublishedAt=0;
 if(millis()-p4PublishedAt>=250){p4PublishedAt=millis();p4PublishReadings();}

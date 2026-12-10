@@ -85,8 +85,27 @@ again. This adds to, and does not replace, the existing warning system.
 A fresh vehicle speed above 3 mph locks the following for 10 s after the
 last such reading: Tests (unless a test is already running and must stay
 stoppable), alert rule editing and Save, CSV export, saved history, Drive tile
-changes and layout reset. Brightness, night mode, mute, volume and alert
-acknowledgment stay available.
+changes, Wi-Fi changes and layout reset. Brightness, night mode, mute, volume
+and alert acknowledgment stay available.
+
+## Wi-Fi setup
+
+More → Wi-Fi network scans for networks (strongest entry per name, strongest
+first, hidden names omitted, at most 12), shows the current connection and
+takes a password on an on-screen keyboard. Passwords must be 8-63 characters;
+open networks take none. The main loop saves the choice to the same NVS
+namespace as the web form (`t1nwifi`), which takes precedence over the build
+default at boot, and reconnects. The touchscreen task only exchanges requests
+through `p4_wifi_bridge.h`; it never calls WiFi or Preferences, and the
+password is wiped from the mailbox once the loop takes it.
+
+## Touch diagnostics
+
+`/api/display/status` reports what the GSL1680 panel delivered, independent of
+LVGL: `touchReads`, `touchReadFailures`, `touchContacts` (reads with a point),
+`touchPresses` (new presses passed to LVGL), `touchOffPanel` (contacts outside
+1024 x 600), and the last raw point and its age. Each new press is also logged
+on the serial console.
 
 ## Not yet verified on hardware
 

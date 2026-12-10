@@ -567,6 +567,85 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   p4Snapshot={};now+=11000;p4UpdateUi();
   puts("LVGL Trip: distance from fresh speed only, moving time, peaks, reconnect survival and two-tap reset PASS");
 }
+
+{
+  // Wi-Fi list: strongest entry per name, strongest first, hidden names dropped, capped.
+  p4wifi::Network list[p4wifi::MaxNetworks]{};uint8_t n=0;
+  n=p4wifi::merge(list,n,"Shop",-70,true);n=p4wifi::merge(list,n,"AntNet",-80,false);
+  n=p4wifi::merge(list,n,"",-30,false);n=p4wifi::merge(list,n,"AntNet",-48,false);n=p4wifi::merge(list,n,"AntNet",-90,false);
+  assert(n==2&&!strcmp(list[0].ssid,"AntNet")&&list[0].rssi==-48&&!strcmp(list[1].ssid,"Shop")&&list[1].open);
+  for(int i=0;i<20;i++){char name[8];snprintf(name,sizeof(name),"N%d",i);n=p4wifi::merge(list,n,name,-60-i,false);}
+  assert(n==p4wifi::MaxNetworks&&!strcmp(list[0].ssid,"AntNet")&&list[n-1].rssi>=-71);
+  assert(p4wifi::valid("AntNet","12345678")&&p4wifi::valid("Open","")&&!p4wifi::valid("AntNet","short")&&!p4wifi::valid("","12345678"));
+
+  // Touchscreen Wi-Fi setup: More -> Wi-Fi network scans, lists, takes a password.
+  p4Snapshot={};now+=11000;p4UpdateUi();
+  lv_event_send(p4Nav[P4_MORE],LV_EVENT_CLICKED,nullptr);
+  assert(!hidden(p4WifiButton)&&!lv_obj_has_state(p4WifiButton,LV_STATE_DISABLED));
+  lv_event_send(p4WifiButton,LV_EVENT_CLICKED,nullptr);
+  assert(p4WifiOverlay&&p4ModalOpen());
+  p4wifi::Request r{};assert(p4WifiTake(r)&&r.ask==p4wifi::Ask::Scan&&!p4WifiTake(r));
+  p4UpdateUi();
+  assert(!strcmp(text(lv_obj_get_child(p4WifiScan,0)),"Scanning...")&&lv_obj_has_state(p4WifiScan,LV_STATE_DISABLED));
+  p4wifi::View v{};v.revision=1;v.scan=p4wifi::Scan::Done;v.connected=true;
+  strcpy(v.ssid,"AntNet");strcpy(v.ip,"192.168.8.233");
+  v.count=p4wifi::merge(v.networks,v.count,"AntNet",-48,false);
+  v.count=p4wifi::merge(v.networks,v.count,"Shop Guest",-70,true);
+  v.count=p4wifi::merge(v.networks,v.count,"Neighbor 5G",-85,false);
+  p4WifiPublish(v);p4UpdateUi();
+  assert(lv_obj_get_child_cnt(p4WifiList)==3&&strstr(text(p4WifiStatus),"Connected to AntNet")&&strstr(text(p4WifiStatus),"192.168.8.233"));
+  assert(!strcmp(text(p4WifiMessage),"Tap a network to enter its password.")&&!lv_obj_has_state(p4WifiScan,LV_STATE_DISABLED));
+  render("/tmp/p4-test-wifi-list.ppm");
+  lv_obj_t *firstRow=lv_obj_get_child(p4WifiList,0);
+  p4UpdateUi();assert(lv_obj_get_child(p4WifiList,0)==firstRow);  // no rebuild without a change
+  swipe(800,300,300);assert(p4Page==P4_MORE&&p4WifiOverlay);
+
+  // Short password refused locally; a valid one is queued once and the field cleared.
+  lv_event_send(lv_obj_get_child(p4WifiList,0),LV_EVENT_CLICKED,nullptr);
+  assert(p4WifiEntry&&hidden(p4WifiList)&&hidden(p4WifiMessage)&&!strcmp(text(p4WifiTitle),"Password for AntNet"));
+  lv_obj_t *keyboard=lv_obj_get_child(p4WifiEntry,3);assert(lv_obj_check_type(keyboard,&lv_keyboard_class));
+  lv_textarea_set_text(p4WifiField,"short");lv_event_send(p4WifiConnect,LV_EVENT_CLICKED,nullptr);
+  assert(!p4WifiTake(r)&&strstr(text(p4WifiHint),"8 to 63"));
+  lv_textarea_set_text(p4WifiField,"correct horse");
+  assert(lv_textarea_get_password_mode(p4WifiField));
+  render("/tmp/p4-test-wifi-password.ppm");
+  lv_event_send(p4WifiReveal,LV_EVENT_CLICKED,nullptr);assert(!lv_textarea_get_password_mode(p4WifiField));
+  lv_event_send(p4WifiReveal,LV_EVENT_CLICKED,nullptr);assert(lv_textarea_get_password_mode(p4WifiField));
+  lv_event_send(p4WifiConnect,LV_EVENT_CLICKED,nullptr);
+  assert(!p4WifiEntry&&!hidden(p4WifiList)&&!hidden(p4WifiMessage)&&!strcmp(text(p4WifiMessage),"Saving AntNet..."));
+  lv_tick_inc(35);lv_timer_handler();  // async delete of the password view
+  assert(p4WifiTake(r)&&r.ask==p4wifi::Ask::Connect&&!strcmp(r.ssid,"AntNet")&&!strcmp(r.password,"correct horse"));
+  assert(!p4WifiPending.password[0]&&!p4WifiTake(r));
+  p4UpdateUi();assert(!strcmp(text(p4WifiMessage),"Saving AntNet..."));  // loop has not answered yet
+  v.revision=2;v.connected=false;v.ip[0]=0;snprintf(v.message,sizeof(v.message),"Saved. Connecting to AntNet...");
+  p4WifiPublish(v);p4UpdateUi();
+  assert(!strcmp(text(p4WifiMessage),"Saved. Connecting to AntNet...")&&strstr(text(p4WifiStatus),"Trying AntNet"));
+
+  // Open network via the keyboard's OK key; Cancel returns to the list.
+  lv_event_send(lv_obj_get_child(p4WifiList,1),LV_EVENT_CLICKED,nullptr);
+  assert(p4WifiEntry&&!strcmp(lv_textarea_get_placeholder_text(p4WifiField),"Open network: leave blank"));
+  lv_event_send(lv_obj_get_child(p4WifiEntry,3),LV_EVENT_READY,nullptr);
+  lv_tick_inc(35);lv_timer_handler();
+  assert(!p4WifiEntry&&p4WifiTake(r)&&!strcmp(r.ssid,"Shop Guest")&&!r.password[0]);
+  lv_event_send(lv_obj_get_child(p4WifiList,2),LV_EVENT_CLICKED,nullptr);
+  lv_event_send(lv_obj_get_child(p4WifiEntry,3),LV_EVENT_CANCEL,nullptr);
+  lv_tick_inc(35);lv_timer_handler();
+  assert(!p4WifiEntry&&!hidden(p4WifiList)&&!p4WifiTake(r));
+
+  // Moving: scan and network choice locked, and Wi-Fi cannot be opened.
+  p4Snapshot.connected=true;p4Snapshot.generation=97;p4Snapshot.admittedAt=now;live(17,50);p4UpdateUi();
+  assert(p4Driving()&&!hidden(p4WifiLock)&&lv_obj_has_state(p4WifiScan,LV_STATE_DISABLED));
+  lv_event_send(lv_obj_get_child(p4WifiList,0),LV_EVENT_CLICKED,nullptr);
+  assert(!p4WifiEntry&&strstr(text(lv_obj_get_child(p4Toast,0)),"Stop the vehicle"));
+  lv_obj_t *close=lv_obj_get_child(p4WifiOverlay,1);lv_event_send(close,LV_EVENT_CLICKED,nullptr);
+  assert(!p4WifiOverlay&&!p4ModalOpen());
+  p4UpdateUi();assert(lv_obj_has_state(p4WifiButton,LV_STATE_DISABLED));
+  lv_event_send(p4WifiButton,LV_EVENT_CLICKED,nullptr);assert(!p4WifiOverlay);
+  p4Snapshot={};now+=11000;p4UpdateUi();assert(!p4Driving());
+  lv_event_send(p4WifiButton,LV_EVENT_CLICKED,nullptr);assert(p4WifiOverlay&&p4WifiTake(r));
+  lv_event_send(lv_obj_get_child(p4WifiOverlay,1),LV_EVENT_CLICKED,nullptr);assert(!p4WifiOverlay);
+  puts("LVGL Wi-Fi: scan list, dedupe/sort, password entry and validation, open network, queued save, status, swipe and driving lock PASS");
+}
 lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
 
 lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %u runnable Tests options, no browse commands, one-shot and recovery UI PASS; arena %zu / %zu bytes (max %zu)\n",p4TestCount,memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);
