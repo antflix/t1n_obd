@@ -561,6 +561,7 @@ static bool p4SessionCsvBuildSnapshot(int metric,uint32_t owner,uint32_t now,con
   return session_csv::hasData(out);
 }
 #include "p4_session_csv_page.h"
+#include "p4_drive_logs_page.h"
 #include "p4_session_chart_detail.h"
 #include "p4_saved_trend_page.h"
 #include "p4_wifi_page.h"
@@ -969,12 +970,13 @@ static void p4BuildMore(lv_obj_t *page) {
   p4Text(left,"Mute custom sounds from the speaker button above.",20,384,&lv_font_montserrat_14,&p4StyleMuted);
   lv_obj_t *right=p4Card(page,496,0,496,448);
   p4Text(right,"TOOLS",20,16,&lv_font_montserrat_20,&p4StyleMuted);
-  p4SoundRules=p4Button(right,LV_SYMBOL_BELL "  Alert rules and sound",20,52,456,60,p4SoundRulesClicked);
-  p4CsvButton=p4Button(right,LV_SYMBOL_DOWNLOAD "  Export session CSV",20,120,456,60,p4CsvOpen);
-  p4SavedOpen=p4Button(right,LV_SYMBOL_SD_CARD "  Saved history",20,188,456,60,p4MakeSavedPage);
-  p4WifiButton=p4Button(right,LV_SYMBOL_WIFI "  Wi-Fi network",20,256,456,60,p4WifiOpen);
-  p4LayoutReset=p4Button(right,LV_SYMBOL_REFRESH "  Reset Drive layout",20,324,456,60,p4LayoutResetClicked);
-  p4Text(right,"Long-press a Drive tile to change it.\nTap a tile to see its trend.",20,394,&lv_font_montserrat_14,&p4StyleMuted);
+  p4SoundRules=p4Button(right,LV_SYMBOL_BELL "  Alert rules and sound",20,52,456,54,p4SoundRulesClicked);
+  p4CsvButton=p4Button(right,LV_SYMBOL_DOWNLOAD "  Export session CSV",20,113,456,54,p4CsvOpen);
+  p4SavedOpen=p4Button(right,LV_SYMBOL_SD_CARD "  Saved history",20,174,456,54,p4MakeSavedPage);
+  p4DriveLogsButton=p4Button(right,LV_SYMBOL_SD_CARD "  Drive logs",20,235,456,54,p4DriveLogsOpen);
+  p4WifiButton=p4Button(right,LV_SYMBOL_WIFI "  Wi-Fi network",20,296,456,54,p4WifiOpen);
+  p4LayoutReset=p4Button(right,LV_SYMBOL_REFRESH "  Reset Drive layout",20,357,456,54,p4LayoutResetClicked);
+  p4Text(right,"Long-press a Drive tile to change it.",20,420,&lv_font_montserrat_14,&p4StyleMuted);
   p4ToolLock=p4Text(right,"Locked while moving",0,0,&lv_font_montserrat_20);
   lv_obj_align(p4ToolLock,LV_ALIGN_TOP_RIGHT,-20,16); lv_obj_add_flag(p4ToolLock,LV_OBJ_FLAG_HIDDEN);
 }
@@ -987,7 +989,7 @@ static void p4MoreRefresh(const audible::View &sound,uint32_t now) {
   snprintf(text,sizeof(text),"%u%%",unsigned(sound.settings.volume)); p4SetText(p4VolumeValue,text);
   const bool locked=p4Driving();
   p4Show(p4ToolLock,locked); p4Tint(p4ToolLock,p4Pal().warn);
-  p4Enable(p4SoundRules,!locked); p4Enable(p4LayoutReset,!locked); p4Enable(p4WifiButton,!locked);
+  p4Enable(p4SoundRules,!locked); p4Enable(p4LayoutReset,!locked); p4Enable(p4WifiButton,!locked); p4Enable(p4DriveLogsButton,!locked);
   const bool armed=!locked&&p4LayoutArmedUntil&&int32_t(p4LayoutArmedUntil-now)>0;
   if(!armed)p4LayoutArmedUntil=0;
   p4SetText(lv_obj_get_child(p4LayoutReset,0),armed?"Tap again to reset layout":LV_SYMBOL_REFRESH "  Reset Drive layout");
@@ -995,7 +997,7 @@ static void p4MoreRefresh(const audible::View &sound,uint32_t now) {
 // ---------------------------------------------------------------------------
 // Navigation.
 static bool p4ModalOpen() {
-  return p4Picker||p4ChartOverlay||p4SoundOverlay||p4SavedPage||p4WifiOverlay||
+  return p4Picker||p4ChartOverlay||p4SoundOverlay||p4SavedPage||p4WifiOverlay||p4DriveLogsPage||
     (p4CsvPage&&!lv_obj_has_flag(p4CsvPage,LV_OBJ_FLAG_HIDDEN))||(p4Takeover&&!lv_obj_has_flag(p4Takeover,LV_OBJ_FLAG_HIDDEN));
 }
 static void p4ChromeRefresh() {
@@ -1057,7 +1059,7 @@ static void p4UpdateUi() {
   p4ChromeRefresh();
   p4AlertNavRefresh(alerts,sound);
   p4TakeoverRefresh(alerts);
-  p4WifiRefresh();
+  p4WifiRefresh();p4DriveLogsRefresh();
   if(p4ToastUntil&&int32_t(now-p4ToastUntil)>=0){p4ToastUntil=0;p4Show(p4Toast,false);}
 }
 static void p4BuildChrome(lv_obj_t *screen) {
