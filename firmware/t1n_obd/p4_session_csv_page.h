@@ -9,10 +9,18 @@ static P4Snapshot p4CsvCurrent(){
   portENTER_CRITICAL(&p4SnapshotLock);s=p4Snapshot;portEXIT_CRITICAL(&p4SnapshotLock);
   return s;
 }
-static bool p4CsvHasMetric(unsigned metric){
-  if(metric>=P4_METRICS)return false;
-  for(unsigned i=0;i<p4HistoryCount;i++)if(isfinite(p4History[i][metric]))return true;
-  return false;
+static unsigned p4CsvCountReadings(unsigned metric){
+  if(metric>=P4_METRICS)return 0;
+  unsigned found=0;
+  for(unsigned i=0;i<p4HistoryCount;i++)if(isfinite(p4History[i][metric]))++found;
+  return found;
+}
+static bool p4CsvHasMetric(unsigned metric){return p4CsvCountReadings(metric)>0;}
+static void p4CsvShowSummary(const char *name,const char *unit,unsigned rows,unsigned readings){
+  char summary[128];
+  const unsigned blanks=rows-readings;
+  snprintf(summary,sizeof(summary),"%s (%s): %u %s, %u blank",name,unit,readings,readings==1?"reading":"readings",blanks);
+  p4SetText(p4CsvSummary,summary);
 }
 // The QR code opens the download directly: http://<scanner>/api/session.csv?code=<key>.
 static bool p4CsvQrUrl(const char *address,const char *key,char *out,size_t n){
@@ -43,13 +51,19 @@ static void p4CsvRefresh(){
   for(unsigned i=0;i<alerts.count&&i<3;i++)alarm|=alerts.rows[i].active&&!alerts.rows[i].acknowledged;
   if(alarm)lv_obj_clear_flag(p4CsvAlarm,LV_OBJ_FLAG_HIDDEN);
   else lv_obj_add_flag(p4CsvAlarm,LV_OBJ_FLAG_HIDDEN);
-  const bool selected=any&&p4CsvHasMetric(lv_dropdown_get_selected(p4CsvMetric));
+  const unsigned metric=lv_dropdown_get_selected(p4CsvMetric);
+  const unsigned readings=any?p4CsvCountReadings(metric):0;
+  const bool selected=readings>0;
   if(selected)lv_obj_clear_state(p4CsvMake,LV_STATE_DISABLED);
   else lv_obj_add_state(p4CsvMake,LV_STATE_DISABLED);
   char address[80]{};
   if(p4SessionCsvMailbox.getAddress(address,sizeof(address)))
     p4SetText(p4CsvAddress,address[0]?address:"Wi-Fi address unavailable");
-  if(!p4CsvKey[0])return;
+  if(!p4CsvKey[0]){
+    if(any&&metric<P4_METRICS)p4CsvShowSummary(p4Names[metric],p4Units[metric],p4HistoryCount,readings);
+    else p4SetText(p4CsvSummary,"No session readings to export.");
+    return;
+  }
   const uint32_t now=millis();
   const auto state=p4SessionCsvMailbox.read(p4CsvKey,current.generation,now);
   if(state==session_csv::Access::Busy)return;
@@ -68,7 +82,7 @@ static void p4CsvCloseClicked(lv_event_t *){
 }
 static void p4CsvSelect(lv_event_t *){
   p4CsvKey[0]=0;
-  p4CsvShowCode(nullptr);p4SetText(p4CsvSummary,"US display units. Gaps stay blank.");
+  p4CsvShowCode(nullptr);
   p4SetText(p4CsvStatus,p4CsvHasMetric(lv_dropdown_get_selected(p4CsvMetric))?
     "Create a code to download the selected measurement.":"No readings for this measurement.");
   p4CsvRefresh();
@@ -83,8 +97,10 @@ static void p4CsvCreate(lv_event_t *){
     p4CsvKey[0]=0;p4CsvShowCode(nullptr);p4SetText(p4CsvStatus,"No snapshot ready. Try again.");return;
   }
   memcpy(p4CsvKey,snapshot.key,sizeof(p4CsvKey));p4CsvOwner=snapshot.owner;p4CsvCreated=snapshot.created;
-  char summary[128];snprintf(summary,sizeof(summary),"%s (%s)  |  %u retained %s",snapshot.name,snapshot.unit,snapshot.count,snapshot.count==1?"row":"rows");
-  p4SetText(p4CsvSummary,summary);p4CsvShowCode(p4CsvKey);p4CsvRefresh();
+  unsigned readings=0;
+  for(unsigned i=0;i<snapshot.count;i++)if(isfinite(snapshot.value[i]))++readings;
+  p4CsvShowSummary(snapshot.name,snapshot.unit,snapshot.count,readings);
+  p4CsvShowCode(p4CsvKey);p4CsvRefresh();
 }
 static lv_obj_t *p4CsvAction(lv_obj_t *parent,const char *text,int x,int y,int w,int h,lv_event_cb_t run){
   lv_obj_t *button=p4Panel(parent,x,y,w,h,0x185269);
@@ -126,7 +142,7 @@ static void p4CsvOpen(lv_event_t *){
     p4Label(p4CsvPage,"DOWNLOAD CODE",28,387,&lv_font_montserrat_14,0x9fb8ca);
     p4CsvCode=p4Label(p4CsvPage,"",28,414,&lv_font_montserrat_24,0xf1d585);
     p4CsvStatus=p4Label(p4CsvPage,"",28,470,&lv_font_montserrat_20,0xb4c9d7);
-    p4Label(p4CsvPage,"Retained chart readings only. Not the full log.",28,534,&lv_font_montserrat_14,0x9fb8ca);
+    p4Label(p4CsvPage,"No microSD needed. Sampled readings, not the full log.",28,534,&lv_font_montserrat_14,0x9fb8ca);
     p4CsvQrLabel=p4Label(p4CsvPage,"SCAN TO DOWNLOAD",760,190,&lv_font_montserrat_14,0x9fb8ca);
     p4CsvQr=lv_qrcode_create(p4CsvPage,220,lv_color_hex(0x000000),lv_color_hex(0xffffff));
     lv_obj_set_pos(p4CsvQr,760,214);
