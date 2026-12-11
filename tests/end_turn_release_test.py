@@ -186,6 +186,55 @@ class ReleaseTests(unittest.TestCase):
                     release.build("mock",out)
                 run.assert_not_called()
 
+    def test_web_dependencies_cleaned_on_success_and_both_failures(self):
+        for fail in (None, "npm", "node"):
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as d:
+                source = Path(d).resolve() / "source"
+                project = source / "design/pi-health-preview"
+                project.mkdir(parents=True)
+                deps = project / "node_modules"
+                cache = Path(d) / "outside"
+                cache.write_text("keep")
+                asset = project / "generated.js"
+                def run(*args, **kwargs):
+                    self.assertEqual(kwargs["cwd"], source)
+                    if args[0] == "npm":
+                        deps.mkdir()
+                        (deps / "external").symlink_to(cache)
+                    else:
+                        self.assertTrue(deps.is_dir())
+                        asset.write_text("bundle")
+                    if args[0] == fail:
+                        raise subprocess.CalledProcessError(1,args)
+                with patch.object(release,"run",side_effect=run):
+                    if fail:
+                        with self.assertRaises(subprocess.CalledProcessError):
+                            release.build_web(source)
+                    else:
+                        release.build_web(source)
+                        self.assertEqual(asset.read_text(),"bundle")
+                self.assertFalse(deps.exists())
+                self.assertEqual(cache.read_text(),"keep")
+
+    def test_web_does_not_delete_preexisting_or_follow_linked_dependencies(self):
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d).resolve() / "source"
+            deps = source / "design/pi-health-preview/node_modules"
+            deps.mkdir(parents=True)
+            with patch.object(release,"run"):
+                release.build_web(source)
+            self.assertTrue(deps.is_dir())
+            deps.rmdir()
+            outside = Path(d) / "outside"
+            outside.mkdir()
+            deps.symlink_to(outside, target_is_directory=True)
+            with patch.object(release,"run") as run:
+                with self.assertRaisesRegex(RuntimeError,"symlink"):
+                    release.build_web(source)
+                run.assert_not_called()
+            self.assertTrue(deps.is_symlink())
+            self.assertTrue(outside.is_dir())
+
     def test_excludes_local_private_and_generated_files(self):
         self.assertTrue(release.safe_path("firmware/t1n_obd/p4_display_test.h"))
         for name in ("notes.json","data/credentials.json","firmware/sdcard/image.bin","firmware/secret.txt"):

@@ -4,6 +4,7 @@ import argparse
 import fcntl
 import hashlib
 import re
+import shutil
 import time
 import zipfile
 import json
@@ -135,6 +136,27 @@ def validate_bundle(app, bundle):
     return target, assets
 
 
+def build_web(source):
+    # Each immutable release holds its own extracted build tree. Only clean
+    # dependencies created by this build, never the checkout or project cache.
+    project = source / "design/pi-health-preview"
+    if project.resolve() != project.absolute():
+        raise RuntimeError("Unexpected symlink in release Web build path.")
+    dependencies = project / "node_modules"
+    if dependencies.is_symlink():
+        raise RuntimeError("Unexpected symlink for release Web dependencies.")
+    created_here = not dependencies.exists()
+    try:
+        run("npm", "ci", "--include=dev", "--prefix", "design/pi-health-preview", cwd=source, timeout=240)
+        run("node", "design/pi-health-preview/build-live.mjs", cwd=source, timeout=120)
+    finally:
+        if created_here and dependencies.is_dir() and dependencies.resolve() == dependencies.absolute():
+            try:
+                shutil.rmtree(dependencies)
+            except OSError as exc:
+                print(f"Could not clean temporary Web dependencies: {exc}", file=sys.stderr)
+
+
 def build(commit, out):
     source, archive = out / "source", out / "source.tar"
     app, bundle = out / "build/t1n_obd.ino.bin", out / "web.zip"
@@ -148,8 +170,7 @@ def build(commit, out):
     with archive.open("wb") as stream:
         subprocess.run(["git", "archive", commit], stdout=stream, check=True)
     run("tar", "-xf", str(archive), "-C", str(source))
-    run("npm", "ci", "--include=dev", "--prefix", "design/pi-health-preview", cwd=source, timeout=240)
-    run("node", "design/pi-health-preview/build-live.mjs", cwd=source, timeout=120)
+    build_web(source)
     run(sys.executable, "scripts/build_p4.py", "--build-path", str(app.parent),
         "--assets-zip", str(bundle), cwd=source, timeout=1200)
     validate_bundle(app, bundle)
