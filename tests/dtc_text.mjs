@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import * as T from '../firmware/sdcard/dtc_text.js';
+import { formatter as T } from '../scripts/load_dtc_text.mjs';
 
 const plain = s => s.replace(/[\u0002\u0003]/g, '');
 const show = blocks => blocks.map(b => b.k + (b.l ? ':' + b.l : '') + ' ' + b.t.replace(/\u0002/g, '[').replace(/\u0003/g, ']'));

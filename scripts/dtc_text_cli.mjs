@@ -3,7 +3,7 @@
 // stdin:  JSON array of [kind, value] with kind step | result | conditions | causes | title
 //         (conditions: [text, procedure title]; causes: array of strings)
 // stdout: JSON array of the touchscreen's compact block strings, in order.
-import * as T from '../firmware/sdcard/dtc_text.js';
+import { formatter as T } from './load_dtc_text.mjs';
 
 let input = '';
 process.stdin.setEncoding('utf8');
