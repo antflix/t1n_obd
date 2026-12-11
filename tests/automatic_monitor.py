@@ -25,7 +25,7 @@ uint32_t lastDtcScanMs=0;unsigned snapshotsLoaded=0;String lastError;
 std::vector<ModuleId> connections;
 bool qualificationOwns=false;
 bool absQualificationOwnsUart(){return qualificationOwns;}
-bool sdCardReady(){return false;}uint32_t historyNow(){return 0;}
+bool storeReady(){return false;}uint32_t historyNow(){return 0;}
 String historyClockJson(){return "unknown";}String moduleName(ModuleId){return "module";}
 void monitorLoadDtcSnapshots(){snapshotsLoaded++;}
 void faultInboxLoad(){}
@@ -44,6 +44,10 @@ bool testAux=false,testAuxActive=false;std::vector<ModuleId> auxStarts;
 bool auxSupported(ModuleId m){return testAux&&(m==MOD_EGS||m==MOD_HZR);}
 bool auxActive(){return testAuxActive;}
 bool auxStart(ModuleId m,uint32_t){auxStarts.push_back(m);testAuxActive=true;return true;}
+ModuleId testAuxModule=MOD_EGS;unsigned auxStops=0,auxFaultReads=0;
+ModuleId auxModule(){return testAuxModule;}
+void auxStop(const char*){auxStops++;testAuxActive=false;}
+bool auxReadFaults(){auxFaultReads++;return true;}
 '''+monitor[a:b]+r'''
 MonModule monModules[6];bool monOwnSession=false;
 uint32_t monStartMs=0,monRetryMs=0,monEgsDue=0,monHzrDue=0,monLastClockLogMs=0;
@@ -111,6 +115,18 @@ int main(){
   monEgsDue=ticks;monitorTick();assert(auxStarts.size()==1&&auxStarts[0]==MOD_EGS&&activeModule==priorModule&&connections.size()==before);
   monHzrDue=ticks;monitorTick();assert(auxStarts.size()==1);  // one aux session at a time
   testAuxActive=false;monitorTick();assert(auxStarts.size()==2&&auxStarts[1]==MOD_HZR&&connections.size()==before);
+  // The transmission stays connected: its faults are re-read every 4 minutes
+  // and a due climate check takes the second line briefly.
+  testAuxActive=true;testAuxModule=MOD_EGS;monHzrDue=ticks+900000;monEgsDue=ticks;
+  {const unsigned reads=auxFaultReads,stops=auxStops;
+   monitorTick();assert(auxFaultReads==reads+1&&auxStops==stops&&connections.size()==before);
+   ticks+=1000;monitorTick();assert(auxFaultReads==reads+1);
+   ticks+=240000;monitorTick();assert(auxFaultReads==reads+2);
+   monHzrDue=ticks;monitorTick();assert(auxStops==stops+1&&!testAuxActive);
+   // While the climate check holds the line, nothing else is started.
+   testAuxActive=true;testAuxModule=MOD_HZR;const size_t starts=auxStarts.size();
+   monitorTick();assert(auxStarts.size()==starts&&auxFaultReads==reads+2);}
+  testAuxModule=MOD_EGS;
   testAux=testAuxActive=false;testFocus={};diagnosticSession=livePolling=false;
  }
  std::cout<<"Automatic monitor: second K-line checks beside the engine, browser-free boot, 200 failures/recovery, one retry owner, session loss, secondary visits, no ABS, busy/wrap and manual HTTP409 PASS\n";

@@ -52,7 +52,8 @@ render("/tmp/p4-test-drive-offline.ppm");
   assert(!strcmp(text(p4Drive[0].value),"198")&&!strcmp(text(p4Drive[0].unit),"F"));
   assert(!hidden(p4Drive[0].zoneWarn)&&!hidden(p4Drive[0].zoneBad)&&hidden(p4Drive[2].marker)==false);
   assert(lv_arc_get_value(p4Drive[0].arc)==p4ScalePos(0,197.6f));
-  assert(textColor(p4Drive[4].value)==hex(P4_DAY.ok)); // 14.1 V charging with engine running
+  assert(p4Level(2,14.1f,true)==health::Level::Ok); // 14.1 V charging with engine running
+  assert(!strcmp(text(p4Drive[4].title),"Gear")&&!strcmp(text(p4Drive[4].value),"--")); // default compact slot
   render("/tmp/p4-test-drive.ppm");
   const auto stable=fixtureFlushPixels;
   p4UpdateUi();lv_refr_now(nullptr);
@@ -94,7 +95,7 @@ render("/tmp/p4-test-drive-offline.ppm");
     assert(lv_obj_has_state(p4SensorTabs[page],LV_STATE_CHECKED));
     for(int i=0;i<6;i++)assert(strcmp(text(p4Sensor[i].title),p4Names[page*6+i])==0);
   }
-  assert(!strcmp(text(p4Sensor[0].title),"Instant MPG")&&!strcmp(text(p4Sensor[5].title),"Barometer"));
+  assert(!strcmp(text(p4Sensor[0].title),"Gear")&&!strcmp(text(p4Sensor[5].title),"Trans limp mode"));
   lv_event_send(p4SensorTabs[2],LV_EVENT_CLICKED,nullptr);
   assert(!strcmp(text(p4Sensor[4].value),"900")&&!strcmp(text(p4Sensor[4].unit),"rpm"));
   assert(!strcmp(text(p4Sensor[5].value),"62")&&!strcmp(text(p4Sensor[5].unit),"mph"));
@@ -113,7 +114,9 @@ render("/tmp/p4-test-drive-offline.ppm");
   swipe(300,800,300);assert(p4Page==P4_DRIVE&&!p4ChartOverlay&&!p4Picker);
   swipe(800,300,300);assert(p4Page==P4_SENSORS);
   swipe(800,300,300);swipe(800,300,300);swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==3);
+  swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==4&&!strcmp(text(p4Sensor[0].title),"Gear"));
   swipe(800,300,300);assert(p4Page==P4_TRIP);
+  swipe(800,300,300);assert(p4Page==P4_FAULTS);
   swipe(800,300,300);assert(p4Page==P4_ALERTS);
   swipe(800,300,300);assert(p4Page==P4_MORE);
   swipe(800,300,300);assert(p4Page==P4_MORE);
@@ -122,7 +125,7 @@ render("/tmp/p4-test-drive-offline.ppm");
   lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   assert(queued==beforeRequests&&!p4Picker);
   p4Snapshot={};p4UpdateUi();
-  puts("LVGL Sensors: all 24 readings, unreported labels, stale dimming, swipe groups/pages and no commands PASS");
+  puts("LVGL Sensors: all 30 readings, unreported labels, stale dimming, swipe groups/pages and no commands PASS");
 }
 
 {
@@ -511,7 +514,7 @@ lv_event_send(p4Nav[P4_MORE],LV_EVENT_CLICKED,nullptr);
 assert(!lv_obj_has_state(p4SavedOpen,LV_STATE_DISABLED));
 lv_event_send(p4SavedOpen,LV_EVENT_CLICKED,nullptr);
 assert(p4SavedPage&&hidden(p4SavedAlarm));p4SavedTick();assert(p4SavedToken&&p4HistoryBridge.selected==p4Choice[0]);
-assert(!strcmp(text(p4SavedMessage),"Reading microSD…"));
+assert(!strcmp(text(p4SavedMessage),"Reading saved history…"));
 p4HistoryBridge.ready=true;p4SavedTick();assert(p4SavedView.count==3);
 assert(p4SavedAxes.width==1001&&p4SavedAxes.low>150&&p4SavedAxes.high>190);
 assert(lv_chart_get_type(p4SavedChart)==LV_CHART_TYPE_SCATTER);
@@ -523,7 +526,7 @@ render("/tmp/p4-test-saved-integrated.ppm");
 lv_dropdown_set_selected(p4SavedMetric,16);lv_event_send(p4SavedMetric,LV_EVENT_VALUE_CHANGED,nullptr);p4SavedTick();
 assert(p4SavedView.count==0&&p4HistoryBridge.selected==16&&hidden(p4SavedChart));
 p4HistoryBridge.state=P4SavedTrendJob::State::Unavailable;
-p4HistoryBridge.ready=true;p4SavedTick();assert(strstr(text(p4SavedMessage),"No microSD"));
+p4HistoryBridge.ready=true;p4SavedTick();assert(strstr(text(p4SavedMessage),"No saved history"));
 assert(!hidden(p4SavedSession)&&hidden(p4SavedLegend));
 render("/tmp/p4-test-saved-no-card.ppm");
 lv_event_send(p4SavedSession,LV_EVENT_CLICKED,nullptr);p4SavedTick();
@@ -862,6 +865,94 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   puts("LVGL trend chart: idle RPM hunt with idle target (stopped only), inspect/pause/live, windows, thinning, sample dots and focus PASS");
 }
 lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
+{
+  // Transmission on the Drive page: gear letters, ATF temperature, limp flag.
+  p4Snapshot.connected=true;p4Snapshot.generation=90;p4Snapshot.admittedAt=now;
+  live(P4_GEAR,3);live(P4_TRANS_TEMP,82);p4UpdateUi();
+  assert(!strcmp(text(p4Drive[4].value),"3")&&!strcmp(text(p4Drive[4].unit),"")&&!strcmp(text(p4Drive[4].detail),"TRANS 180 F"));
+  live(P4_GEAR,-1);p4UpdateUi();assert(!strcmp(text(p4Drive[4].value),"R"));
+  live(P4_GEAR,-2);p4UpdateUi();assert(!strcmp(text(p4Drive[4].value),"P"));
+  live(P4_GEAR,0);p4UpdateUi();assert(!strcmp(text(p4Drive[4].value),"N"));
+  render("/tmp/p4-test-drive-gear.ppm");
+  assert(p4Level(P4_TRANS_TEMP,120,true)==health::Level::Warn&&p4Level(P4_TRANS_TEMP,131,true)==health::Level::Bad);
+  char v[24];p4Number(P4_TRANS_LIMP,1,v,sizeof v);assert(!strcmp(v,"YES"));
+  p4Format(P4_SHIFT_PRESSURE,p4American(P4_SHIFT_PRESSURE,10000),v,sizeof v);assert(!strcmp(v,"145.0 psi"));
+  p4Snapshot={};now+=30000;p4UpdateUi();
+  puts("LVGL transmission: gear letters, ATF detail, limp and pressure units PASS");
+}
+{
+  // Faults page: codes with descriptions, sub-fault meaning and the walkthrough.
+  P4FaultsSnapshot f{};
+  f.module[0].baseline=true;f.module[0].count=2;f.module[0].scannedAgoMs=180000;
+  f.module[0].codes[0]={0x1330,0x60,true,{DTC_CR2_MASK,8,DTC_DETAIL_OK,0}};
+  f.module[0].codes[1]={0x2200,0x20,false,{0,0,DTC_DETAIL_FAILED,0x12}};
+  f.module[1].baseline=true;f.module[1].count=1;
+  f.module[1].codes[0]={0x2315,0x00,false,{DTC_EGS_SYMPTOM,35,DTC_DETAIL_OK,0}};
+  f.revision=1;p4FaultsShared=f;
+  lv_event_send(p4Nav[P4_FAULTS],LV_EVENT_CLICKED,nullptr);
+  assert(p4Page==P4_FAULTS&&!hidden(p4Pages[P4_FAULTS]));
+  assert(!strcmp(text(lv_obj_get_child(p4FaultTabs[0],0)),"Engine (2)")&&strstr(text(p4FaultSummary),"2 codes")&&strstr(text(p4FaultSummary),"3 min ago"));
+  assert(lv_obj_get_child_cnt(p4FaultList)==2);
+  assert(strstr(text(p4FaultTitle),"P1330")&&strstr(text(p4FaultStatus),"Failure mask 8")&&strstr(text(p4FaultStatus),"Active")&&strstr(text(p4FaultStatus),"NEW"));
+  assert(strstr(text(p4FaultBody),"Starter relay")&&strstr(text(p4FaultBody),"Open circuit")&&!strstr(text(p4FaultBody),"Short circuit"));
+  assert(!lv_obj_has_state(p4FaultGuide,LV_STATE_DISABLED)&&strstr(text(p4FaultGuideNote),"1 procedure match"));
+  render("/tmp/p4-test-faults.ppm");
+  // A code the reference does not have, with a failed sub-fault read.
+  lv_event_send(lv_obj_get_child(p4FaultList,1),LV_EVENT_CLICKED,nullptr);
+  assert(strstr(text(p4FaultTitle),"P2200")&&strstr(text(p4FaultBody),"not in this module")&&strstr(text(p4FaultStatus),"read failed (NRC 0x12)"));
+  assert(lv_obj_has_state(p4FaultGuide,LV_STATE_DISABLED));
+  // Transmission tab: EGS symptom by value.
+  lv_event_send(p4FaultTabs[1],LV_EVENT_CLICKED,nullptr);
+  assert(strstr(text(p4FaultTitle),"P2315")&&strstr(text(p4FaultBody),"Signal offline")&&strstr(text(p4FaultStatus),"Symptom 35"));
+  render("/tmp/p4-test-faults-trans.ppm");
+  // Walkthrough: review, a step, an answer with a target, back, a result, full text, close.
+  lv_event_send(p4FaultTabs[0],LV_EVENT_CLICKED,nullptr);
+  lv_mem_monitor_t guideMem;lv_mem_monitor(&guideMem);const size_t guideFree=guideMem.free_size;
+  lv_event_send(p4FaultGuide,LV_EVENT_CLICKED,nullptr);
+  assert(p4GuidePage&&p4ModalOpen()&&!strcmp(text(p4GuideTitle),"Review this reference")&&strstr(text(p4GuideEyebrow),"CR2")&&strstr(text(p4GuideEyebrow),"P1330"));
+  render("/tmp/p4-test-guide-review.ppm");
+  p4GuideStart(nullptr);
+  assert(p4GuideDepth==1&&!strcmp(text(p4GuideTitle),"Step 1 of 2"));
+  render("/tmp/p4-test-guide-step.ppm");
+  lv_obj_t *answers=lv_obj_get_child(p4GuideArea,1);
+  assert(lv_obj_get_child_cnt(answers)==2&&strstr(text(lv_obj_get_child(lv_obj_get_child(answers,0),0)),"Step 2"));
+  lv_event_send(lv_obj_get_child(answers,0),LV_EVENT_CLICKED,nullptr);
+  assert(p4GuideDepth==2&&!strcmp(text(p4GuideTitle),"Step 2 of 2"));
+  answers=lv_obj_get_child(p4GuideArea,1);
+  assert(lv_obj_has_state(lv_obj_get_child(answers,0),LV_STATE_DISABLED));  // unresolved branch
+  p4GuideBack(nullptr);assert(p4GuideDepth==1);
+  answers=lv_obj_get_child(p4GuideArea,1);
+  lv_event_send(lv_obj_get_child(answers,1),LV_EVENT_CLICKED,nullptr);
+  assert(p4GuideDepth==2&&!strcmp(text(p4GuideTitle),"Step 1 result"));
+  p4GuideShowFull(nullptr);assert(!strcmp(text(p4GuideTitle),"Full procedure"));
+  render("/tmp/p4-test-guide-full.ppm");
+  p4GuideReturn(nullptr);assert(!strcmp(text(p4GuideTitle),"Step 1 result"));
+  p4GuideClose(nullptr);assert(!p4GuidePage);
+  // Reopening offers to continue where it was left.
+  lv_event_send(p4FaultGuide,LV_EVENT_CLICKED,nullptr);
+  assert(p4GuidePage&&p4GuideSavedFor(p4GuideProc));p4GuideResume(nullptr);assert(p4GuideDepth==2);
+  p4GuideClose(nullptr);
+  // Procedure library for the module, then all modules.
+  lv_event_send(p4FaultTabs[1],LV_EVENT_CLICKED,nullptr);
+  p4FaultLibraryClicked(nullptr);
+  assert(p4GuidePage&&p4GuideLibrary&&p4GuideEntryCount==1&&!strcmp(text(p4GuideTitle),"Procedure library"));
+  render("/tmp/p4-test-guide-library.ppm");
+  p4GuideLibraryClicked(nullptr);assert(p4GuideFamily<0);
+  p4GuideClose(nullptr);
+  for(int i=0;i<10;i++){lv_event_send(p4FaultTabs[0],LV_EVENT_CLICKED,nullptr);lv_event_send(p4FaultGuide,LV_EVENT_CLICKED,nullptr);p4GuideStart(nullptr);p4GuideShowFull(nullptr);p4GuideClose(nullptr);}
+  lv_mem_monitor(&guideMem);assert(guideMem.free_size+2000>=guideFree);
+  // Moving: troubleshooting will not open, and an open one closes.
+  p4MovingUntil=now+10000;
+  lv_event_send(p4FaultGuide,LV_EVENT_CLICKED,nullptr);assert(!p4GuidePage);
+  p4MovingUntil=0;lv_event_send(p4FaultGuide,LV_EVENT_CLICKED,nullptr);assert(p4GuidePage);
+  p4MovingUntil=now+10000;p4UpdateUi();assert(!p4GuidePage);p4MovingUntil=0;
+  // An empty transmission scan and a module not scanned yet.
+  f.module[1].count=0;f.module[0].baseline=false;f.module[0].count=0;f.revision=2;p4FaultsShared=f;
+  p4FaultsRefresh();assert(!strcmp(text(p4FaultTitle),"Not scanned yet")&&hidden(p4FaultGuide));
+  lv_event_send(p4FaultTabs[1],LV_EVENT_CLICKED,nullptr);assert(!strcmp(text(p4FaultTitle),"No fault codes"));
+  p4FaultsShared={};lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
+  puts("LVGL Faults: descriptions, sub-fault matching, walkthrough routes/back/result/full/resume, library, moving lock PASS");
+}
 
 lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %u runnable Tests options, no browse commands, one-shot and recovery UI PASS; arena %zu / %zu bytes (max %zu)\n",p4TestCount,memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);
 size_t before=memory.free_size;for(int round=0;round<50;round++)for(const auto &g:OP_GUIDES){p4TestSelected=g.id;p4TestRevision=UINT32_MAX;p4TestRefresh();}lv_mem_monitor(&memory);assert(memory.free_size+5000>before);return 0;}

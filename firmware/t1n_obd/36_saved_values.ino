@@ -9,10 +9,10 @@ void savedValuesSend(){
  unsigned offset=0;
  for(unsigned i=0;i<page.length();i++){if(page[i]<'0'||page[i]>'9'||offset>160){historyQueryError(400,"INVALID_OFFSET","Invalid saved-value offset");return;}offset=offset*10+page[i]-'0';}
  if(offset>160){historyQueryError(400,"INVALID_OFFSET","Invalid saved-value offset");return;}
- if(!hReady||!sdCardReady()||hError.length()){historyQueryError(503,"HISTORY_UNAVAILABLE","microSD history is unavailable or reporting an error");return;}
+ if(!hReady||!storeReady()||hError.length()){historyQueryError(503,"HISTORY_UNAVAILABLE","microSD history is unavailable or reporting an error");return;}
  // Opening the journal detects a missing/unreadable backend before serving its
  // persisted-record cache. Cached readings are never an error fallback.
- File journal=SD.open(historyPath(hRings[0].path),"r");
+ File journal=store().open(historyPath(hRings[0].path),"r");
  if(!journal&&hRings[0].used){hReadErrors++;hError="Cannot read recent SD journal";historyQueryError(503,"HISTORY_READ_FAILED","Cannot open recent SD journal");return;}
  uint8_t probe=0;
  if(journal&&hRings[0].used&&journal.read(&probe,1)!=1){journal.close();hReadErrors++;hError="Cannot read recent SD journal";historyQueryError(503,"HISTORY_READ_FAILED","Cannot read recent SD journal");return;}

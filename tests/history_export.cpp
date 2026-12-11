@@ -6,7 +6,7 @@
 #include "history_record.h"
 bool hReady=true,busy=false;uint32_t hReadErrors=0;String hError;
 struct Ring {const char *path;uint16_t used;uint32_t serial;}hRings[]={{"/hist_now.dat",69,70},{"/hist_15m.dat",0,1},{"/hist_day.dat",0,1}};
-fs::FS SD;HistoryRecord hQueryBlock[16];
+fs::FS SD;fs::FS &store(){return SD;}HistoryRecord hQueryBlock[16];
 String historyPath(const char *name){return String("/t1nlogs")+name;}
 struct Socket {bool stopped=false;void stop(){stopped=true;}};
 struct Web {

@@ -52,6 +52,14 @@ struct Preferences {
 };
 struct Log {void println(const char *s){puts(s);}} Serial;
 static volatile float driveFuelCal=1.0f;  // 38_drive_log.ino
+// Fault-reference pack (40_dtc_pack.ino): a synthetic pack from tests/dtc_pack.py, when run.py built one.
+#include "dtc_pack.h"
+static std::vector<uint8_t> nativePackBytes;static bool nativePackTried=false;
+dtc_pack::Pack dtcPackRead(){
+ if(!nativePackTried){nativePackTried=true;const char *path=getenv("P4_NATIVE_DTC_PACK");
+  if(path){FILE *f=fopen(path,"rb");if(f){int c;while((c=fgetc(f))!=EOF)nativePackBytes.push_back(uint8_t(c));fclose(f);}}}
+ return dtc_pack::open(nativePackBytes.data(),nativePackBytes.size());
+}
 static uint32_t now=100;static uint32_t millis(){return now;}
 static uint32_t micros(){return 1000u*now;}
 struct NativeCsvLock {bool held=false;bool tryLock(){if(held)return false;held=true;return true;}void unlock(){held=false;}};

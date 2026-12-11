@@ -90,6 +90,8 @@ void decodeAbsExtra(uint8_t group,const uint8_t*p,size_t n){
  }
 }
 bool pollABSGroup(uint8_t group){uint8_t payload[3]={0x2A,0x01,group},r[256];size_t rn=0;bool ok=sendKwpPayload(payload,sizeof(payload),r,rn,650);if(!ok){notePollResult(false);return false;}const uint8_t*p=nullptr;size_t pn=0;if(!absPayload(group,r,rn,p,pn)){lastError="Bad ABS response";notePollResult(false);return false;}if(group==1&&pn>=11){double rl=absWheelSpeed(absLE16(p+3)),fr=absWheelSpeed(absLE16(p+5)),rr=absWheelSpeed(absLE16(p+7)),fl=absWheelSpeed(absLE16(p+9));if(rl>=0)setNum(absWheelRL,rl,"km/h",1);if(fr>=0)setNum(absWheelFR,fr,"km/h",1);if(rr>=0)setNum(absWheelRR,rr,"km/h",1);if(fl>=0)setNum(absWheelFL,fl,"km/h",1);}else if(group==2&&pn>=5){setNum(absVoltage,p[3]*0.071,"V",2);setNum(absWheelSensorV,p[4]*0.0196,"V",2);}else if(group==3&&pn>=14){setTxt(absBrakeLamp,boolState(p[3],"Released","Pressed"));setTxt(absBrakeSwitch,boolState(p[4],"Pressed","Released"));setTxt(absPump,boolState(p[6],"Stopped","Running"));setTxt(absOutletFL,boolState(p[9],"Not commanded","Commanded"));setTxt(absOutletFR,boolState(p[13],"Not commanded","Commanded"));}decodeAbsExtra(group,p,pn);notePollResult(true);return true;}
+// Numeric gear for the touchscreen: 1-5, 0 neutral, -1 reverse, -2 park, 99 other.
+double egsGearNumber(uint8_t x){return x>=1&&x<=5?x:x==0?0:x==11||x==12?-1:x==13?-2:99;}
 String egsGearName(uint8_t x){switch(x){case 0:return"N";case 1:return"1";case 2:return"2";case 3:return"3";case 4:return"4";case 5:return"5";case 11:return"R";case 12:return"R2";case 13:return"P";case 14:return"Free";case 15:return"Implausible";default:return"Raw "+String(x);}}
 String egsSelectorName(uint8_t x){switch(x){case 0:return"N/A";case 1:return"1";case 2:return"2";case 3:return"3";case 4:return"4";case 5:return"D";case 6:return"N";case 7:return"R";case 8:return"P";case 9:return"+";case 10:return"-";case 11:return"N-D";case 12:return"R-N";case 13:return"P-R";case 14:return"-";case 15:return"Implausible";default:return"Raw "+String(x);}}
 String egsTargetGearName(uint8_t x){switch(x){case 0x00:return"N";case 0x10:return"1";case 0x20:return"2";case 0x30:return"3";case 0x40:return"4";case 0x50:return"5";case 0xB0:return"R";case 0xC0:return"R2";case 0xD0:return"P";case 0xE0:return"Shift abort";case 0xF0:return"Implausible";default:return"Raw 0x"+hex2(x);}}
@@ -183,11 +185,11 @@ bool pollEGSGroup(uint8_t group,bool countFailure=true){uint8_t payload[2]={0x21
   if(!responsePayload(r,rn,p,pn)||pn<2||p[0]!=0x61||p[1]!=group){lastError="Unexpected EGS response";if(countFailure)notePollResult(false);return false;}
   if(group==0x30&&pn>=24){
     setNum(egsConverterSlip,be16(p+2),"rpm",0);setNum(egsConverterTargetSlip,be16(p+4),"rpm",0);setNum(egsConverterPressure,be16(p+6),"mbar",0);setTxt(egsConverterStatus,egsConverterStatusName(p[8]));
-    setTxt(egsSelector,egsSelectorName(p[9]));setTxt(egsProgram,egsProgramName(p[10]));setTxt(egsRecognizedGear,egsRecognizedGearName(p[11]));setTxt(egsGear,egsGearName(p[12]&0x0F));setTxt(egsTargetGear,egsTargetGearName(p[12]&0xF0));
+    setTxt(egsSelector,egsSelectorName(p[9]));setTxt(egsProgram,egsProgramName(p[10]));setTxt(egsRecognizedGear,egsRecognizedGearName(p[11]));setTxt(egsGear,egsGearName(p[12]&0x0F));egsGear.value=egsGearNumber(p[12]&0x0F);setTxt(egsTargetGear,egsTargetGearName(p[12]&0xF0));
     if(p[13]!=0xFF)setNum(egsTemp,(double)p[13]-50.0,"°C",0);
     setNum(egsEngineTorque,be16(p+14),"Nm",0);setNum(egsConvertedTorque,be16(p+16),"Nm",0);setNum(egsOutputRpm,be16(p+18),"rpm",0);
     setTxt(egsKickdown,(p[20]&0x01)?"Active":"Inactive");setTxt(egsDownshift,(p[22]&0x01)?"Active":"Inactive");setTxt(egsUpshift,(p[22]&0x02)?"Active":"Inactive");setTxt(egsTccActive,(p[22]&0x80)?"Active":"Inactive");
-    setTxt(egsCurrentFault,(p[23]&0x01)?"Yes":"No");setTxt(egsLimp,(p[23]&0x02)?"Yes":"No");
+    setTxt(egsCurrentFault,(p[23]&0x01)?"Yes":"No");setTxt(egsLimp,(p[23]&0x02)?"Yes":"No");egsLimp.value=(p[23]&0x02)?1:0;
     for(int i=0;i<6;i++)egsBit(i,p[20],(uint8_t)(1<<(i+2)));
     for(int i=0;i<6;i++)egsBit(i+6,p[21],(uint8_t)(1<<i));
     egsBit(12,p[23],4);egsBit(13,p[23],8);egsBit(14,p[23],64);egsBit(15,p[23],128);
@@ -283,7 +285,8 @@ void egsLivePollTick(){
     }
     nextPollMs=millis()+cfg.pollIntervalMs;return;
   }
-  static const uint8_t groups[]={0x30,0x31,0x33,0x34,0x30,0x31,0x32};
+  // 21 30 (gear, fluid temperature, slip, limp mode) every other request.
+  static const uint8_t groups[]={0x30,0x31,0x30,0x33,0x30,0x34,0x30,0x32};
   busy=true;pollEGSGroup(groups[egsPollIndex++%(sizeof(groups)/sizeof(groups[0]))]);busy=false;
   nextPollMs=millis()+cfg.pollIntervalMs;
 }

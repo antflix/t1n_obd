@@ -60,9 +60,12 @@ bool auxSupported(ModuleId m){
 #endif
 }
 bool auxActive(){return kAuxActive;}
+// Module of the running auxiliary session (meaningful while auxActive()).
+ModuleId auxModule(){return kAuxLoaded?activeModule:kParked.activeModule;}
 
 // Connect a module on the auxiliary UART and read its faults, exactly as the
-// scheduled visit did, without touching the engine session.
+// scheduled visit did, without touching the engine session. limitMs 0 keeps
+// the session until it is stopped or lost (the transmission while driving).
 bool auxStart(ModuleId mod,uint32_t limitMs){
   if(kAuxActive||kAuxLoaded||busy||!auxSupported(mod))return false;
   kSwap();
@@ -95,7 +98,9 @@ void auxTick(){
   const uint32_t now=millis(),age=now-kAuxStartedMs;
   // Let a started fault-detail scan finish, within 20 s of extra time.
   const bool scanOpen=dtcScan.pending&&dtcScan.module==(uint8_t)activeModule;
-  if(!diagnosticSession||(age>=kAuxLimitMs&&(!scanOpen||age>=kAuxLimitMs+20000UL))){
+  const bool expired=kAuxLimitMs&&age>=kAuxLimitMs&&(!scanOpen||age>=kAuxLimitMs+20000UL);
+  if(!diagnosticSession||expired){
+    if(!diagnosticSession)activity(moduleName(activeModule)+" second K-line session lost: "+lastError);
     if(diagnosticSession)disconnectCurrentModule();
     else if(uartAttached){KL.end();uartAttached=false;}
     kAuxActive=false;
@@ -106,6 +111,15 @@ void auxTick(){
   livePollTick();
   if(diagnosticSession&&livePolling&&now-kAuxObservedMs>=1000&&historyNow()){kAuxObservedMs=now;historyObserveSensors();}
   kSwap();
+}
+// Re-read the auxiliary module's faults (a kept transmission session).
+bool auxReadFaults(){
+  if(!kAuxActive||kAuxLoaded||busy)return false;
+  kSwap();
+  bool ok=false;
+  if(diagnosticSession&&!dtcScan.pending){dtcDetailBeginSession((uint8_t)activeModule);ok=readDTCs();}
+  kSwap();
+  return ok;
 }
 void kContextBegin(){
 #if defined(CONFIG_IDF_TARGET_ESP32P4)

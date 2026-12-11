@@ -120,6 +120,7 @@ bool pollLiveGroup(LiveGroup&g){
 }
 String allLiveText(){String s;for(int i=0;i<LIVE_GROUP_COUNT;i++){LiveGroup&g=liveGroups[i];if(!g.enabled&&!g.raw.length())continue;s+="=== 21 "+hex2(g.id)+" - "+String(g.name)+" ===\n";if(g.decoded.length())s+=g.decoded;else s+="Waiting for data...\n";if(g.raw.length())s+="RAW: "+g.raw+"\n";s+="\n";}return s.length()?s:"No live data yet.";}
 #include "live_focus.h"
+#include "live_schedule.h"
 static LiveGroup *liveGroupById(uint8_t id){for(int i=0;i<LIVE_GROUP_COUNT;i++)if(liveGroups[i].id==id)return &liveGroups[i];return nullptr;}
 void engineLivePollTick(){if(!livePolling||!diagnosticSession||busy)return;if((int32_t)(millis()-nextPollMs)<0)return;
   // A touchscreen trend chart asks for its own groups more often (live_focus.h).
@@ -130,7 +131,13 @@ void engineLivePollTick(){if(!livePolling||!diagnosticSession||busy)return;if((i
   const uint8_t focus=liveFocusPick(f,millis(),focusSlot,liveFocusCycle(cfg.pollIntervalMs,enabledCount));
   if(focus||(f.actual&&int32_t(f.until-millis())>0))focusSlot++;
   if(focus){LiveGroup *g=liveGroupById(focus);if(g&&g->enabled){busy=true;pollLiveGroup(*g);busy=false;nextPollMs=millis()+cfg.pollIntervalMs;return;}}
-  for(int tries=0;tries<LIVE_GROUP_COUNT;tries++){pollIndex%=LIVE_GROUP_COUNT;LiveGroup&g=liveGroups[pollIndex++];if(g.enabled){busy=true;pollLiveGroup(g);busy=false;nextPollMs=millis()+cfg.pollIntervalMs;return;}}nextPollMs=millis()+cfg.pollIntervalMs;}
+  // Weighted order: the fast gauges every other request (live_schedule.h).
+  static uint32_t scheduleSlot=0;
+  const uint8_t id=liveScheduleNext(scheduleSlot,[](uint8_t g){const LiveGroup *x=liveGroupById(g);return x&&x->enabled;});
+  if(LiveGroup *g=id?liveGroupById(id):nullptr){busy=true;pollLiveGroup(*g);busy=false;}
+  // A group not in the order (added later) still gets a turn now and then.
+  else for(int tries=0;tries<LIVE_GROUP_COUNT;tries++){pollIndex%=LIVE_GROUP_COUNT;LiveGroup&g=liveGroups[pollIndex++];if(g.enabled){busy=true;pollLiveGroup(g);busy=false;break;}}
+  nextPollMs=millis()+cfg.pollIntervalMs;}
 
 String dtcCodeString(uint16_t raw){const char kinds[4]={'P','C','B','U'};char out[7];char kind=kinds[(raw>>14)&3];uint8_t d1=(raw>>12)&3;uint16_t rest=raw&0x0FFF;sprintf(out,"%c%1X%03X",kind,d1,rest);return String(out);}
 String dtcStatusText(uint8_t s){uint8_t storage=(s>>5)&3;String st;if(storage==0)st="not detected";else if(storage==1)st="stored / not currently present";else if(storage==2)st="pending/implementation-specific";else st="active/stored";st+=(s&0x10)?", test incomplete":", test complete";if(s&0x80)st+=", warning requested";return st;}

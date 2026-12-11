@@ -127,7 +127,7 @@ static void p4CsvOpen(lv_event_t *){
     lv_obj_set_style_border_color(p4CsvMetric,lv_color_hex(0x3d667c),0);
     p4PressFeedback(p4CsvMetric);
     // Names come from the same catalog as the dashboard and CSV.
-    char options[448]{};size_t used=0;
+    char options[640]{};size_t used=0;
     for(int i=0;i<P4_METRICS&&used<sizeof(options)-1;i++){
       int n=snprintf(options+used,sizeof(options)-used,"%s%s",i?"\n":"",p4Names[i]);
       if(n<0||size_t(n)>=sizeof(options)-used)break;

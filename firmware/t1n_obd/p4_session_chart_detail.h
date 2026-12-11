@@ -56,7 +56,7 @@ static void p4TraceTick(uint32_t now) {
 static int p4ChartActualOf(int m) { return m==6?3:m==7?4:m; }
 static int p4ChartTargetOf(int m) { return m==3?6:m==4?7:m==16?P4_IDLE_TARGET:-1; }
 static const char *p4ChartTargetName(int c) { return c==P4_IDLE_TARGET?"Idle target":c==6?"Rail target":"Boost target"; }
-static constexpr uint8_t P4_CHANNEL_GROUP[P4_CHANNELS]={0x10,0x12,0x13,0x12,0x12,0x13,0x30,0x30,0x10,0x12,0x12,0x13,0x10,0x18,0x18,0x28,0x10,0x10,0x28,0x28,0x28,0x10,0x22,0x13,0x30};
+static constexpr uint8_t P4_CHANNEL_GROUP[P4_CHANNELS]={0x10,0x12,0x13,0x12,0x12,0x13,0x30,0x30,0x10,0x12,0x12,0x13,0x10,0x18,0x18,0x28,0x10,0x10,0x28,0x28,0x28,0x10,0x22,0x13,0,0,0,0,0,0,0x30};  // transmission readings: no engine group
 static constexpr uint32_t P4_CHART_WINDOWS[]={60000,300000,900000,0};  // 0 = whole session
 static constexpr const char *P4_CHART_WINDOW_NAMES[]={"1 min","5 min","15 min","All"};
 static constexpr int P4_CHART_WINDOW_COUNT=4, P4_CHART_W=900, P4_CHART_H=292;

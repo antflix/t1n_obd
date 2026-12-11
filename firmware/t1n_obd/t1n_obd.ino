@@ -67,6 +67,11 @@ void absQualificationRoutes();
 #else
 #include <SD.h>
 #endif
+#include <FFat.h>
+// Storage (37_sd_storage.ino): internal flash first, microSD as overflow.
+fs::FS &store();bool storeReady();const char *storeName();bool storeMoving();bool flashStoreReady();
+#include "dtc_pack.h"
+dtc_pack::Pack dtcPackRead();  // 40_dtc_pack.ino: fault reference for the touchscreen
 
 // Cross-sketch declarations for the autonomous logger; no simulation data is
 // presented as real ECU history.
@@ -93,7 +98,7 @@ static const char* FIRMWARE_VERSION = "1.10.47-abs-manual-start-stop-r3";
 static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification-r2";
 #else
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-static const char* FIRMWARE_VERSION = "1.10.66-p4-dual-kline-r1";
+static const char* FIRMWARE_VERSION = "1.10.67-p4-faults-flash-r1";
 #else
 static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";
 #endif
@@ -202,7 +207,7 @@ bool manualRelayTest(int idx,String &result);
 int kReservedChannel();
 bool kParkedHas(ModuleId m);
 bool auxSupported(ModuleId m);
-bool auxActive();
+bool auxActive();ModuleId auxModule();bool auxReadFaults();
 void driveLogEvent(const String &line);void driveLogBegin();void driveLogTick();void driveSendTick();void driveLogRoutes();
 bool auxStart(ModuleId mod,uint32_t limitMs);
 void auxStop(const char *why);

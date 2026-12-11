@@ -52,7 +52,7 @@ static void p4SavedTick(){
   switch(p4SavedView.state){
     case State::Ready: break;
     case State::Empty: status="No saved records in this range.";break;
-    case State::Unavailable: status="No microSD history. View readings from this session.";break;
+    case State::Unavailable: status="No saved history. View readings from this session.";break;
     case State::ClockRequired: status="Clock not set. Select All retained.";break;
     case State::Busy: status="History is busy. Change range or reopen to retry.";break;
     case State::Invalid: status=p4SavedMetricIndex==P4_MPG_NOW||p4SavedMetricIndex==P4_MPG_TRIP?"MPG is worked out live, not saved. See Trip and the drive logs.":"Could not read saved history.";break;
@@ -113,7 +113,7 @@ static void p4SavedChanged(lv_event_t *){
   p4SavedMetricIndex=lv_dropdown_get_selected(p4SavedMetric);
   p4SavedView={};p4SavedToken=0;p4SavedDirty=true;
   lv_obj_add_flag(p4SavedChart,LV_OBJ_FLAG_HIDDEN);
-  p4SetText(p4SavedMessage,"Reading microSD…");
+  p4SetText(p4SavedMessage,"Reading saved history…");
   p4AlertShow(p4SavedSession,false);p4AlertShow(p4SavedLegend,false);
   p4SetText(p4SavedUpper,"");p4SetText(p4SavedLower,"");
   p4SetText(p4SavedStartLabel,"");p4SetText(p4SavedEndLabel,"");lv_obj_invalidate(p4SavedPlot);
@@ -139,7 +139,7 @@ static void p4MakeSavedPage(lv_event_t *){
   p4SavedAlerts(p4ReadAlerts());
   p4SavedMetric=lv_dropdown_create(p4SavedPage);lv_obj_set_pos(p4SavedMetric,28,58);
   lv_obj_set_size(p4SavedMetric,570,56);
-  char options[485]{};size_t used=0;
+  char options[640]{};size_t used=0;
   for(unsigned i=0;i<P4_METRICS;i++){
     int n=snprintf(options+used,sizeof(options)-used,"%s%s",i?"\n":"",p4Names[i]);
     if(n<0||(size_t)n>=sizeof(options)-used)break;
@@ -165,7 +165,7 @@ static void p4MakeSavedPage(lv_event_t *){
     lv_obj_add_event_cb(o,p4SavedChanged,LV_EVENT_VALUE_CHANGED,nullptr);
   }
   auto *sheet=p4Panel(p4SavedPage,28,131,968,354,0x131f2b);
-  p4SavedMessage=p4Label(sheet,"Reading microSD…",23,14,&lv_font_montserrat_20,0xeaf4fc);
+  p4SavedMessage=p4Label(sheet,"Reading saved history…",23,14,&lv_font_montserrat_20,0xeaf4fc);
   p4SavedPlot=lv_obj_create(sheet);lv_obj_remove_style_all(p4SavedPlot);
   lv_obj_set_pos(p4SavedPlot,20,60);lv_obj_set_size(p4SavedPlot,925,267);
   p4SavedUpper=p4Label(p4SavedPlot,"",0,1,&lv_font_montserrat_20,0xb9ccd9);

@@ -10,7 +10,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = Path('/usr/share/fonts/truetype/dejavu/DejaVuSansCondensed-Bold.ttf')
-SYMBOLS = '0123456789.-+:% '
+SYMBOLS = '0123456789.-+:% NOPRSEY'  # gear (N P R), limp mode (YES NO)
 for size in (44, 72):
     out = ROOT / f'firmware/t1n_obd/p4_font_dash_{size}.c'
     subprocess.run(['npx', '-y', 'lv_font_conv@1.5.2', '--no-compress', '--no-prefilter',

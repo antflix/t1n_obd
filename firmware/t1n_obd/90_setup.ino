@@ -189,6 +189,7 @@ void setupRoutes(){
  web.on("/api/audio",HTTP_POST,audibleAction);
 #endif
  web.on("/api/alerts/ack",HTTP_POST,criticalAlertsAcknowledge);
+ web.on("/api/warnings",HTTP_GET,deviationAlertsSend);dtcPackRoutes();
  // Automatic monitoring owns the UART, including between connection attempts.
  const char* manualRoutes[]={"/api/monitor/enable","/api/module/read","/api/relay/test","/api/shared-probe/run","/api/shared-probe/timing","/api/module/connect","/api/hzr/fan/status","/api/hzr/fan/on","/api/disconnect","/api/poll/start","/api/poll/stop","/api/dtc/read","/api/test","/api/test/actuator","/api/test/release","/config/save","/config/importlab","/config/defaults","/connect","/disconnect","/poll/start","/poll/stop","/dtc/read","/dtc/clear","/payload"};
  for(const char* path:manualRoutes)web.on(path,HTTP_POST,[]{
@@ -375,7 +376,7 @@ WiFi.mode(WIFI_AP_STA);WiFi.softAP(apSSID.c_str(),apPASS.c_str());
 p4SessionCsvMutex.begin();
 p4HistoryMutex.begin();
 #endif
-sdInitialize();driveLogBegin();historyBegin();pointerBegin();monitorBegin();setupRoutes();web.begin();activity("T1N Scanner "+String(FIRMWARE_VERSION)+" booted");logx(String("T1N Scanner ")+FIRMWARE_VERSION+" ready");logx(String("AP http://")+WiFi.softAPIP().toString()+" | station "+(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():String("not connected")));setStatus("DISCONNECTED - SELECT MODULE");
+flashInitialize();sdInitialize();storeMoveBegin();dtcPackLoad();driveLogBegin();if(storeMoving())hError="Copying saved history from microSD to internal flash";else historyBegin();pointerBegin();monitorBegin();setupRoutes();web.begin();activity("T1N Scanner "+String(FIRMWARE_VERSION)+" booted");logx(String("T1N Scanner ")+FIRMWARE_VERSION+" ready");logx(String("AP http://")+WiFi.softAPIP().toString()+" | station "+(WiFi.status()==WL_CONNECTED?WiFi.localIP().toString():String("not connected")));setStatus("DISCONNECTED - SELECT MODULE");
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
 audibleBegin();
 if(xTaskCreatePinnedToCore(p4DisplayTestTask,"display-ui",12288,nullptr,1,nullptr,0)!=pdPASS)
@@ -389,6 +390,7 @@ p4HistoryBridge.tick(millis());
 audibleTick();
 p4WifiService();
 p4ApplyAlertAck();
+storeMoveTick();
 static uint32_t p4PublishedAt=0;
 if(millis()-p4PublishedAt>=250){p4PublishedAt=millis();p4PublishReadings();}
 #endif
@@ -405,7 +407,7 @@ if(absQualificationOwnsUart()){
  absQualificationTick();if(!absQualificationHolding()){criticalAlertsTick();historyQueryTick();}
 }else
 #endif
-{operatorTick();if(operatorOwns())auxStop("a guided test owns the K-lines");else{hzrFanTick();dtcDetailTick();engineIdentificationTick();livePollTick();auxTick();criticalAlertsTick();historyTick();historyQueryTick();monitorTick();if(diagnosticSession&&!busy&&!dtcScan.pending&&(activeModule==MOD_ENGINE||activeModule==MOD_EGS)&&millis()-lastDtcScanMs>=60000){readDTCs();lastDtcScanMs=millis();}if(diagnosticSession&&activeModule!=MOD_ABS&&!busy&&!livePolling&&!pointerOwns()&&millis()-lastGoodTrafficMs>=cfg.keepaliveIntervalMs){busy=true;testerPresent();busy=false;}}}if(wifiSSID.length()&&WiFi.status()!=WL_CONNECTED&&millis()-lastWifiRetryMs>90000){
+{operatorTick();if(operatorOwns())auxStop("a guided test owns the K-lines");else{hzrFanTick();dtcDetailTick();engineIdentificationTick();livePollTick();auxTick();criticalAlertsTick();deviationAlertsTick();historyTick();historyQueryTick();monitorTick();if(diagnosticSession&&!busy&&!dtcScan.pending&&(activeModule==MOD_ENGINE||activeModule==MOD_EGS)&&millis()-lastDtcScanMs>=60000){readDTCs();lastDtcScanMs=millis();}if(diagnosticSession&&activeModule!=MOD_ABS&&!busy&&!livePolling&&!pointerOwns()&&millis()-lastGoodTrafficMs>=cfg.keepaliveIntervalMs){busy=true;testerPresent();busy=false;}}}if(wifiSSID.length()&&WiFi.status()!=WL_CONNECTED&&millis()-lastWifiRetryMs>90000){
  lastWifiRetryMs=millis();wifiConnectAttempts++;
  // Do not forcibly disconnect an already-connecting station every 30 seconds.
  WiFi.begin(wifiSSID.c_str(),wifiPASS.c_str());

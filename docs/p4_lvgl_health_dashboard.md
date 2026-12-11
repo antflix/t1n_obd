@@ -32,7 +32,7 @@ A slim status bar shows ECU LINK / NO ECU LINK (CHECKING TCM or CHECKING HVAC,
 with DATA PAUSED, during a scheduled visit to another module), engine state
 (RUNNING above 400 rpm), the session clock, an alert chip, a DRIVING indicator, a speaker
 button that mutes custom alert sounds (the critical siren is never muted) and a
-NIGHT/DAY button. Six nav buttons: Drive, Sensors, Trip, Alerts, Tests, More.
+NIGHT/DAY button. Seven nav buttons: Drive, Sensors, Trip, Faults, Alerts, Tests, More.
 Swiping left or right moves between Sensors groups and then pages. Swipes never
 open Tests and are ignored while a dialog is open.
 
@@ -40,8 +40,16 @@ open Tests and are ignored while a dialog is open.
   configurable. Tap a card for its session trend. Long-press a card (0.7 s) to
   choose a different reading; this is refused while moving. The layout is
   stored in NVS (`p4dashboard/drive`); More → Reset Drive layout restores the
-  default after a second tap.
-- **Sensors**: all 18 readings in three groups.
+  default after a second tap. The default layout has a Gear tile (with ATF
+  temperature underneath) in the first compact slot; on an existing saved
+  layout it is added once in that slot (NVS `gearTile`).
+- **Sensors**: all 30 readings in five groups; the fifth is Transmission
+  (gear, ATF temperature, converter slip, turbine RPM, shift pressure, limp
+  mode). ATF is amber above 115 °C (239 °F) and red above 130 °C (266 °F).
+- **Faults**: engine and transmission codes from the automatic scans, each
+  with its description, the failure type the ECU reported and what it means,
+  and Troubleshoot, which opens the manual procedure step by step. See
+  Fault codes and troubleshooting below.
 - **Trip**: instant and trip-average MPG, distance, moving time, average moving
   speed and time since reset, plus trip peaks. Distance integrates consecutive
   fresh ECU speed samples no more than 5 s apart; gaps are not estimated. The
@@ -186,7 +194,68 @@ anything else, a guided test, the shared probe or ABS qualification first
 closes the second session. `/api/status` reports `secondKline` (supported,
 active, visits, failures, last module and age). Not yet verified on the van.
 
-## Drive logs (microSD)
+## Faster gauges and boost / rail warnings
+
+Every other engine request now reads group 0x10 (RPM, speed, boost, coolant,
+intake, accelerator), so those refresh about once a second
+(`live_schedule.h`). Rail pressure (0x12) is read just before the targets
+(0x30), and fuel (0x28) as often, for MPG; the slow groups come round every 32
+requests.
+
+`deviation_alerts.h` compares boost and rail pressure with the ECU's own
+targets once per new target sample, pairing it with an actual read within
+1.5 s. A warning needs several deviating checks in a row: boost 300 hPa
+(4.4 psi) below target above 1600 rpm with real boost demand (3 checks), above
+target over 1200 rpm (2 checks); rail 150 bar (2,175 psi) below or above
+target above 600 rpm with a target over 200 bar (3 checks). It clears after
+three normal checks or two minutes without a usable one. A warning shows as an
+amber chip and a fourth row on the Alerts page with what to check, is written
+to the activity log and drive log, and is served at `/api/warnings`.
+
+## Fault codes and troubleshooting
+
+The fault reference is one file, `/dtc/pack.bin` in internal flash, built by
+`scripts/build_dtc_pack.py` from the imported manual references (they are
+private and not in git). It holds every module's code descriptions (1,118
+records in 16 families) and all 254 procedures with their steps and answer
+routes, about 1.2 MB, and is read into PSRAM at boot. The touchscreen never
+parses JSON or touches storage for it. Install or replace it over Wi-Fi:
+
+    python3 scripts/build_dtc_pack.py --source <reference folder> \
+        --out .workbench/dtc-pack/pack.bin --upload http://<scanner>
+
+The upload goes in 16 KB requests (`/api/dtc-pack/begin`, `chunk`,
+`commit`), so the engine link keeps running; the new pack replaces the old
+one only after its size, SHA-256 and full structure check pass.
+`/api/dtc-pack` reports what is loaded.
+
+Matching follows the web viewer: the description lists every catalog label
+for the code; an engine failure mask matches records whose bits are all set,
+a transmission symptom matches by value; with a known failure type only
+reviewed procedure selectors that match it are offered, otherwise every
+procedure for the code is offered with a note that the type was not reported.
+Procedures lists a module's whole library, and from there every module's.
+
+The walkthrough shows a review screen (conditions, possible causes, source
+pages), then one step at a time with its answers on the right. An answer with
+a target goes to that step, one without shows its result, an unresolved
+answer is disabled, Back undoes the last answer, and Full procedure shows the
+source text of every step. The place in each procedure is kept until restart.
+It does not open while moving and closes if the van starts moving. Strings are
+limited to ASCII plus ° and • for the dashboard fonts.
+
+## Storage
+
+History journals, monitor and fault logs, web assets and the fault reference
+are on the 22 MB FAT partition in internal flash (`ffat`), so the scanner
+works without a card. A never-used partition is formatted once; later mount
+failures are reported, not erased, and storage falls back to the card. Files
+already on a card (history, logs, web assets, a pack) are copied over once, 16
+KB per loop pass, before history starts; the card's copies are left in place.
+Drive logs stay on the card when there is one (200 MB kept), else they use
+internal flash (8 MB kept). `/api/sd/status` reports both under `storage`.
+
+## Drive logs
 
 `38_drive_log.ino` writes one CSV per engine session to
 `/t1nlogs/drives/drive-NNNNN.csv`: every engine reading as it changes, the
@@ -226,6 +295,12 @@ Group 0x28's per-cylinder block (selective RPM and fuel corrections) has
 been all zeros in every recorded reply, so there is no cylinder-balance page.
 
 ## Not yet verified on hardware
+
+- The second-K-line transmission session kept beside the engine, live gear and
+  ATF on the Drive page, and the transmission fault re-reads.
+- The boost and rail thresholds: they are set wide on purpose and have not
+  been tuned against recorded drives.
+- Internal-flash storage and the one-time copy from the card.
 
 - Backlight control writes the LT7381 PWM0/PWM1 compare registers (0x88,
   0x8c) against the period of 100 counts set at initialization. Whether the

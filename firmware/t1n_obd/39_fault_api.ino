@@ -17,11 +17,11 @@ void faultCodeWrite(BoundedJson &out,uint8_t module,uint16_t code,uint8_t status
  out.raw(",\"nrc\":");if(sub.nrc)out.integer(sub.nrc);else out.raw("null");out.raw("}}");
 }
 void monitorFaultsSend(){
- uint8_t count=0,next=0;bool available=sdCardReady(),truncated=false,readOkay=true;size_t invalid=0;
+ uint8_t count=0,next=0;bool available=storeReady(),truncated=false,readOkay=true;size_t invalid=0;
  if(available){
   const char *path="/t1nlogs/dtc_events.csv";
-  if(SD.exists(path)){
-   File file=SD.open(path,FILE_READ);
+  if(store().exists(path)){
+   File file=store().open(path,FILE_READ);
    if(!file)readOkay=false;
    else{
     size_t size=file.size(),offset=size>2048?size-2048:0;truncated=offset>0;

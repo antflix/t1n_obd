@@ -9,7 +9,9 @@
 #include <stdint.h>
 // The existing scanner code mounts SD before starting history. Never autoformat
 // external or internal storage: failure is reported, not silently erased.
-bool sdCardReady();
+bool storeReady();
+fs::FS &store();
+const char *storeName();
 uint32_t historyNow();
 void monitorPersistedSample(uint8_t module);
 static uint32_t hSuccessfulWrites=0,hWriteErrors=0;
@@ -85,8 +87,8 @@ uint32_t historyNow(){
   return t>=1609459200LL&&t<4102444800LL?(uint32_t)t:0;
 }
 void historyRecover(HistoryRing &r){
-  File f=SD.open(historyPath(r.path),"r");
-  if(!f){if(SD.exists(historyPath(r.path))){hReadErrors++;hError="Cannot read SD history journal: "+String(r.path);hReady=false;}return;}
+  File f=store().open(historyPath(r.path),"r");
+  if(!f){if(store().exists(historyPath(r.path))){hReadErrors++;hError="Cannot read SD history journal: "+String(r.path);hReady=false;}return;}
   r.used=min((size_t)r.capacity,f.size()/sizeof(HistoryRecord));
   uint32_t newest=0;uint16_t last=0;
   for(uint16_t slot=0;slot<r.used;slot++){
@@ -118,7 +120,7 @@ void historyRecover(HistoryRing &r){
   r.serial=newest+1;if(!r.serial)r.serial=1;
 }
 bool historyRead(HistoryRing &r,uint16_t slot,HistoryRecord &record){
-  File f=SD.open(historyPath(r.path),"r");
+  File f=store().open(historyPath(r.path),"r");
   bool ok=f&&f.seek((size_t)slot*sizeof(record),SeekSet)
     &&f.read((uint8_t*)&record,sizeof(record))==sizeof(record);
   if(f)f.close();
@@ -132,9 +134,9 @@ bool historyWrite(HistoryRing &r,uint16_t slot,HistoryRecord &record,bool advanc
   if(hNextWriteRetryMs&&(int32_t)(millis()-hNextWriteRetryMs)<0)return false;
   const uint32_t started=millis();
   // Seek to the aligned slot even if a prior power loss left a partial tail.
-  File f=SD.open(historyPath(r.path),"r+");
-  if(!f && slot==0 && r.used==0 && !SD.exists(historyPath(r.path)))
-    f=SD.open(historyPath(r.path),"w");
+  File f=store().open(historyPath(r.path),"r+");
+  if(!f && slot==0 && r.used==0 && !store().exists(historyPath(r.path)))
+    f=store().open(historyPath(r.path),"w");
   if(!f){
     hWriteErrors++;
     hError="Cannot open SD history journal: "+String(r.path);
@@ -267,11 +269,14 @@ void historyObserve(const char *id,const ValueState &v){
   }
 }
 void historyBegin(){
-  configTime(0,0,"pool.ntp.org","time.google.com");
-  if(!sdCardReady()){hError="microSD not mounted; persistent history unavailable";return;}
-  if(!SD.exists("/t1nlogs")&&!SD.mkdir("/t1nlogs")){
-    hError="Cannot create microSD /t1nlogs";return;
+  if(hReady)return;  // started at boot, or after a card's journals were copied
+  static bool clock=false;
+  if(!clock){clock=true;configTime(0,0,"pool.ntp.org","time.google.com");}
+  if(!storeReady()){hError="No storage mounted; persistent history unavailable";return;}
+  if(!store().exists("/t1nlogs")&&!store().mkdir("/t1nlogs")){
+    hError="Cannot create /t1nlogs on "+String(storeName());return;
   }
+  hError="";
   hReady=true;
   for(auto &r:hRings)historyRecover(r);
 }
@@ -372,7 +377,7 @@ void historyQueryTick(){
   for(unsigned step=0;step<128;){
     if(q.tier>=3){q.ready=true;break;}
     if(q.slot>=q.used[q.tier]){if(q.file)q.file.close();q.tier++;q.slot=0;continue;}
-    if(!q.file){q.file=SD.open(historyPath(hRings[q.tier].path),"r");if(!q.file){q.failed=true;break;}}
+    if(!q.file){q.file=store().open(historyPath(hRings[q.tier].path),"r");if(!q.file){q.failed=true;break;}}
     const unsigned records=min(16U,(unsigned)(q.used[q.tier]-q.slot));
     const size_t bytes=records*sizeof(HistoryRecord);
     if(q.file.read((uint8_t*)hQueryBlock,bytes)!=bytes){q.failed=true;break;}

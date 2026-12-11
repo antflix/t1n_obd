@@ -21,7 +21,7 @@ std::string disk;bool mounted=true,failOpen=false,failRead=false;size_t maxRead=
 struct File{bool valid=false;size_t cursor=0;explicit operator bool()const{return valid;}size_t size(){return disk.size();}bool seek(size_t p){cursor=p;return true;}int read(uint8_t *p,size_t n){maxRead=std::max(maxRead,n);assert(n<=2048);if(failRead)return -1;memcpy(p,disk.data()+cursor,n);return n;}void close(){}};
 constexpr int FILE_READ=0,CONTENT_LENGTH_UNKNOWN=-1;
 struct {bool exists(const char*){return !disk.empty();}File open(const char*,int){return File{!failOpen,0};}}SD;
-bool sdCardReady(){return mounted;}
+bool storeReady(){return mounted;}auto &store(){return SD;}
 struct MonModule{bool dtcBaseline=false;uint32_t lastDtcEpoch=0,lastDtcUptimeMs=0;uint8_t dtcCount=0;uint16_t codes[32]={};uint8_t statuses[32]={};DtcSubFault details[32];}monModules[6];
 String dtcCodeString(uint16_t code){char b[8];snprintf(b,sizeof(b),"P%04X",code);return b;}
 String hex2(uint8_t b){char s[3];snprintf(s,sizeof(s),"%02X",b);return s;}

@@ -10,7 +10,9 @@ unsigned clockRequests=0;
 void configTime(int,int,const char*,const char*){clockRequests++;}
 bool cardReady=true,busy=false,jobConnect=false,diagnosticSession=true,livePolling=true;
 int activeModule=0,persisted=0;
-bool sdCardReady(){return cardReady;}
+bool storeReady(){return cardReady;}
+fs::FS &store(){return SD;}
+const char *storeName(){return "microSD";}
 struct ValueState {bool valid=true;double value=1;String text="1",unit="V";uint32_t updatedMs=ticks;};
 bool stale(const ValueState&v){return ticks-v.updatedMs>24000;}
 void historyObserveSensors(){}

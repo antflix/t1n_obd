@@ -25,6 +25,15 @@ for p in (root/'firmware/t1n_obd').glob('p4_font_dash_*.c'):
  o=out/('firmware_'+p.stem+'.o')
  if not o.exists() or o.stat().st_mtime<max(config,p.stat().st_mtime):subprocess.run(['gcc','-w','-O1',*common,'-I'+str(args.lvgl),'-c',str(p),'-o',str(o)],check=True)
 subprocess.run(['g++','-w','-O1',*common,'-I'+str(args.lvgl),str(work/'p4-operator-native.cpp'),str(root/'firmware/t1n_obd/p4_lvgl_memory.cpp'),*map(str,out.glob('*.o')),'-lm','-o',str(work/'p4-operator-native')],check=True)
+# Synthetic fault reference for the Faults page (never the private manuals).
+import importlib.util,sys
+sys.path.insert(0,str(root/'scripts'))
+spec=importlib.util.spec_from_file_location('dtc_pack_test',root/'tests/dtc_pack.py');fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
+reference=work/'dtc-reference';reference.mkdir(exist_ok=True)
+for old in reference.glob('*.json'):old.unlink()
+fixture.write_fixture(reference)
+(work/'dtc-pack.bin').write_bytes(fixture.build_dtc_pack.build(reference)[0])
+os.environ['P4_NATIVE_DTC_PACK']=str(work/'dtc-pack.bin')
 subprocess.run([str(work/'p4-operator-native')],check=True,timeout=30)
 subprocess.run([str(work/'p4-operator-native')],check=True,timeout=30,env={**os.environ,'P4_NATIVE_NO_PSRAM':'1'})
 subprocess.run([str(work/'p4-operator-native')],check=True,timeout=30,env={**os.environ,'P4_NATIVE_NO_UI_MEMORY':'1'})

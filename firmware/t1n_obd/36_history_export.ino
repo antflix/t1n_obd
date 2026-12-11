@@ -12,7 +12,7 @@ void historyExportSend(){
  const uint64_t offset=strtoull(offsetText.c_str(),nullptr,10);
  const uint32_t total=hRings[index].used;
  if(offset>total){historyQueryError(400,"INVALID_EXPORT","Record offset is beyond this journal");return;}
- File file=SD.open(historyPath(hRings[index].path),"r");
+ File file=store().open(historyPath(hRings[index].path),"r");
  const uint32_t count=min(64UL,total-(uint32_t)offset),length=count*sizeof(HistoryRecord);
  if(count&&(!file||!file.seek((size_t)offset*sizeof(HistoryRecord),SeekSet))){if(file)file.close();historyQueryError(503,"HISTORY_READ_FAILED","Cannot read microSD journal page");return;}
  web.sendHeader("X-History-Format","fnv1a-le32-v1");

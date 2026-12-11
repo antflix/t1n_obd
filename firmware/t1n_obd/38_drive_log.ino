@@ -1,4 +1,5 @@
-// Detailed drive logs on the microSD card, one CSV per drive in /t1nlogs/drives.
+// Detailed drive logs, one CSV per drive in /t1nlogs/drives: on the microSD
+// card when one is mounted (200 MB kept), else in internal flash (8 MB kept).
 // A drive is one engine session (engine_session.h): it starts with the first
 // engine reply and ends 10 minutes after the last one. Each file holds every
 // engine reading as it changes, the readings from transmission and climate
@@ -19,6 +20,17 @@ void driveLogEvent(const String &line);
 
 static const char DRIVE_DIR[]="/t1nlogs/drives";
 static constexpr uint64_t DRIVE_LOG_CAP_BYTES=200ULL*1048576ULL, DRIVE_LOG_MIN_FREE=48ULL*1048576ULL;
+static constexpr uint64_t DRIVE_FLASH_CAP_BYTES=8ULL*1048576ULL, DRIVE_FLASH_MIN_FREE=4ULL*1048576ULL;
+// The card is mounted only at boot, so the choice holds for the whole run.
+bool flashStoreReady();
+static bool driveOnCard(){return sdCardReady();}
+static bool driveFsReady(){return sdCardReady()||flashStoreReady();}
+static fs::FS &driveFs(){return driveOnCard()?(fs::FS&)SD:(fs::FS&)FFat;}
+static uint64_t driveCap(){return driveOnCard()?DRIVE_LOG_CAP_BYTES:DRIVE_FLASH_CAP_BYTES;}
+static uint64_t driveFree(){
+  if(driveOnCard())return SD.totalBytes()>SD.usedBytes()?SD.totalBytes()-SD.usedBytes():0;
+  return FFat.freeBytes();
+}
 static constexpr uint32_t DRIVE_FILE_MAX=64UL*1048576UL;
 static constexpr size_t DRIVE_BUF_BYTES=16384, DRIVE_FLUSH_AT=12288;
 static constexpr uint32_t DRIVE_FLUSH_MS=5000, DRIVE_SAMPLE_MS=1000, DRIVE_TRIP_ROW_MS=10000, DRIVE_FRESH_MS=15000;
@@ -50,7 +62,7 @@ static const char *driveLogBase(const char *path){const char *s=strrchr(path,'/'
 struct DriveFileInfo { uint32_t seq,bytes; };
 static void driveLogScan(std::vector<DriveFileInfo> &out,uint64_t &total){
   out.clear();total=0;
-  File dir=SD.open(DRIVE_DIR);
+  File dir=driveFs().open(DRIVE_DIR);
   if(!dir||!dir.isDirectory()){if(dir)dir.close();return;}
   for(File f=dir.openNextFile();f;f=dir.openNextFile()){
     uint32_t seq;
@@ -116,19 +128,19 @@ void driveLogEvent(const String &line){
 static void driveLogTrim(std::vector<DriveFileInfo> &files,uint64_t &total){
   size_t i=0;
   while(i<files.size()&&i<200){
-    const uint64_t freeBytes=SD.totalBytes()>SD.usedBytes()?SD.totalBytes()-SD.usedBytes():0;
-    if(total<=DRIVE_LOG_CAP_BYTES&&freeBytes>=DRIVE_LOG_MIN_FREE)break;
+    const uint64_t freeBytes=driveFree();
+    if(total<=driveCap()&&freeBytes>=(driveOnCard()?DRIVE_LOG_MIN_FREE:DRIVE_FLASH_MIN_FREE))break;
     char path[48];driveLogPath(files[i].seq,path,sizeof(path));
-    if(SD.remove(path)){total-=files[i].bytes;driveLog.deleted++;}
+    if(driveFs().remove(path)){total-=files[i].bytes;driveLog.deleted++;}
     else break;
     i++;
   }
 }
 static void driveLogOpen(uint32_t now){
   DriveLog &d=driveLog;
-  if(!sdCardReady()||!d.buf)return;
-  if(!SD.exists("/t1nlogs"))SD.mkdir("/t1nlogs");
-  if(!SD.exists(DRIVE_DIR)&&!SD.mkdir(DRIVE_DIR))return;
+  if(!driveFsReady()||!d.buf)return;
+  if(!driveFs().exists("/t1nlogs"))driveFs().mkdir("/t1nlogs");
+  if(!driveFs().exists(DRIVE_DIR)&&!driveFs().mkdir(DRIVE_DIR))return;
   std::vector<DriveFileInfo> files;uint64_t total=0;
   driveLogScan(files,total);
   driveLogTrim(files,total);
@@ -139,10 +151,10 @@ static void driveLogOpen(uint32_t now){
   char path[48];
   const uint32_t seq=drive_log::nextAvailable(saved,scanned,[&](uint32_t candidate){
     driveLogPath(candidate,path,sizeof(path));
-    return SD.exists(path);
+    return driveFs().exists(path);
   });
   if(!seq){if(havePrefs)pref.end();d.writeErrors++;return;}
-  File f=SD.open(path,FILE_WRITE);
+  File f=driveFs().open(path,FILE_WRITE);
   if(havePrefs){if(f)pref.putUInt("seq",seq);pref.end();}
   if(!f){d.writeErrors++;return;}
   d.file=f;d.open=true;d.full=false;d.used=0;d.seq=seq;d.startedMs=now;d.epoch=historyNow();
@@ -175,8 +187,8 @@ static void driveLogOpen(uint32_t now){
 static void driveLogIndex(uint32_t now){
   DriveLog &d=driveLog;
   char path[48];snprintf(path,sizeof(path),"%s/index.csv",DRIVE_DIR);
-  const bool fresh=!SD.exists(path);
-  File f=SD.open(path,FILE_APPEND);
+  const bool fresh=!driveFs().exists(path);
+  File f=driveFs().open(path,FILE_APPEND);
   if(!f){d.writeErrors++;return;}
   if(fresh)f.print("file,started_utc_epoch,duration_s,miles,gallons_ecu,gallons_calibrated,mpg_calibrated,max_mph,rows,events,bytes\n");
   const double miles=d.meters/1609.344,gal=d.econ.liters()/fuel_economy::litersPerUsGallon,cal=driveFuelCal;
@@ -244,11 +256,11 @@ void driveLogTick(){
   if(!d.open){
     // Retry a failed open at most every 30 s.
     static uint32_t lastTry=0;
-    if(session&&sdCardReady()&&(!lastTry||uint32_t(now-lastTry)>=30000u)){lastTry=now?now:1;driveLogOpen(now);}
+    if(session&&driveFsReady()&&(!lastTry||uint32_t(now-lastTry)>=30000u)){lastTry=now?now:1;driveLogOpen(now);}
     return;
   }
   if(!session){driveLogClose(now,"no engine reply for 10 minutes");return;}
-  if(!sdCardReady()){d.file.close();d.open=false;d.used=0;return;}
+  if(!driveFsReady()){d.file.close();d.open=false;d.used=0;return;}
   if(uint32_t(now-d.lastSampleMs)>=DRIVE_SAMPLE_MS){d.lastSampleMs=now;driveLogSample(now);driveLogEconomy(now);}
   if(d.used>=DRIVE_FLUSH_AT||(d.used&&uint32_t(now-d.lastFlushMs)>=DRIVE_FLUSH_MS))driveLogFlush();
 }
@@ -266,10 +278,10 @@ static bool driveLogValidName(const String &name){uint32_t seq;return name=="ind
 static void driveLogFileSend(){
   const String name=web.arg("name");
   if(!driveLogValidName(name)){web.send(400,"text/plain","Unknown drive log");return;}
-  if(!sdCardReady()){web.send(503,"text/plain","microSD is not mounted");return;}
+  if(!driveFsReady()){web.send(503,"text/plain","No storage is mounted");return;}
   if(driveSend.active){web.send(503,"text/plain","Another download is running. Try again shortly.");return;}
   if(driveLog.open&&name==driveLog.name)driveLogFlush();
-  File f=SD.open(String(DRIVE_DIR)+"/"+name,FILE_READ);
+  File f=driveFs().open(String(DRIVE_DIR)+"/"+name,FILE_READ);
   if(!f){web.send(404,"text/plain","No such drive log");return;}
   driveSend.file=f;driveSend.left=f.size();driveSend.off=0;
   driveSend.len=snprintf(driveSend.buf,sizeof(driveSend.buf),
@@ -299,14 +311,14 @@ void driveSendTick(){
 }
 static String driveLogJson(){
   DriveLog &d=driveLog;
-  String out="{\"sdReady\":"+String(sdCardReady()?"true":"false")+",\"recording\":"+String(d.open?"true":"false")
+  String out="{\"sdReady\":"+String(driveFsReady()?"true":"false")+",\"recording\":"+String(d.open?"true":"false")
     +",\"current\":\""+String(d.open?d.name:"")+"\",\"currentBytes\":"+String(d.open?d.bytes+d.used:0)
     +",\"rows\":"+String(d.rows)+",\"events\":"+String(d.events)+",\"droppedBytes\":"+String(d.dropped)
     +",\"writeErrors\":"+String(d.writeErrors)+",\"full\":"+String(d.full?"true":"false")
-    +",\"deletedForSpace\":"+String(d.deleted)+",\"capBytes\":"+String((unsigned long)(DRIVE_LOG_CAP_BYTES))
+    +",\"deletedForSpace\":"+String(d.deleted)+",\"capBytes\":"+String((unsigned long)(driveCap()))+",\"storage\":\""+String(driveOnCard()?"microSD":"internal flash")+"\""
     +",\"bufferReady\":"+String(d.buf?"true":"false");
   std::vector<DriveFileInfo> files;uint64_t total=0;
-  if(sdCardReady())driveLogScan(files,total);
+  if(driveFsReady())driveLogScan(files,total);
   out+=",\"totalBytes\":"+String((unsigned long)total)+",\"drives\":[";
   for(size_t i=files.size();i-->0;){
     char name[20];snprintf(name,sizeof(name),"drive-%05lu.csv",(unsigned long)files[i].seq);
@@ -322,7 +334,7 @@ static const char DRIVE_LOG_PAGE[]=R"PAGE(<!doctype html><html lang="en"><meta c
 <script>
 const kb=b=>b>1048576?(b/1048576).toFixed(1)+' MB':Math.max(1,Math.round(b/1024))+' KB';
 fetch('/api/drives').then(r=>r.json()).then(j=>{
- document.getElementById('s').textContent=(j.sdReady?'':'microSD not mounted. ')+(j.recording?'Recording '+j.current+'. ':'Not recording (starts with the engine). ')+j.drives.length+' drives, '+kb(j.totalBytes)+' of '+kb(j.capBytes)+' kept; oldest are removed first.';
+ document.getElementById('s').textContent=(j.sdReady?'Stored on '+j.storage+'. ':'No storage mounted. ')+(j.recording?'Recording '+j.current+'. ':'Not recording (starts with the engine). ')+j.drives.length+' drives, '+kb(j.totalBytes)+' of '+kb(j.capBytes)+' kept; oldest are removed first.';
  const t=document.getElementById('t');
  for(const d of j.drives){const r=t.insertRow();r.insertCell().textContent=d.name+(d.name==j.current?' (recording)':'');r.insertCell().textContent=kb(d.bytes);
   const a=document.createElement('a');a.href='/api/drives/file?name='+encodeURIComponent(d.name);a.textContent='Download';r.insertCell().appendChild(a);}

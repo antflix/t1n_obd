@@ -38,7 +38,7 @@ static void p4DriveLogsOpen(lv_event_t *){
   lv_obj_add_flag(p4DriveLogsPage,LV_OBJ_FLAG_CLICKABLE);
   p4DriveLogsBack=p4Button(p4DriveLogsPage,LV_SYMBOL_LEFT "  Back",866,24,130,54,p4DriveLogsClose);
   p4Text(p4DriveLogsPage,"Drive logs",32,29,&lv_font_montserrat_28);
-  p4Text(p4DriveLogsPage,"microSD archive",32,105,&lv_font_montserrat_20,&p4StyleMuted);
+  p4Text(p4DriveLogsPage,"Drive log archive",32,105,&lv_font_montserrat_20,&p4StyleMuted);
   p4Text(p4DriveLogsPage,"Open saved drives on your phone.\nDownload a full-drive CSV or the trip summary.",32,160,&lv_font_montserrat_20);
   p4Text(p4DriveLogsPage,"Join the scanner's Wi-Fi or the same network.\nScan the code or enter the address below.",32,260,&lv_font_montserrat_20);
   p4DriveLogsUrl=p4Text(p4DriveLogsPage,"Wi-Fi address unavailable",32,345,&lv_font_montserrat_20);

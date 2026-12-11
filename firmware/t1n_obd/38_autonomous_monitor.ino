@@ -54,9 +54,9 @@ void monitorPersistedSample(uint8_t mod){
   if(mod<6)monModules[mod].recentWrites++;
 }
 void monitorLog(const String &type,ModuleId mod,const String &detail){
-  if(!sdCardReady())return;
-  File f=SD.open("/t1nlogs/monitor_events.csv","a");
-  if(!f){monLastError="Cannot append monitor events on SD";return;}
+  if(!storeReady())return;
+  File f=store().open("/t1nlogs/monitor_events.csv","a");
+  if(!f){monLastError="Cannot append monitor events to storage";return;}
   const uint32_t t=historyNow();
   f.print(t);f.print(',');f.print(millis());f.print(',');
   f.print((int)mod);f.print(',');f.print(type);f.print(',');
@@ -101,12 +101,12 @@ void monitorSaveDtcSnapshot(uint8_t mod){
   p.putUInt(mod==0?"cr2time":"egstime",monModules[mod].lastDtcEpoch);p.end();
 }
 bool monitorDtcEvent(uint8_t mod,uint16_t code,uint8_t status,const char *change,const DtcSubFault &detail){
-  if(!sdCardReady()){
-    monLastError="Cannot persist DTC changes: SD unavailable";
+  if(!storeReady()){
+    monLastError="Cannot persist DTC changes: no storage";
     return false;
   }
-  File f=SD.open("/t1nlogs/dtc_events.csv","a");
-  if(!f){monLastError="DTC event SD open failed";return false;}
+  File f=store().open("/t1nlogs/dtc_events.csv","a");
+  if(!f){monLastError="DTC event log open failed";return false;}
   size_t before=f.size();
   const uint32_t epoch=historyNow();
   f.print(epoch);f.print(',');f.print(millis());f.print(',');
@@ -116,7 +116,7 @@ bool monitorDtcEvent(uint8_t mod,uint16_t code,uint8_t status,const char *change
   bool okay=f.size()>before;
   f.close();
   if(okay){monDtcEvents++;return true;}
-  monLastError="DTC event SD write failed";
+  monLastError="DTC event log write failed";
   return false;
 }
 void monitorDtcSnapshot(uint8_t mod,const uint16_t *codes,const uint8_t *statuses,uint8_t count,const DtcSubFault *details){
@@ -222,7 +222,7 @@ void monitorTick(){
 #endif
   // A heartbeat records whether real UTC was available when monitoring ran.
   // The clock API clearly marks hard power-loss recovery as unsupported.
-  if(sdCardReady() && millis()-monLastClockLogMs>=300000UL){
+  if(storeReady() && millis()-monLastClockLogMs>=300000UL){
     monLastClockLogMs=millis();
     monitorLog("CLOCK",monTarget,
       String("epoch=")+historyNow()+";source="+historyClockJson());
@@ -249,29 +249,47 @@ void monitorTick(){
     if(now-monStartMs>=limit)monitorStart(MOD_ENGINE);
     return;
   }
+  // With a second UART (21_kline_context.ino) the transmission stays connected
+  // beside the engine for live gear and fluid temperature, its faults re-read
+  // every 4 minutes. Every 15 minutes it pauses about 8 s for the climate check
+  // on the same UART. A transmission that does not answer is retried every 30 s.
+  const bool beside=auxSupported(MOD_EGS)&&auxSupported(MOD_HZR);
+  if(beside){
+    static uint32_t egsRetryAt=0;
+    if(now-monStartMs<5000UL)return;
+    const bool hvacDue=(int32_t)(now-monHzrDue)>=0&&now-monStartMs>=120000UL;
+    if(auxActive()){
+      if(auxModule()!=MOD_EGS)return;
+      if(hvacDue)auxStop("climate check");
+      else if((int32_t)(now-monEgsDue)>=0){monEgsDue=now+240000UL;auxReadFaults();}
+      return;
+    }
+    if(hvacDue){monHzrDue=now+900000UL;monitorBeside(MOD_HZR,8000UL);return;}
+    if((int32_t)(now-egsRetryAt)>=0){
+      monitorBeside(MOD_EGS,0);monEgsDue=now+240000UL;  // connecting reads its faults
+      if(!auxActive())egsRetryAt=now+30000UL;
+    }
+    return;
+  }
   // At least 120 s engine duty before any intermittent diagnostic window.
   if(now-monStartMs<120000UL)return;
-  // With a second UART (21_kline_context.ino) the transmission and climate
-  // checks run beside the engine session, which stays connected.
-  if(auxActive())return;
-  const bool beside=auxSupported(MOD_EGS)&&auxSupported(MOD_HZR);
   // Without it, each visit pauses engine data for about 15 s. A trend chart
   // open on the touchscreen means someone is watching the engine, so hold
   // visits while it stays open, for at most 15 minutes at a time.
   static uint32_t monDeferSince=0;
   const LiveFocus focus=liveFocusRead();
-  if(!beside&&focus.actual&&int32_t(focus.until-now)>0){
+  if(focus.actual&&int32_t(focus.until-now)>0){
     if(!monDeferSince)monDeferSince=now?now:1;
     if(now-monDeferSince<900000UL)return;
   } else monDeferSince=0;
   if((int32_t)(now-monEgsDue)>=0){
     monEgsDue=now+240000UL;monDeferSince=0;
-    if(beside)monitorBeside(MOD_EGS,12000UL);else{engineLink.visits++;monitorStart(MOD_EGS);}
+    engineLink.visits++;monitorStart(MOD_EGS);
     return;
   }
   if((int32_t)(now-monHzrDue)>=0){
     monHzrDue=now+900000UL;monDeferSince=0;
-    if(beside)monitorBeside(MOD_HZR,8000UL);else{engineLink.visits++;monitorStart(MOD_HZR);}
+    engineLink.visits++;monitorStart(MOD_HZR);
     return;
   }
 }
@@ -305,8 +323,8 @@ String monitorStatusJson(){
 // Non-vehicle self-test: exercise each module's namespaced checksummed record on the
 // mounted card, then remove temporary files. This never invents ECU samples.
 bool monitorStorageSelfTest(String &report){
-  if(!sdCardReady()||!hReady){
-    report="SD history backend unavailable";return false;
+  if(!storeReady()||!hReady){
+    report="History storage unavailable";return false;
   }
   if(busy||diagnosticSession){
     report="Disconnect ECU before storage self-test";return false;
@@ -315,7 +333,7 @@ bool monitorStorageSelfTest(String &report){
   for(uint8_t mod:modules){
     String label="/.module"+String(mod)+".test";
     String path=historyPath(label.c_str());
-    SD.remove(path);
+    store().remove(path);
     // Exercise exactly the same SD File modes and CRC routines as real
     // history journals: append twice, wrap and overwrite an existing slot.
     HistoryRing ring={label.c_str(),2};
@@ -332,10 +350,10 @@ bool monitorStorageSelfTest(String &report){
         historyRead(ring,0,check) && check.serial==3 &&
         check.key==historyKey(mod,"storage-selftest");
     }
-    File file=SD.open(path,FILE_READ);
+    File file=store().open(path,FILE_READ);
     if(ok)ok=file&&file.size()==2*sizeof(HistoryRecord);
     if(file)file.close();
-    SD.remove(path);
+    store().remove(path);
     if(!ok){
       report="CRC append/overwrite/readback failed for module "+String(mod);
       return false;
