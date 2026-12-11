@@ -1,11 +1,46 @@
 // Read-only view of the existing persisted DTC snapshots and bounded CSV tail.
 // No diagnostic requests, file writes, dynamic response body or full-file scans.
 #include <ctype.h>
+#include "egs_freeze_frame.h"
 struct FaultEventView {uint32_t epoch,uptime,offset;uint16_t code;uint8_t module,status;char kind[16];DtcSubFault detail;};
 static char faultTail[2049];
 static FaultEventView faultEvents[32];
 void faultHttpSink(const char *data,size_t length,void*){web.sendContent(data,length);}
-void faultCodeWrite(BoundedJson &out,uint8_t module,uint16_t code,uint8_t status,const DtcSubFault &sub){
+static void faultFreezeValue(BoundedJson &out,const char *name,bool valid,double value){
+ out.raw(",");out.string(name);out.raw(":");
+ if(valid)out.number(value);else out.raw("null");
+}
+static void faultFreezeLabel(BoundedJson &out,const char *name,const char *label){
+ out.raw(",");out.string(name);out.raw(":");
+ if(label)out.string(label);else out.raw("null");
+}
+static void faultFreezeFrameWrite(BoundedJson &out,const egs_snapshot::Frame &f){
+ using namespace egs_snapshot;
+ out.raw("{\"odometerKm\":");if(f.defined&Distance)out.integer(f.odometerKm);else out.raw("null");
+ faultFreezeValue(out,"batteryV",f.defined&Voltage,f.batteryDecivolts/10.0);
+ faultFreezeValue(out,"temperatureC",f.defined&Temperature,f.temperatureC);
+ faultFreezeValue(out,"outputRpm",f.defined&OutputSpeed,f.outputRpm);
+ faultFreezeValue(out,"turbineRpm",f.defined&TurbineSpeed,f.turbineRpm);
+ faultFreezeLabel(out,"actualGear",gearLabel(f.actualGear,false));
+ faultFreezeLabel(out,"targetGear",gearLabel(f.targetGear,true));
+ faultFreezeLabel(out,"selector",selectorLabel(f.selector));
+ out.raw("}");
+}
+static void faultFreezeWrite(BoundedJson &out,uint32_t acceptedScan,uint16_t code){
+ using namespace egs_snapshot;
+ Snapshot f{};
+ const bool found=acceptedScan&&readEgsPublishedFrame(acceptedScan,code,f);
+ const bool available=found&&f.state==State::Available;
+ out.raw(",\"freezeFrame\":{\"state\":");
+ out.string(available?"available":found&&f.state==State::ReadFailed?"failed":"unavailable");
+ out.raw(",\"history\":");
+ if(available)out.string(f.history==History::FirstAndLast?"first-and-last":f.history==History::FirstOnly?"first-only":"unknown");
+ else out.raw("null");
+ out.raw(",\"first\":");if(available)faultFreezeFrameWrite(out,f.first);else out.raw("null");
+ out.raw(",\"last\":");if(available&&f.history==History::FirstAndLast)faultFreezeFrameWrite(out,f.last);else out.raw("null");
+ out.raw("}");
+}
+void faultCodeWrite(BoundedJson &out,uint8_t module,uint16_t code,uint8_t status,const DtcSubFault &sub,bool current,uint32_t acceptedScan){
 
  out.raw("{\"rawCode\":");out.integer(code);out.raw(",\"code\":");out.string(dtcCodeString(code).c_str());
  out.raw(",\"notificationId\":");out.integer(faultInbox.find(module,code));
@@ -14,7 +49,9 @@ void faultCodeWrite(BoundedJson &out,uint8_t module,uint16_t code,uint8_t status
  out.string(sub.kind==DTC_CR2_MASK?"cr2-mask":sub.kind==DTC_EGS_SYMPTOM?"egs-symptom":"unknown");
  out.raw(",\"state\":");out.string(sub.state==DTC_DETAIL_OK?"known":sub.state==DTC_DETAIL_FAILED?"failed":sub.state==DTC_DETAIL_UNSUPPORTED?"unsupported":"unknown");
  out.raw(",\"value\":");if(sub.state==DTC_DETAIL_OK)out.integer(sub.value);else out.raw("null");
- out.raw(",\"nrc\":");if(sub.nrc)out.integer(sub.nrc);else out.raw("null");out.raw("}}");
+ out.raw(",\"nrc\":");if(sub.nrc)out.integer(sub.nrc);else out.raw("null");out.raw("}");
+ if(current&&module==2)faultFreezeWrite(out,acceptedScan,code);
+ out.raw("}");
 }
 void monitorFaultsSend(){
  uint8_t count=0,next=0;bool available=storeReady(),truncated=false,readOkay=true;size_t invalid=0;
@@ -61,7 +98,7 @@ void monitorFaultsSend(){
  for(uint32_t i=0;i<faultInbox.count;i++){
   if(i)out.raw(",");const auto &notice=faultInbox.items[i];
   out.raw("{\"id\":");out.integer(notice.id);out.raw(",\"module\":");out.integer(notice.module);
-  out.raw(",\"epoch\":");out.integer(notice.epoch);out.raw(",\"fault\":");faultCodeWrite(out,notice.module,notice.code,notice.status,notice.detail);out.raw("}");
+  out.raw(",\"epoch\":");out.integer(notice.epoch);out.raw(",\"fault\":");faultCodeWrite(out,notice.module,notice.code,notice.status,notice.detail,false,0);out.raw("}");
  }
  out.raw("],\"clear\":{\"module\":0,\"available\":");out.raw(faultClearBlocked()[0]?"false":"true");
  out.raw(",\"reason\":");out.string(faultClearBlocked());out.raw("}");
@@ -70,14 +107,14 @@ void monitorFaultsSend(){
   if(!first)out.raw(",");first=false;const MonModule &snapshot=monModules[module];
   out.raw("{\"module\":");out.integer(module);out.raw(",\"baseline\":");out.raw(snapshot.dtcBaseline?"true":"false");
   out.raw(",\"lastScanEpoch\":");out.integer(snapshot.lastDtcEpoch);out.raw(",\"lastScanUptimeMs\":");out.integer(snapshot.lastDtcUptimeMs);
-  out.raw(",\"codes\":[");for(uint8_t i=0;i<snapshot.dtcCount;i++){if(i)out.raw(",");faultCodeWrite(out,module,snapshot.codes[i],snapshot.statuses[i],snapshot.details[i]);}out.raw("]}");
+  out.raw(",\"codes\":[");for(uint8_t i=0;i<snapshot.dtcCount;i++){if(i)out.raw(",");faultCodeWrite(out,module,snapshot.codes[i],snapshot.statuses[i],snapshot.details[i],true,snapshot.acceptedDtcScan);}out.raw("]}");
  }
  out.raw("],\"events\":[");
  for(uint8_t i=0;i<count;i++){
   if(i)out.raw(",");const FaultEventView &event=faultEvents[(next+32-count+i)%32];
   out.raw("{\"id\":");out.integer(event.offset);out.raw(",\"module\":");out.integer(event.module);
   out.raw(",\"epoch\":");out.integer(event.epoch);out.raw(",\"uptimeMs\":");out.integer(event.uptime);
-  out.raw(",\"type\":");out.string(event.kind);out.raw(",\"fault\":");faultCodeWrite(out,event.module,event.code,event.status,event.detail);out.raw("}");
+  out.raw(",\"type\":");out.string(event.kind);out.raw(",\"fault\":");faultCodeWrite(out,event.module,event.code,event.status,event.detail,false,0);out.raw("}");
  }
  out.raw("]}");out.flush();web.sendContent("");
 }

@@ -82,3 +82,16 @@ Compression source pass completed: actual ECM System Test → Compression Test a
 00:18 UTC Dec 7: Cylinder Correction Check passed its Web result-specific fixture, native fixture, and full P4 compile. Candidate /tmp/ralph-cylinder-balance.eQ4RoE has 13 runnable tests; CRC/manifest and all embedded-vs-SD Tests bytes match. Digest and build log saved. Scanner still has 12 from prior direct install; this is not compression and not deployed. Compression offline host workflow now fixtures the pending/cleanup boundary, including loss after setup, timeout, stale IDs, no boot replay and no result until confirmed normal control; no real ECU sequence or access code added. Codex narrow EGR exit conditions follow-up running (PID 3048319), no guessed exit or live test.
 
 00:48 UTC Dec 7 run: no scanner contact, deployment, or source changes to the shared firmware tree. Installed 12 and compiled candidate 13 remain unchanged. Codex EGR static follow-up archived as docs/p4-runnable-tests/egr-exit-conditions.md. The exit row gate checks two different context bits; both pass just after identified ECM initialization, both fail after reset, and their state at actual exit and ECU restoration are not established. No EGR menu entry. Separately staged docs/p4-faults-preview/egs-freeze-offline: shared EGS52 freeze-frame parser passed captured replay and UBSan; preserves valid zero vs undefined and first/last availability. Next integrate with the existing detail-response ownership path, using matched EGS52 identity and checking module/code/request generation/session before exposing one snapshot to both UIs. No extra request and no UI wired yet.
+
+### Transmission freeze frames: shared contract for the Web Faults page (Dec 11)
+
+`GET /api/monitor/faults` keeps schemaVersion 2; only current Transmission (`module: 2`) code rows have the additive `freezeFrame` object. Engine rows, historical events and notifications have no such field. Older firmware can omit it. No request is sent to the vehicle by reading the API, and no browser files are changed here.
+
+```json
+{"state":"available","history":"first-only","first":{"odometerKm":0,"batteryV":12.7,"temperatureC":-8,"outputRpm":0,"turbineRpm":null,"actualGear":"Free","targetGear":"Shift abort","selector":"P"},"last":null}
+```
+
+- State `available` has a first frame. Show a second frame only for `first-and-last`. For `unknown`, still show first and label last availability unknown. `first-only` has no last.
+- `failed` means the snapshot read for that accepted code failed; `unavailable` covers absent or unsupported snapshots, including a restored fault list. Both use null for history, first and last. Neither means that the transmission explicitly reported no snapshot.
+- For individual fields, null means not available; 0 is a reading. Convert units only for display. Replace a displayed frame when a refreshed fault row changes even when its code and subfault are unchanged. Do not copy a snapshot to event or notification history.
+- Use the selected code detail, under the fault explanation. Browser implementation remains in Codex's lane. Do not add a new read or actuator workflow.
