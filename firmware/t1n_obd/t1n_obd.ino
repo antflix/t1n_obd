@@ -75,6 +75,7 @@ dtc_pack::Pack dtcPackRead();  // 40_dtc_pack.ino: fault reference for the touch
 
 // Cross-sketch declarations for the autonomous logger; no simulation data is
 // presented as real ECU history.
+#include "egs_freeze_frame.h"
 struct MonModule;
 uint32_t monitorDtcSnapshot(uint8_t mod,const uint16_t* codes,const uint8_t* statuses,uint8_t count,const DtcSubFault* details);
 void monitorPersistedSample(uint8_t mod);
@@ -254,6 +255,8 @@ String lastTxHex = "";
 String lastRxHex = "";
 String lastError = "";
 String dtcText = "No DTC read yet.";
+uint32_t egsIdentitySession=0;  // carried with the owning K-line context
+bool egsKnownSnapshotProfile=false;
 String egsVariantId = "";
 String egsVariantRaw = "";
 String egsIdentRaw = "";

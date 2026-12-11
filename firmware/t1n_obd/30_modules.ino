@@ -4,12 +4,19 @@ void notePollResult(bool ok){if(ok){consecutiveRequestFailures=0;return;}if(++co
 String egsAsciiId(const uint8_t*p,size_t n){String s="";for(size_t i=0;i<n&&i<4;i++){uint8_t b=p[i];s+=(b>=32&&b<=126)?String((char)b):".";}return s;}
 bool readEgsIdentification(){
   if(activeModule!=MOD_EGS||!diagnosticSession)return false;
+  // New generation even for a failed identification; never reuse old qualification.
+  static uint32_t nextEgsIdentity=0;
+  if(++nextEgsIdentity==0)++nextEgsIdentity;
+  egsIdentitySession=nextEgsIdentity;
+  egsKnownSnapshotProfile=false;
+  bool identityMatched=false;
   egsVariantId="";egsVariantRaw="";egsIdentRaw="";
   uint8_t r[256];size_t rn=0;const uint8_t*p=nullptr;size_t pn=0;
   // AP200 transmission_recording.sr: 1A 86 identification immediately precedes 30 01 01 variant read.
   uint8_t identReq[2]={0x1A,0x86};
   if(sendKwpPayload(identReq,sizeof(identReq),r,rn,900)&&responsePayload(r,rn,p,pn)&&pn>=2&&p[0]==0x5A&&p[1]==0x86){
     egsIdentRaw=pn>2?bytesHex(p+2,pn-2):"";
+    identityMatched=egs_snapshot::matchRecordedIdentity(p,pn);
     activity("EGS ECU identification 1A 86 accepted"+(egsIdentRaw.length()?": "+egsIdentRaw:""));
   }else{
     String why=lastError.length()?lastError:"unexpected response";
@@ -24,6 +31,7 @@ bool readEgsIdentification(){
     activity("EGS variant read returned unexpected response: "+bytesHex(r,rn));lastError="";return false;
   }
   egsVariantRaw=pn>3?bytesHex(p+3,pn-3):"";
+  egsKnownSnapshotProfile=activeEcuAddr==0x20&&identityMatched&&egs_snapshot::matchRecordedVariant(p,pn);
   if(pn>=7)egsVariantId=egsAsciiId(p+3,4);
   activity("EGS variant identified via 30 01 01"+(egsVariantId.length()?": "+egsVariantId:"")+(egsVariantRaw.length()?" · raw "+egsVariantRaw:""));
   lastError="";return true;

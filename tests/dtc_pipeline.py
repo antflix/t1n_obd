@@ -25,6 +25,7 @@ bool faultInboxSave(){faultInboxDirty=false;return true;}
 uint32_t ticks=0,epoch=0;uint32_t millis(){return ticks;}uint32_t historyNow(){return epoch;}
 bool busy=false,diagnosticSession=true,eventsWritable=true;uint8_t activeModule=0;
 enum ModuleId : uint8_t {};bool kParkedHas(ModuleId){return false;}  // no second K-line here
+uint32_t egsIdentitySession=0;bool egsKnownSnapshotProfile=false;
 uint32_t nextPollMs=0;struct {uint32_t pollIntervalMs=1000;}cfg;String dtcText;
 std::map<std::string,String> saved;std::map<std::string,uint32_t> times;unsigned writes=0;
 struct Preferences{
@@ -113,6 +114,30 @@ int main(){
  assert(monModules[2].acceptedDtcScan==1&&monModules[0].acceptedDtcScan!=0);
  assert(dtcText.find("Battery: undefined")!=String::npos);
  assert(dtcText.find("First occurrence")!=String::npos&&dtcText.find("Last occurrence")==String::npos);
+ // Existing read publishes an EGS frame only with the accepted row and
+ // an owning identification generation. A new scan can move temperature
+ // while keeping code, status and subtype unchanged.
+ egs_snapshot::Snapshot frame{};
+ assert(!readEgsPublishedFrame(1,0x2600,frame));
+ egsKnownSnapshotProfile=true;egsIdentitySession=41;
+ dtcScan.egsSession=41;egs[18]=90;egs[49]=1;
+ auto queue=[&](){
+   dtcScan.pending=true;dtcScan.index=0;dtcScan.frames[0]={};
+   dtcScan.due=nextPollMs=ticks;
+ };
+ queue();prior=requests;dtcDetailTick();assert(requests==prior+1);
+ assert(monModules[2].acceptedDtcScan==2);
+ assert(readEgsPublishedFrame(2,0x2600,frame)&&frame.first.temperatureC==40);
+ assert(!readEgsPublishedFrame(2,0x2601,frame));
+ queue();egs[18]=91;dtcDetailTick();
+ assert(!readEgsPublishedFrame(2,0x2600,frame));
+ assert(readEgsPublishedFrame(3,0x2600,frame)&&frame.first.temperatureC==41);
+ queue();egs[5]=0x99;eventsWritable=false;dtcDetailTick();eventsWritable=true;
+ assert(!readEgsPublishedFrame(4,0x2600,frame));
+ assert(readEgsPublishedFrame(3,0x2600,frame)&&frame.first.temperatureC==41);
+ queue();egsIdentitySession=42;dtcDetailTick();
+ assert(monModules[2].acceptedDtcScan==4&&!readEgsPublishedFrame(4,0x2600,frame));
+ std::cout<<"EGS RAM publication: one existing read, changed temperature, wrong code, failed publication and lost identity PASS\n";
  std::cout<<"EGS real renderer: exact reply, all 256 pointers, known zero vs undefined, one existing request PASS\n";
  std::cout<<"Production DTC pipeline: spaced single-owner reads, unavailable details, versioned reboot persistence, unchanged scans, subtype events, failed SD event, module switch, malformed snapshots and unknown time PASS\n";
 }

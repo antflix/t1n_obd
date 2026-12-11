@@ -37,6 +37,16 @@ inline const char* selectorLabel(uint8_t raw){
     case 15:return "Implausible"; default:return nullptr;
   }
 }
+// Replay-backed E82/sa0e variant pair. Match the identification family and
+// message shape, not an individual ECU's full serial/configuration bytes.
+inline bool matchRecordedIdentity(const uint8_t *p,size_t n){
+  return p&&n==18&&p[0]==0x5a&&p[1]==0x86&&p[2]==3&&p[3]==5&&
+      p[4]=='E'&&p[5]=='8'&&p[6]=='2';
+}
+inline bool matchRecordedVariant(const uint8_t *p,size_t n){
+  return p&&n==49&&p[0]==0x70&&p[1]==1&&p[2]==1&&
+      p[3]=='s'&&p[4]=='a'&&p[5]=='0'&&p[6]=='e'&&p[7]==3&&p[8]==5;
+}
 inline uint16_t word(const uint8_t* p){return uint16_t(uint16_t(p[0])<<8)|p[1];}
 // Input starts at the recorded odometer, two bytes after time since reset.
 // Expose neither reset-relative time as the fault time nor extra opaque bytes.

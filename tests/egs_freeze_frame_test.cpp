@@ -4,6 +4,14 @@
 #include "egs_freeze_frame.h"
 using namespace egs_snapshot;
 int main(){
+  uint8_t id[18]={0x5a,0x86,3,5,'E','8','2'};
+  uint8_t variant[49]={0x70,1,1,'s','a','0','e',3,5};
+  assert(matchRecordedIdentity(id,sizeof id)&&matchRecordedVariant(variant,sizeof variant));
+  for(size_t n=0;n<18;n++)assert(!matchRecordedIdentity(id,n));
+  for(size_t n=0;n<49;n++)assert(!matchRecordedVariant(variant,n));
+  for(size_t j=0;j<7;j++){id[j]^=1;assert(!matchRecordedIdentity(id,sizeof id));id[j]^=1;}
+  for(size_t j=0;j<9;j++){variant[j]^=1;assert(!matchRecordedVariant(variant,sizeof variant));variant[j]^=1;}
+  assert(!matchRecordedIdentity(nullptr,18)&&!matchRecordedVariant(nullptr,49));
   // Existing checksum-validated Autel capture, not a synthetic live test.
   const uint8_t egs[]={0x57,1,0x26,0,0x20,0x15,1,0x83,0xd2,0x1f,0,6,0x15,0x2a,4,0x53,0x78,0x55,0x5a,0xdd,0,0,0,8,0,3,0x2e,3,0x2e,3,0x2e,0,0,0x53,0x78,0x50,0,0xff,0,0,0,8,0,3,0x2e,3,0x2e,3,0x2e,1};
   auto s=decode(true,0x2600,egs,sizeof(egs));

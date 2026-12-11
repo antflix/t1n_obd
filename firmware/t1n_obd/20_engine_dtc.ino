@@ -191,10 +191,38 @@ static struct {
   bool pending=false; uint8_t module=0,count=0,index=0;
   uint32_t due=0; uint16_t codes[32]={}; uint8_t statuses[32]={};
   DtcSubFault details[32];
+  uint32_t egsSession=0;
+  egs_snapshot::Snapshot frames[32]{};
 } dtcScan;
+// Only the accepted transmission list owns this RAM-only generation.
+static struct {
+  uint32_t scan=0;
+  uint16_t codes[32]{};
+  uint8_t count=0;
+  egs_snapshot::Snapshot frames[32]{};
+} egsPublished;
+bool readEgsPublishedFrame(uint32_t acceptedScan,uint16_t code,egs_snapshot::Snapshot &out){
+  out={};
+  if(!acceptedScan||egsPublished.scan!=acceptedScan)return false;
+  for(uint8_t i=0;i<egsPublished.count;i++)if(egsPublished.codes[i]==code){
+    out=egsPublished.frames[i];return true;
+  }
+  return false;
+}
+bool egsDetailOwnerMatches(){
+  return dtcScan.module==2&&dtcScan.egsSession&&egsIdentitySession==dtcScan.egsSession&&
+      egsKnownSnapshotProfile&&diagnosticSession&&(uint8_t)activeModule==2;
+}
 void finishDtcScan(){
   if(!dtcScan.pending)return;
-  monitorDtcSnapshot(dtcScan.module,dtcScan.codes,dtcScan.statuses,dtcScan.count,dtcScan.details);
+  const uint32_t accepted=monitorDtcSnapshot(dtcScan.module,dtcScan.codes,dtcScan.statuses,dtcScan.count,dtcScan.details);
+  if(accepted&&dtcScan.module==2){
+    egsPublished.scan=accepted;
+    egsPublished.count=egsDetailOwnerMatches()?dtcScan.count:0;
+    for(uint8_t i=0;i<egsPublished.count;i++){
+      egsPublished.codes[i]=dtcScan.codes[i];egsPublished.frames[i]=dtcScan.frames[i];
+    }
+  }
   dtcScan.pending=false;
 }
 void dtcDetailTick(){
@@ -210,6 +238,7 @@ void dtcDetailTick(){
   if(ok)ok=responsePayload(frame,size,payload,length);
   DtcSubFault value=decodeDtcSubFault(dtcScan.module,code,ok?payload:nullptr,ok?length:0);
   dtcScan.details[i]=value;
+  if(egsDetailOwnerMatches())dtcScan.frames[i]=egs_snapshot::decodeLegacyResponse(code,ok?payload:nullptr,ok?length:0);
   String line="\n"+dtcCodeString(code)+" sub-fault: ";
   if(value.state==DTC_DETAIL_OK){
     line+=(value.kind==DTC_CR2_MASK?"CR2 mask ":"EGS symptom ")+String(value.value)+" (0x"+hex2(value.value)+")\n";
@@ -250,8 +279,10 @@ bool readDTCs(){
   // A success is different from a communications failure. Only validated,
   // complete snapshots participate in NEW/CLEARED/status-transition tracking.
   dtcScan.module=(uint8_t)activeModule;dtcScan.count=(uint8_t)stored;dtcScan.index=0;
+  dtcScan.egsSession=(activeModule==MOD_EGS&&egsKnownSnapshotProfile)?egsIdentitySession:0;
   for(uint8_t i=0;i<stored;i++){
     dtcScan.codes[i]=codes[i];dtcScan.statuses[i]=statuses[i];dtcScan.details[i]=DtcSubFault{};
+    if(dtcScan.egsSession)dtcScan.frames[i]={};
     if(dtcUnsupportedService[dtcScan.module])dtcScan.details[i]={0,0,DTC_DETAIL_UNSUPPORTED,dtcUnsupportedService[dtcScan.module]};
   }
   dtcScan.pending=true;dtcScan.due=millis()+cfg.pollIntervalMs;

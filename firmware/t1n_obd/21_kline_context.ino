@@ -16,6 +16,8 @@ struct KContext {
   HardwareSerial *port=nullptr;
   bool uartAttached=false,cr2Connected=false,diagnosticSession=false,livePolling=false;
   uint32_t nextPollMs=0,lastGoodTrafficMs=0,p3ReadyAtMs=0;
+  uint32_t egsIdentitySession=0;
+  bool egsKnownSnapshotProfile=false;
   ModuleId activeModule=MOD_EGS,requestedModule=MOD_EGS;
   uint8_t activeEcuAddr=0x20,consecutiveRequestFailures=0,keepaliveMisses=0;
   int txPin=-1,rxPin=-1,selectedKline=-1;
@@ -37,6 +39,8 @@ static void kSwap(){
   std::swap(lastGoodTrafficMs,kParked.lastGoodTrafficMs);std::swap(p3ReadyAtMs,kParked.p3ReadyAtMs);
   std::swap(activeModule,kParked.activeModule);std::swap(requestedModule,kParked.requestedModule);
   std::swap(activeEcuAddr,kParked.activeEcuAddr);
+  std::swap(egsIdentitySession,kParked.egsIdentitySession);
+  std::swap(egsKnownSnapshotProfile,kParked.egsKnownSnapshotProfile);
   std::swap(consecutiveRequestFailures,kParked.consecutiveRequestFailures);
   std::swap(keepaliveMisses,kParked.keepaliveMisses);
   std::swap(TX_PIN,kParked.txPin);std::swap(RX_PIN,kParked.rxPin);std::swap(selectedKline,kParked.selectedKline);
