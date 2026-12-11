@@ -76,7 +76,7 @@ dtc_pack::Pack dtcPackRead();  // 40_dtc_pack.ino: fault reference for the touch
 // Cross-sketch declarations for the autonomous logger; no simulation data is
 // presented as real ECU history.
 struct MonModule;
-void monitorDtcSnapshot(uint8_t mod,const uint16_t* codes,const uint8_t* statuses,uint8_t count,const DtcSubFault* details);
+uint32_t monitorDtcSnapshot(uint8_t mod,const uint16_t* codes,const uint8_t* statuses,uint8_t count,const DtcSubFault* details);
 void monitorPersistedSample(uint8_t mod);
 void monitorBegin();
 void monitorTick();

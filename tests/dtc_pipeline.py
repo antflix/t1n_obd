@@ -51,7 +51,7 @@ bool sendKwpPayload(const uint8_t *req,size_t size,uint8_t *frame,size_t &n,uint
 bool responsePayload(const uint8_t *r,size_t n,const uint8_t *&p,size_t &pn){p=r;pn=n;return true;}
 '''
 program=support+monitor[a:b]+'\nMonModule monModules[6];\n'
-for signature in ['String monitorEncodeDtc(', 'void monitorLoadDtcSnapshots(', 'void monitorSaveDtcSnapshot(', 'void monitorDtcSnapshot(']:
+for signature in ['String monitorEncodeDtc(', 'void monitorLoadDtcSnapshots(', 'void monitorSaveDtcSnapshot(', 'uint32_t monitorDtcSnapshot(']:
     program+=function(monitor,signature)
 a=reader.index('static bool dtcTextTruncated=',reader.index('// One optional detail'))
 b=reader.index('bool readDTCs()',a)
@@ -70,13 +70,20 @@ int main(){
  ticks=dtcScan.due;detailFails=true;dtcDetailTick();assert(requests==2&&!dtcScan.pending);
  assert(monModules[0].dtcCount==2&&monModules[0].details[0].value==5&&monModules[0].details[1].state==DTC_DETAIL_UNSUPPORTED);
  assert(changes.size()==2&&changes[0]=="BASELINE"&&writes==1);
+ assert(monModules[0].acceptedDtcScan==1&&monModules[2].acceptedDtcScan==0);
  auto before=monModules[0];monModules[0]=MonModule{};monitorLoadDtcSnapshots();
  assert(monModules[0].dtcCount==2&&monModules[0].dtcBaseline&&monModules[0].details[0].value==5&&monModules[0].lastDtcEpoch==epoch);
- unsigned prior=writes;monitorDtcSnapshot(0,before.codes,before.statuses,2,before.details);assert(writes==prior);
- before.details[0].value=4;monitorDtcSnapshot(0,before.codes,before.statuses,2,before.details);
+ assert(monModules[0].acceptedDtcScan==0); // persisted rows do not own current freeze frames
+ unsigned prior=writes;
+ assert(monitorDtcSnapshot(0,before.codes,before.statuses,2,before.details)==1&&writes==prior);
+ assert(monitorDtcSnapshot(0,before.codes,before.statuses,2,before.details)==2&&writes==prior);
+ assert(monitorDtcSnapshot(1,before.codes,before.statuses,2,before.details)==0);
+ assert(monitorDtcSnapshot(0,before.codes,before.statuses,2,nullptr)==0);
+ assert(monModules[0].acceptedDtcScan==2);
+ before.details[0].value=4;assert(monitorDtcSnapshot(0,before.codes,before.statuses,2,before.details)==3);
  assert(changes.back()=="SUBFAULT_CHANGED"&&monModules[0].details[0].value==4);
- before.details[0].value=1;eventsWritable=false;monitorDtcSnapshot(0,before.codes,before.statuses,2,before.details);
- assert(monModules[0].details[0].value==4);eventsWritable=true;
+ before.details[0].value=1;eventsWritable=false;assert(monitorDtcSnapshot(0,before.codes,before.statuses,2,before.details)==0);
+ assert(monModules[0].details[0].value==4&&monModules[0].acceptedDtcScan==3);eventsWritable=true;
  dtcScan.pending=true;dtcScan.module=0;dtcScan.count=2;dtcScan.index=0;activeModule=2;
  prior=requests;dtcDetailTick();assert(!dtcScan.pending&&requests==prior&&monModules[0].dtcCount==2);
  // A versioned snapshot never interprets the old code/status bytes as a subtype.
@@ -101,7 +108,9 @@ int main(){
  egs[17]=0xff;egs[49]=2;detailFails=false;
  dtcText="";dtcTextTruncated=false;activeModule=2;dtcScan.pending=true;dtcScan.module=2;
  dtcScan.count=1;dtcScan.index=0;dtcScan.codes[0]=0x2600;dtcScan.due=nextPollMs=ticks;
+ monModules[2].acceptedDtcScan=UINT32_MAX;
  prior=requests;dtcDetailTick();assert(requests==prior+1&&!dtcScan.pending);
+ assert(monModules[2].acceptedDtcScan==1&&monModules[0].acceptedDtcScan!=0);
  assert(dtcText.find("Battery: undefined")!=String::npos);
  assert(dtcText.find("First occurrence")!=String::npos&&dtcText.find("Last occurrence")==String::npos);
  std::cout<<"EGS real renderer: exact reply, all 256 pointers, known zero vs undefined, one existing request PASS\n";

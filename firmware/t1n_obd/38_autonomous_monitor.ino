@@ -12,6 +12,7 @@ extern uint32_t lastDtcScanMs; // defined in 90_setup.ino
 struct MonModule {
   uint32_t connects=0,failures=0,recentWrites=0,lastConnectionMs=0;
   uint32_t lastDtcEpoch=0,lastDtcUptimeMs=0;
+  uint32_t acceptedDtcScan=0;  // RAM only; zero means no accepted scan this boot.
   bool dtcBaseline=false;
   uint8_t dtcCount=0;
   uint16_t codes[32]={};
@@ -119,8 +120,8 @@ bool monitorDtcEvent(uint8_t mod,uint16_t code,uint8_t status,const char *change
   monLastError="DTC event log write failed";
   return false;
 }
-void monitorDtcSnapshot(uint8_t mod,const uint16_t *codes,const uint8_t *statuses,uint8_t count,const DtcSubFault *details){
-  if((mod!=0&&mod!=2)||count>32)return;
+uint32_t monitorDtcSnapshot(uint8_t mod,const uint16_t *codes,const uint8_t *statuses,uint8_t count,const DtcSubFault *details){
+  if((mod!=0&&mod!=2)||count>32||(count&&(!codes||!statuses||!details)))return 0;
   MonModule &m=monModules[mod];
   MonitorDtcItem previous[32],current[32];
   for(uint8_t j=0;j<m.dtcCount;j++)previous[j]={m.codes[j],m.statuses[j],m.details[j]};
@@ -160,13 +161,16 @@ void monitorDtcSnapshot(uint8_t mod,const uint16_t *codes,const uint8_t *statuse
   if(noticesFull)faultInboxError="Unread fault alerts full; open alerts to acknowledge them";
   // Keep previous successful baseline if an event could not be persisted;
   // the next ECU scan can retry rather than silently losing a new fault.
-  if(!allEventsSaved)return;
+  if(!allEventsSaved)return 0;
   m.dtcCount=count;
   for(uint8_t i=0;i<count;i++){m.codes[i]=codes[i];m.statuses[i]=statuses[i];m.details[i]=current[i].detail;}
   m.dtcBaseline=true;
   m.lastDtcUptimeMs=millis();m.lastDtcEpoch=historyNow();
   if(changed)monitorSaveDtcSnapshot(mod);
-  // Unsupported/failed reads never enter this function.
+  // Advance even when the codes did not change: future freeze frames can
+  // change without a new DTC. Never stamp a rejected or boot-restored list.
+  if(++m.acceptedDtcScan==0)++m.acceptedDtcScan;
+  return m.acceptedDtcScan;
 }
 void monitorBegin(){
   monitorLoadDtcSnapshots();
