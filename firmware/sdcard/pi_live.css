@@ -16,3 +16,5 @@ body{padding:0;margin:0;width:100vw;height:100vh;min-height:0;overflow:hidden;di
 #navigation{grid-template-columns:repeat(6,minmax(0,1fr))}
 #tests{touch-action:pan-y;overscroll-behavior-y:contain}
 #tests .operator-tests button{touch-action:pan-y}
+
+.fault-freeze{margin:14px 0;padding:12px;border:1px solid #344c61;border-radius:10px}.fault-freeze h3,.fault-freeze h4{margin:4px 0}.fault-freeze p{margin:5px 0}.fault-freeze dl{margin:8px 0}.freeze-row{display:flex;justify-content:space-between;gap:12px}.freeze-row dd{margin:0;text-align:right;overflow-wrap:anywhere}

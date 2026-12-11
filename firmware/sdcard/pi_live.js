@@ -101,9 +101,9 @@ function drawChart(){
 }
 const popup=app.popup.create({el:'#detail',animate:false,closeOnEscape:true,closeByBackdropClick:true});
 function detail(title,eyebrow,html){$('detailTitle').textContent=title;$('detailEyebrow').textContent=eyebrow;$('detailBody').innerHTML=html;popup.open(false);}
-async function faultDetail(fault){
+async function faultDetail(fault,isCurrent=false){
  state.guideFault=fault;
- detail(fault.code,moduleName(fault.module),`<div class="fault-detail-layout"><div><h2>CODE INFORMATION</h2><p>${escape(fault.description||'Description unavailable')}</p><p>${(fault.subFaultDescriptions||[]).map(escape).join('<br>')}</p>${(fault.referenceNotes||[]).map(note=>'<p class=detail-note>'+escape(note)+'</p>').join('')}${fault.catalogError?'<p class=detail-note>Catalog error: '+escape(fault.catalogError)+'</p>':''}<details class="fault-technical"><summary>Technical details</summary><p>${escape(T1NData.subFaultLabel(fault))}</p><div class="system-row"><span>Raw code / status</span><strong>${fault.rawCode.toString(16).toUpperCase().padStart(4,'0')} / ${escape(fault.rawStatus)}</strong></div></details><div class="system-row"><span>Last successful scan</span><strong>${utc(fault.scanEpoch||fault.detectedEpoch)}</strong></div><p id="faultAckStatus" class="detail-note"></p></div><div><h2>TROUBLESHOOTING</h2><p>Troubleshooting uses the recorded fault condition to select a matching procedure.</p><div id="faultGuideAvailability" class="detail-note">Checking troubleshooting availability…</div><a class="dtcSearch" href="${escape(T1NData.faultSearchUrl(fault))}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>Search Google ↗</a></div></div>`);
+ detail(fault.code,moduleName(fault.module),`<div class="fault-detail-layout"><div><h2>CODE INFORMATION</h2><p>${escape(fault.description||'Description unavailable')}</p><p>${(fault.subFaultDescriptions||[]).map(escape).join('<br>')}</p>${(fault.referenceNotes||[]).map(note=>'<p class=detail-note>'+escape(note)+'</p>').join('')}${fault.catalogError?'<p class=detail-note>Catalog error: '+escape(fault.catalogError)+'</p>':''}${isCurrent&&fault.module===2?'<div id="faultFreeze" data-module="'+fault.module+'" data-code="'+fault.rawCode+'">'+T1NData.freezeFrameHtml(fault)+'</div>':''}<details class="fault-technical"><summary>Technical details</summary><p>${escape(T1NData.subFaultLabel(fault))}</p><div class="system-row"><span>Raw code / status</span><strong>${fault.rawCode.toString(16).toUpperCase().padStart(4,'0')} / ${escape(fault.rawStatus)}</strong></div></details><div class="system-row"><span>Last successful scan</span><strong>${utc(fault.scanEpoch||fault.detectedEpoch)}</strong></div><p id="faultAckStatus" class="detail-note"></p></div><div><h2>TROUBLESHOOTING</h2><p>Troubleshooting uses the recorded fault condition to select a matching procedure.</p><div id="faultGuideAvailability" class="detail-note">Checking troubleshooting availability…</div><a class="dtcSearch" href="${escape(T1NData.faultSearchUrl(fault))}" target="_blank" rel="noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></svg>Search Google ↗</a></div></div>`);
  const guideBox=$('faultGuideAvailability');
  client.guideAvailability(fault).then(result=>{if(!guideBox?.isConnected)return;guideBox.innerHTML=result.available?'<button class="action" data-guide-code="'+escape(fault.code)+'" data-guide-module="'+fault.module+'">Troubleshoot</button>':'<p>'+escape(result.reason)+'</p>';}).catch(error=>{if(guideBox?.isConnected)guideBox.textContent='Troubleshooting availability unavailable: '+error.message;});
  const ackStatus=$('faultAckStatus');
@@ -111,6 +111,11 @@ async function faultDetail(fault){
   await client.acknowledgeFault(fault.notificationId);
   await refreshHealth();renderLive();
  }catch(error){if(ackStatus?.isConnected)ackStatus.textContent='Could not mark this fault as read: '+error.message;}
+}
+function updateFaultFreeze(){
+ const box=$('faultFreeze');if(!box)return;
+ const fault=currentFaults().find(f=>f.module===Number(box.dataset.module)&&f.rawCode===Number(box.dataset.code));
+ box.innerHTML=T1NData.freezeFrameHtml(fault||{module:2});
 }
 async function clearEngineFaults(){
  if(state.clearPending)return;state.clearConfirmOpen=true;
@@ -145,7 +150,7 @@ $('app').addEventListener('click',event=>{
  if(el.dataset.metric){state.historyModule=Number(el.dataset.module);state.selected=new Set([el.dataset.metric]);const pair=T1NData.pairSpecs[el.dataset.metric];if(pair)state.selected.add(pair.target);navigate('trends');}
  if(el.dataset.review==='issues')navigate('alerts');if(el.dataset.review==='faults')navigate('faults');
  if(el.dataset.issue!==undefined){const issue=issues()[Number(el.dataset.issue)];if(issue?.fault)faultDetail(issue.fault);else if(issue)detail(issue.title,issue.severity.toUpperCase(),`<p class="detail-summary">${escape(issue.detail)}</p><p class="detail-note">This is the current reported condition. Persistent sensor alert history and acknowledgment are not available yet.</p>`);}
- if(el.dataset.fault){const fault=currentFaults().find(f=>f.module+':'+f.rawCode===el.dataset.fault);if(fault)faultDetail(fault);}
+ if(el.dataset.fault){const fault=currentFaults().find(f=>f.module+':'+f.rawCode===el.dataset.fault);if(fault)faultDetail(fault,true);}
  if(el.hasAttribute('data-guide-library')){navigate('guide');guide.browse();}
  if(el.id==='clearFaults')clearEngineFaults();
  if(el.id==='confirmClearFaults')confirmClearEngineFaults();
@@ -164,13 +169,13 @@ $('app').addEventListener('click',event=>{
 $('app').addEventListener('change',event=>{const el=event.target;if(el.id==='pickerModule'){state.draft={module:Number(el.value),selected:new Set()};metricPicker();}if(el.dataset.select&&state.draft){if(el.checked&&state.draft.selected.size>=8){el.checked=false;$('pickerStatus').textContent='Select at most eight series.';return;}if(el.checked)state.draft.selected.add(el.dataset.select);else state.draft.selected.delete(el.dataset.select);}});
 async function refreshHealth(){
  try{const history=await client.historyStatus(),monitor=await client.request('/api/monitor/status');state.health={history,monitor};state.healthError='';}catch(error){state.health=null;state.healthError=error.message;}
- try{const faults=await client.faults();if(!Array.isArray(faults.modules)||!Array.isArray(faults.events))throw Error('Invalid fault response');state.faults=faults;state.faultError='';}catch(error){state.faults=null;state.faultError=error.message;}
+ try{const faults=await client.faults();if(!Array.isArray(faults.modules)||!Array.isArray(faults.events))throw Error('Invalid fault response');state.faults=faults;state.faultError='';updateFaultFreeze();}catch(error){state.faults=null;state.faultError=error.message;updateFaultFreeze();}
  state.healthAt=Date.now();
 }
 async function poll(){
  try{const snapshot=await client.snapshot();state.snapshot=snapshot;state.online=true;state.error='';const sensors=snapshot.sensors;
   for(const sensor of sensors?.items||[]){const key=sensors.moduleId+':'+sensor.id;if(state.latest.has(key)||state.latest.size<960)state.latest.set(key,{sensor,received:snapshot.receivedMs??Date.now()});}
- }catch(error){state.online=false;state.error=error.message;state.snapshot=null;state.health=null;state.faults=null;state.healthAt=0;state.historyToken++;state.historyBusy=false;state.historyAt=0;if(chart)chart.clear();state.series=[];$('exportCsv').disabled=true;$('exportSvg').disabled=true;if(state.page==='trends')historyNotice('Scanner offline. Saved history cannot be retrieved.');}
+ }catch(error){state.online=false;state.error=error.message;state.snapshot=null;state.health=null;state.faults=null;updateFaultFreeze();state.healthAt=0;state.historyToken++;state.historyBusy=false;state.historyAt=0;if(chart)chart.clear();state.series=[];$('exportCsv').disabled=true;$('exportSvg').disabled=true;if(state.page==='trends')historyNotice('Scanner offline. Saved history cannot be retrieved.');}
  if(state.online&&Date.now()-savedRefreshAt>15000){
   savedRefreshAt=Date.now();
   for(const module of [0,2]){

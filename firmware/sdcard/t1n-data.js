@@ -27,6 +27,33 @@
     const converted=displayMeasurement(value,unit,options),digits=US_UNITS[unit]?.[3]??2;
     return {...converted,value:typeof converted.value==='number'?converted.value.toLocaleString('en-US',{maximumFractionDigits:digits,useGrouping:true}):String(converted.value??'—')};
   }
+  // Presentation for current EGS fault rows only. Never attach these values to
+  // saved events or notifications; callers choose the current row explicitly.
+  function freezeFrameHtml(fault){
+    if(fault?.module!==2)return '';
+    const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const frame=fault.freezeFrame;
+    const unavailable='<p>Snapshot unavailable.</p>';
+    let body=unavailable;
+    if(frame?.state==='failed')body='<p>Snapshot read failed.</p>';
+    else if(frame?.state==='available'&&frame.first&&typeof frame.first==='object'){
+      const value=(v,unit)=>{
+        if(v===null||v===undefined||typeof v!=='number'||!Number.isFinite(v))return 'Not available';
+        const formatted=formatMeasurement(v,unit);return esc(formatted.value)+' '+esc(formatted.unit);
+      };
+      const label=v=>typeof v==='string'&&v.trim()?esc(v):'Not available';
+      const section=(title,f)=>'<h4>'+title+'</h4><dl>'+[
+        ['Recorded mileage',value(f.odometerKm,'km')],['Battery voltage',value(f.batteryV,'V')],
+        ['Transmission temperature',value(f.temperatureC,'°C')],['Output speed',value(f.outputRpm,'rpm')],
+        ['Turbine speed',value(f.turbineRpm,'rpm')],['Actual gear',label(f.actualGear)],
+        ['Target gear',label(f.targetGear)],['Selector',label(f.selector)]
+      ].map(([name,v])=>'<div class="freeze-row"><dt>'+name+'</dt><dd>'+v+'</dd></div>').join('')+'</dl>';
+      body=section('First occurrence',frame.first);
+      if(frame.history==='first-and-last')body+=frame.last&&typeof frame.last==='object'?section('Last occurrence',frame.last):'<p>Last occurrence unavailable.</p>';
+      else if(frame.history!=='first-only')body+='<p>Last occurrence availability unknown.</p>';
+    }
+    return '<section class="fault-freeze"><h3>Freeze frame</h3><p>Recorded values, not live data.</p>'+body+'</section>';
+  }
   function displayExpected(text){
     // Convert complete numeric ranges together, rather than relabeling a metric
     // bound. This applies to scanner-generated hints, never source procedures.
@@ -405,5 +432,5 @@
     ].map(quote).join(','))));
     return lines.join('\r\n')+'\r\n';
   }
-  return {displayUnit,displayMeasurement,formatMeasurement,displayExpected,displaySeries,createClient,sensorCategory,faultSearchUrl,faultFamilies,catalogFamilies,faultFamilyLabels,faultMetrics,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,prepareSeries,exportCsv};
+  return {displayUnit,displayMeasurement,formatMeasurement,freezeFrameHtml,displayExpected,displaySeries,createClient,sensorCategory,faultSearchUrl,faultFamilies,catalogFamilies,faultFamilyLabels,faultMetrics,validSubFault,subFaultLabel,matchingGuideIndexes,resolveFault,normalizeSensor,sensorFresh,pairDelta,pairSpecs,metricCatalog,splitGaps,prepareSeries,exportCsv};
 });

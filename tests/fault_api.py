@@ -1,5 +1,5 @@
 """Exercise the actual bounded, read-only DTC API without hardware."""
-import pathlib,tempfile,subprocess,json
+import pathlib,tempfile,subprocess,json,sys
 root=pathlib.Path(__file__).resolve().parents[1]
 source=(root/'firmware/t1n_obd/39_fault_api.ino').read_text()
 fake=r'''
@@ -89,4 +89,7 @@ with tempfile.TemporaryDirectory() as folder:
  assert 'freezeFrame' not in f['events'][0]['fault'] and 'freezeFrame' not in f['notifications'][0]['fault']
  for data in (stale,restored):
   assert all(row['freezeFrame']==frames[4] for row in data['modules'][1]['codes'])
-print('Production fault API: bounded tail, valid JSON, baseline/new/status, corrupted/incomplete rows, rollover, SD failure, retained snapshots and transmission freeze-frame ownership/JSON PASS')
+if sys.argv[1:] == ['--browser-fixtures']:
+ print(json.dumps(dict(oldPayload=a,current=f,newGenerationMissing=stale,restoredAfterRestart=restored)))
+else:
+ print('Production fault API: bounded tail, valid JSON, baseline/new/status, corrupted/incomplete rows, rollover, SD failure, retained snapshots and transmission freeze-frame ownership/JSON PASS')
