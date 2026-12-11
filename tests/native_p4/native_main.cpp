@@ -3,6 +3,15 @@
 #include "engine_session.h"
 static void render(const char *path){now+=100;lv_tick_inc(100);lv_refr_now(nullptr);FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n1024 600\n255\n");for(auto pixel:frame){uint32_t c=lv_color_to32(pixel);unsigned char rgb[]={uint8_t(c>>16),uint8_t(c>>8),uint8_t(c)};fwrite(rgb,1,3,f);}fclose(f);}
 static const char *text(lv_obj_t *label){return lv_label_get_text(label);}
+// Every label's and span group's text under an object, one per line.
+static char treeBuf[65536];static size_t treeLen;
+static void treeAdd(const char *t){while(*t&&treeLen+2<sizeof(treeBuf))treeBuf[treeLen++]=*t++;treeBuf[treeLen]=0;}
+static void treeCollect(lv_obj_t *o){
+  if(lv_obj_check_type(o,&lv_label_class)){treeAdd(lv_label_get_text(o));treeAdd("\n");}
+  else if(lv_obj_check_type(o,&lv_spangroup_class)){for(uint32_t i=0;i<lv_spangroup_get_child_cnt(o);i++)treeAdd(lv_spangroup_get_child(o,int32_t(i))->txt);treeAdd("\n");}
+  for(uint32_t i=0;i<lv_obj_get_child_cnt(o);i++)treeCollect(lv_obj_get_child(o,i));
+}
+static const char *treeText(lv_obj_t *o){treeLen=0;treeBuf[0]=0;treeCollect(o);return treeBuf;}
 static bool hidden(lv_obj_t *o){return lv_obj_has_flag(o,LV_OBJ_FLAG_HIDDEN);}
 static uint32_t textColor(lv_obj_t *o){return lv_obj_get_style_text_color(o,0).full;}
 static uint32_t hex(uint32_t c){return lv_color_hex(c).full;}
@@ -894,16 +903,16 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   assert(!strcmp(text(lv_obj_get_child(p4FaultTabs[0],0)),"Engine (2)")&&strstr(text(p4FaultSummary),"2 codes")&&strstr(text(p4FaultSummary),"3 min ago"));
   assert(lv_obj_get_child_cnt(p4FaultList)==2);
   assert(strstr(text(p4FaultTitle),"P1330")&&strstr(text(p4FaultStatus),"Failure mask 8")&&strstr(text(p4FaultStatus),"Active")&&strstr(text(p4FaultStatus),"NEW"));
-  assert(strstr(text(p4FaultBody),"Starter relay")&&strstr(text(p4FaultBody),"Open circuit")&&!strstr(text(p4FaultBody),"Short circuit"));
+  assert(strstr(treeText(p4FaultBody),"Starter relay")&&strstr(treeText(p4FaultBody),"Open circuit")&&!strstr(treeText(p4FaultBody),"Short circuit")&&strstr(treeText(p4FaultBody),"This failure"));
   assert(!lv_obj_has_state(p4FaultGuide,LV_STATE_DISABLED)&&strstr(text(p4FaultGuideNote),"1 procedure match"));
   render("/tmp/p4-test-faults.ppm");
   // A code the reference does not have, with a failed sub-fault read.
   lv_event_send(lv_obj_get_child(p4FaultList,1),LV_EVENT_CLICKED,nullptr);
-  assert(strstr(text(p4FaultTitle),"P2200")&&strstr(text(p4FaultBody),"not in this module")&&strstr(text(p4FaultStatus),"read failed (NRC 0x12)"));
+  assert(strstr(text(p4FaultTitle),"P2200")&&strstr(treeText(p4FaultBody),"not in this module")&&strstr(text(p4FaultStatus),"read failed (NRC 0x12)"));
   assert(lv_obj_has_state(p4FaultGuide,LV_STATE_DISABLED));
   // Transmission tab: EGS symptom by value.
   lv_event_send(p4FaultTabs[1],LV_EVENT_CLICKED,nullptr);
-  assert(strstr(text(p4FaultTitle),"P2315")&&strstr(text(p4FaultBody),"Signal offline")&&strstr(text(p4FaultStatus),"Symptom 35"));
+  assert(strstr(text(p4FaultTitle),"P2315")&&strstr(treeText(p4FaultBody),"Signal offline")&&strstr(text(p4FaultStatus),"Symptom 35"));
   render("/tmp/p4-test-faults-trans.ppm");
   // Walkthrough: review, a step, an answer with a target, back, a result, full text, close.
   lv_event_send(p4FaultTabs[0],LV_EVENT_CLICKED,nullptr);
@@ -913,18 +922,35 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   render("/tmp/p4-test-guide-review.ppm");
   p4GuideStart(nullptr);
   assert(p4GuideDepth==1&&!strcmp(text(p4GuideTitle),"Step 1 of 2"));
+  {
+    // The step is laid out: numbered actions, a re-cased warning, the note, the question last.
+    const char *t=treeText(lv_obj_get_child(p4GuideArea,0));
+    assert(strstr(t,"1\nTurn the ignition off.")&&strstr(t,"NOTE\nCheck connectors - Clean/repair as necessary."));
+    assert(strstr(t,"WARNING\nDo not stand in a direct line with the fan. Do not put your hands near the pulleys."));
+    assert(strstr(t,"2\nMeasure the resistance of the Starter Relay circuit between the ECM harness connector and the relay."));
+    assert(!strstr(t,"Is the resistance below")&&!strchr(t,'\x02')&&!strchr(t,'\x03'));
+    // The question heads the answer column.
+    assert(strstr(treeText(lv_obj_get_child(p4GuideArea,1)),"QUESTION\nIs the resistance below 5.0 ohms?\n"));
+  }
   render("/tmp/p4-test-guide-step.ppm");
   lv_obj_t *answers=lv_obj_get_child(p4GuideArea,1);
-  assert(lv_obj_get_child_cnt(answers)==2&&strstr(text(lv_obj_get_child(lv_obj_get_child(answers,0),0)),"Step 2"));
-  lv_event_send(lv_obj_get_child(answers,0),LV_EVENT_CLICKED,nullptr);
+  assert(lv_obj_get_child_cnt(answers)==4&&strstr(text(lv_obj_get_child(lv_obj_get_child(answers,2),0)),"Step 2"));
+  lv_event_send(lv_obj_get_child(answers,2),LV_EVENT_CLICKED,nullptr);
   assert(p4GuideDepth==2&&!strcmp(text(p4GuideTitle),"Step 2 of 2"));
   answers=lv_obj_get_child(p4GuideArea,1);
   assert(lv_obj_has_state(lv_obj_get_child(answers,0),LV_STATE_DISABLED));  // unresolved branch
   p4GuideBack(nullptr);assert(p4GuideDepth==1);
   answers=lv_obj_get_child(p4GuideArea,1);
-  lv_event_send(lv_obj_get_child(answers,1),LV_EVENT_CLICKED,nullptr);
+  lv_event_send(lv_obj_get_child(answers,3),LV_EVENT_CLICKED,nullptr);
   assert(p4GuideDepth==2&&!strcmp(text(p4GuideTitle),"Step 1 result"));
+  assert(strstr(treeText(p4GuideArea),"Replace the Starter Relay in accordance with the Service Information.")&&strstr(treeText(p4GuideArea),"AFTER THE REPAIR\nPerform ROAD TEST VERIFICATION - VER-2."));
+  render("/tmp/p4-test-guide-result.ppm");
   p4GuideShowFull(nullptr);assert(!strcmp(text(p4GuideTitle),"Full procedure"));
+  {
+    const char *t=treeText(p4GuideArea);
+    assert(strstr(t,"Possible causes")&&strstr(t,"Step 1\n")&&strstr(t,"Step 2\n")&&strstr(t,"1.  Turn the ignition off."));
+    assert(strstr(t,"Yes   " LV_SYMBOL_RIGHT "  Step 2")&&strstr(t,"\n      AFTER THE REPAIR  Perform ROAD TEST VERIFICATION - VER-2.")&&strstr(t,"\n2.  Measure the resistance"));
+  }
   render("/tmp/p4-test-guide-full.ppm");
   p4GuideReturn(nullptr);assert(!strcmp(text(p4GuideTitle),"Step 1 result"));
   p4GuideClose(nullptr);assert(!p4GuidePage);

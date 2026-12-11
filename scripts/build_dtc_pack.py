@@ -35,6 +35,14 @@ Codes are the module's own text (P1330, 5100, N1132...), NUL padded and sorted.
 Strings are NUL-terminated, deduplicated, and limited to ASCII plus the degree
 sign and bullet that the dashboard fonts carry. Offset 0 of the string table is
 an empty string.
+
+Version 2 stores manual text already laid out by firmware/sdcard/dtc_text.js
+(the web viewer's formatter, run through scripts/dtc_text_cli.mjs): step
+text, results, conditions and causes are blocks, one per line, whose first
+character is the kind (W warning, C caution, N note, A action, Q question,
+V verification, G go to, D done, L field "label\x1ftext", H heading,
+P paragraph, B cause). \x02 and \x03 open and close bold text. Titles and
+condition names are re-cased; the step's raw sourceText is not stored.
 """
 import argparse
 import hashlib
@@ -42,11 +50,12 @@ import json
 from pathlib import Path
 import re
 import struct
+import subprocess
 import sys
 import time
 
 MAGIC = b'T1NDTCP1'
-VERSION = 1
+VERSION = 2
 HEADER = struct.Struct('<8s11I')
 FAMILY = struct.Struct('<8sIIHHIHHI')
 RECORD = struct.Struct('<8sBBHIIII')
@@ -76,7 +85,7 @@ def ascii_text(value):
     for ch in str(value or ''):
         if ch in REPLACE:
             out.append(REPLACE[ch])
-        elif ch == '\n' or ' ' <= ch <= '~':
+        elif ch in '\n\x02\x03\x1f' or ' ' <= ch <= '~':
             out.append(ch)
         elif ch == '\t':
             out.append(' ')
@@ -109,6 +118,32 @@ class Strings:
 
 def pages_text(pages):
     return ', '.join(str(p) for p in pages or [])
+
+
+class Formatter:
+    """Format every manual string in one node call (firmware/sdcard/dtc_text.js)."""
+    def __init__(self):
+        self.requests, self.index = [], {}
+
+    def want(self, kind, value):
+        key = json.dumps([kind, value], sort_keys=True)
+        if key not in self.index:
+            self.index[key] = len(self.requests)
+            self.requests.append([kind, value])
+        return key
+
+    def run(self):
+        cli = Path(__file__).resolve().parent / 'dtc_text_cli.mjs'
+        res = subprocess.run(['node', str(cli)], input=json.dumps(self.requests), capture_output=True, text=True, check=False)
+        if res.returncode:
+            raise SystemExit('Text formatter failed: ' + res.stderr.strip())
+        out = json.loads(res.stdout)
+        if len(out) != len(self.requests):
+            raise SystemExit('Text formatter returned the wrong count')
+        self.result = {key: out[i] for key, i in self.index.items()}
+
+    def __getitem__(self, key):
+        return self.result[key]
 
 
 def load(folder):
@@ -148,6 +183,32 @@ def load(folder):
 def build(folder):
     catalogs, guides, libraries, procedures = load(Path(folder))
     strings = Strings()
+    fmt = Formatter()
+
+    def requests():
+        for family in FAMILIES:
+            for index in guides.get(family, []):
+                for v in index['variants']:
+                    yield 'title', v['variant']
+            for v in (libraries.get(family) or {}).get('variants', []):
+                yield 'title', v['variant']
+                for a in v.get('aliases') or []:
+                    yield 'title', a
+        for p in procedures.values():
+            yield 'title', p.get('title') or ''
+            yield 'conditions', [p.get('conditions') or '', p.get('title') or '']
+            yield 'causes', list(p.get('possibleCauses') or [])
+            for s in p['steps']:
+                yield 'step', s['text']
+                for c in s['choices']:
+                    yield 'title', c['label']
+                    yield 'result', c.get('text') or ''
+    for kind, value in requests():
+        fmt.want(kind, value)
+    fmt.run()
+
+    def text(kind, value):
+        return strings.add(fmt[fmt.want(kind, value)])
     proc_names = sorted(procedures)
     proc_index = {name: i for i, name in enumerate(proc_names)}
     if len(proc_names) > 65535:
@@ -188,7 +249,7 @@ def build(folder):
                 values = [x for x in sel.get('values') or [] if isinstance(x, int) and 0 <= x <= 255][:8]
                 flags = (1 if sel.get('verified') is True and kind else 0) | (2 if v.get('issues') else 0)
                 g_rows.append((code, kind, flags, bytes(values).ljust(8, b'\0'), len(values), 0,
-                               proc_index[v['file']], strings.add(v['variant'])))
+                               proc_index[v['file']], text('title', v['variant'])))
         g_rows.sort(key=lambda row: (row[0], row[7]))
         guide_offset = len(guides_blob)
         for row in g_rows:
@@ -197,8 +258,8 @@ def build(folder):
         for v in (libraries.get(family) or {}).get('variants', []):
             if v['file'] not in proc_index:
                 raise SystemExit('Library names a missing procedure: ' + v['file'])
-            aliases = [a for a in v.get('aliases') or [] if a != v['variant']]
-            l_rows.append((strings.add(v['variant']), strings.add('\n'.join(aliases)), proc_index[v['file']],
+            aliases = [fmt[fmt.want('title', a)] for a in v.get('aliases') or [] if a != v['variant']]
+            l_rows.append((text('title', v['variant']), strings.add('\n'.join(aliases)), proc_index[v['file']],
                            2 if v.get('issues') else 0, 0))
         library_offset = len(library_blob)
         for row in l_rows:
@@ -225,19 +286,20 @@ def build(folder):
                 target = c.get('target') or 0
                 if target and target not in numbers:
                     raise SystemExit('Route to a missing step in ' + name)
-                choice_blob += CHOICE.pack(strings.add(c['label']), strings.add(c.get('text')), target,
+                choice_blob += CHOICE.pack(text('title', c['label']), text('result', c.get('text') or ''), target,
                                            1 if c.get('unresolved') else 0, 0)
                 stats['choices'] += 1
             if len(s['choices']) > 16:
                 raise SystemExit('Too many choices in ' + name)
             step_blob += STEP.pack(s['number'], 1 if s['kind'] == 'terminal_action' else 0,
-                                   1 if s['status'] == 'manual_review' else 0, strings.add(s['text']),
-                                   strings.add(s.get('sourceText')), strings.add(' / '.join(s.get('reviewReasons') or [])),
+                                   1 if s['status'] == 'manual_review' else 0, text('step', s['text']),
+                                   0, strings.add(' / '.join(s.get('reviewReasons') or [])),
                                    strings.add(pages_text(s.get('sourcePages'))), len(s['choices']), choice_offset)
             stats['steps'] += 1
         src = p.get('source') or {}
-        proc_rows.append((strings.add(p.get('title')), strings.add(p.get('conditions')),
-                          strings.add('\n'.join('• ' + c for c in p.get('possibleCauses') or [])), strings.add(src.get('file')),
+        proc_rows.append((text('title', p.get('title') or ''),
+                          text('conditions', [p.get('conditions') or '', p.get('title') or '']),
+                          text('causes', list(p.get('possibleCauses') or [])), strings.add(src.get('file')),
                           strings.add(p.get('sourceId')), strings.add(pages_text(src.get('pages'))),
                           p['entryStep'], len(p['steps']), step_offset))
 

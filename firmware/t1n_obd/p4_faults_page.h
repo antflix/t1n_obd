@@ -11,6 +11,7 @@
 // answer; a choice without a target shows its result; unresolved choices are
 // disabled. Nothing here sends anything to a module.
 #include "fault_reference.h"
+#include <esp_heap_caps.h>
 
 struct P4FaultCode { uint16_t raw; uint8_t status; bool unread; DtcSubFault detail; };
 struct P4FaultModule { bool baseline; uint8_t count; uint32_t scannedAgoMs; P4FaultCode codes[32]; };
@@ -48,6 +49,207 @@ static lv_obj_t *p4Column(lv_obj_t *parent,int x,int y,int w,int h,int gap=10) {
 }
 
 // ---------------------------------------------------------------------------
+// Laid-out manual text. Pack v2 strings hold one block per line: the first
+// character is the kind (scripts/build_dtc_pack.py), \x02..\x03 is bold text.
+// Span text is copied into a PSRAM arena that lives as long as the view, so a
+// long procedure does not fill the LVGL pool; the arena is reset only after the
+// view's objects are deleted. When it is full, LVGL keeps its own copy.
+struct P4Arena { char *buf=nullptr; size_t cap=0,used=0; };
+static P4Arena p4GuideArenaMem;
+static bool p4ArenaRoom(P4Arena *a,size_t n) {
+  if(!a)return false;
+  if(!a->buf){
+    a->buf=(char*)heap_caps_malloc(96*1024,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
+    a->cap=a->buf?96*1024:0;a->used=0;
+  }
+  return a->buf&&a->used+n+1<=a->cap;
+}
+// Adds text with bold runs to a span group. Text goes in the arena when it
+// fits; otherwise LVGL copies it, in pieces small enough for the stack buffer.
+static void p4Spans(lv_obj_t *g,P4Arena *arena,const char *t,size_t len,const lv_font_t *bold,uint32_t boldColor,bool allBold=false,const char *prefix="") {
+  bool strong=allBold;size_t i=0;
+  const size_t pl=strlen(prefix);
+  while(i<len){
+    size_t j=i;
+    while(j<len&&t[j]!='\x02'&&t[j]!='\x03')j++;
+    for(size_t at=i;at<j;){
+      // A newline only takes effect with text after it in the same span, so
+      // a caller's line break (prefix) is joined to the first piece.
+      const size_t pre=at==0?pl:0;
+      size_t n=j-at;
+      lv_span_t *s=lv_spangroup_new_span(g);
+      if(p4ArenaRoom(arena,pre+n)){
+        char *kept=arena->buf+arena->used;memcpy(kept,prefix,pre);memcpy(kept+pre,t+at,n);kept[pre+n]=0;arena->used+=pre+n+1;lv_span_set_text_static(s,kept);
+      }else{
+        char piece[160];if(n>sizeof(piece)-1-pre)n=sizeof(piece)-1-pre;memcpy(piece,prefix,pre);memcpy(piece+pre,t+at,n);piece[pre+n]=0;lv_span_set_text(s,piece);
+      }
+      if(strong){lv_style_set_text_font(&s->style,bold);lv_style_set_text_color(&s->style,lv_color_hex(boldColor));}
+      at+=n;
+    }
+    if(j<len){strong=allBold||t[j]=='\x02';j++;}
+    i=j;
+  }
+}
+// A span whose text is kept in the arena (or copied by LVGL when it is full).
+static lv_span_t *p4SpanCopy(lv_obj_t *g,P4Arena *arena,const char *text) {
+  lv_span_t *s=lv_spangroup_new_span(g);const size_t n=strlen(text);
+  if(p4ArenaRoom(arena,n)){char *kept=arena->buf+arena->used;memcpy(kept,text,n+1);arena->used+=n+1;lv_span_set_text_static(s,kept);}
+  else lv_span_set_text(s,text);
+  return s;
+}
+static lv_obj_t *p4Rich(lv_obj_t *parent,P4Arena *arena,const char *t,size_t len,int width,const lv_font_t *font,const lv_font_t *bold,uint32_t color,bool allBold=false) {
+  lv_obj_t *g=lv_spangroup_create(parent);
+  lv_obj_clear_flag(g,LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_width(g,width);lv_obj_set_height(g,LV_SIZE_CONTENT);
+  lv_spangroup_set_mode(g,LV_SPAN_MODE_BREAK);
+  lv_obj_set_style_text_font(g,allBold?bold:font,0);lv_obj_set_style_text_color(g,lv_color_hex(color),0);
+  lv_obj_set_style_text_line_space(g,4,0);
+  p4Spans(g,arena,t,len,bold,color,allBold);
+  lv_spangroup_refr_mode(g);
+  return g;
+}
+static lv_obj_t *p4Box(lv_obj_t *parent,int width,lv_flex_flow_t flow=LV_FLEX_FLOW_COLUMN,int gap=4) {
+  lv_obj_t *b=lv_obj_create(parent);lv_obj_remove_style_all(b);
+  lv_obj_clear_flag(b,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_width(b,width);lv_obj_set_height(b,LV_SIZE_CONTENT);
+  lv_obj_set_flex_flow(b,flow);lv_obj_set_style_pad_row(b,gap,0);lv_obj_set_style_pad_column(b,gap,0);
+  return b;
+}
+// A labelled card with a coloured left edge: warnings, cautions, notes, after-repair checks.
+static lv_obj_t *p4Callout(lv_obj_t *parent,int width,uint32_t color,const char *label) {
+  lv_obj_t *b=p4Box(parent,width,LV_FLEX_FLOW_COLUMN,6);
+  lv_obj_set_style_bg_color(b,lv_color_hex(p4Pal().raised),0);lv_obj_set_style_bg_opa(b,LV_OPA_COVER,0);
+  lv_obj_set_style_radius(b,8,0);
+  lv_obj_set_style_border_side(b,LV_BORDER_SIDE_LEFT,0);lv_obj_set_style_border_width(b,5,0);lv_obj_set_style_border_color(b,lv_color_hex(color),0);
+  lv_obj_set_style_pad_left(b,14,0);lv_obj_set_style_pad_right(b,14,0);lv_obj_set_style_pad_ver(b,10,0);
+  lv_obj_t *l=lv_label_create(b);lv_label_set_text(l,label);
+  lv_obj_set_style_text_font(l,&p4_font_bold_16,0);lv_obj_set_style_text_color(l,lv_color_hex(color),0);
+  return b;
+}
+static constexpr int P4_CALLOUT_INSET=33;  // border 5 + padding 14 + 14
+// A row with a fixed marker column: step numbers and bullets keep a hanging indent.
+static lv_obj_t *p4MarkerRow(lv_obj_t *parent,int width,const char *marker,bool badge) {
+  lv_obj_t *r=p4Box(parent,width,LV_FLEX_FLOW_ROW,12);
+  lv_obj_t *m=lv_label_create(r);lv_label_set_text(m,marker);
+  if(badge){
+    lv_obj_set_size(m,30,30);lv_obj_set_style_radius(m,LV_RADIUS_CIRCLE,0);
+    lv_obj_set_style_bg_color(m,lv_color_hex(p4Pal().select),0);lv_obj_set_style_bg_opa(m,LV_OPA_COVER,0);
+    lv_obj_set_style_border_color(m,lv_color_hex(p4Pal().accent),0);lv_obj_set_style_border_width(m,1,0);
+    lv_obj_set_style_text_align(m,LV_TEXT_ALIGN_CENTER,0);lv_obj_set_style_pad_top(m,6,0);
+    lv_obj_set_style_text_font(m,&p4_font_bold_16,0);lv_obj_set_style_text_color(m,lv_color_hex(p4Pal().text),0);
+  }else{
+    lv_obj_set_width(m,30);lv_obj_set_style_text_align(m,LV_TEXT_ALIGN_CENTER,0);
+    lv_obj_set_style_text_font(m,&p4_font_bold_20,0);lv_obj_set_style_text_color(m,lv_color_hex(p4Pal().accent),0);
+  }
+  return r;
+}
+static constexpr int P4_MARKER=42;
+// Section title with an accent underline.
+static lv_obj_t *p4Section(lv_obj_t *parent,const char *text,const lv_font_t *font=&p4_font_bold_20) {
+  lv_obj_t *l=lv_label_create(parent);lv_label_set_text(l,text);
+  lv_obj_add_style(l,&p4StyleText,0);lv_obj_set_style_text_font(l,font,0);
+  lv_obj_set_style_border_side(l,LV_BORDER_SIDE_BOTTOM,0);lv_obj_set_style_border_width(l,2,0);
+  lv_obj_set_style_border_color(l,lv_color_hex(p4Pal().accent),0);
+  lv_obj_set_style_pad_bottom(l,5,0);lv_obj_set_style_pad_top(l,10,0);
+  return l;
+}
+
+// Lays out a block string in a flex column. Actions are numbered from `number`;
+// the next number is returned so a caller can continue the count.
+static int p4Blocks(lv_obj_t *col,P4Arena *arena,const char *s,int width,int number=0,bool skipQuestion=false) {
+  const P4Palette &p=p4Pal();
+  const lv_font_t *body=&lv_font_montserrat_20,*bold=&p4_font_bold_20;
+  while(s&&*s){
+    const char *end=strchr(s,'\n');
+    const size_t n=end?size_t(end-s):strlen(s);
+    if(n>1){
+      const char k=s[0],*t=s+1;size_t tl=n-1;
+      switch(k){
+        case 'W':case 'C':case 'N':case 'V':{
+          const uint32_t color=k=='W'?p.bad:k=='C'?p.warn:k=='N'?p.accent:p.ok;
+          const char *label=k=='W'?LV_SYMBOL_WARNING "  WARNING":k=='C'?LV_SYMBOL_WARNING "  CAUTION":k=='N'?"NOTE":LV_SYMBOL_REFRESH "  AFTER THE REPAIR";
+          p4Rich(p4Callout(col,width,color,label),arena,t,tl,width-P4_CALLOUT_INSET,body,bold,p.text);
+          break;
+        }
+        case 'A':{
+          char num[8];snprintf(num,sizeof(num),"%d",++number);
+          p4Rich(p4MarkerRow(col,width,num,true),arena,t,tl,width-P4_MARKER,body,bold,p.text);
+          break;
+        }
+        case 'B':p4Rich(p4MarkerRow(col,width,"\xE2\x80\xA2",false),arena,t,tl,width-P4_MARKER,body,bold,p.text);break;
+        case 'Q':{if(skipQuestion)break;lv_obj_t *q=p4Rich(col,arena,t,tl,width,body,bold,p.accent,true);lv_obj_set_style_pad_top(q,4,0);break;}
+        case 'D':{
+          lv_obj_t *r=p4Box(col,width,LV_FLEX_FLOW_ROW,10);
+          lv_obj_t *i=lv_label_create(r);lv_label_set_text(i,LV_SYMBOL_OK);lv_obj_set_style_text_font(i,body,0);lv_obj_set_style_text_color(i,lv_color_hex(p.ok),0);
+          p4Rich(r,arena,t,tl,width-40,body,bold,p.ok,true);
+          break;
+        }
+        case 'G':{
+          lv_obj_t *r=p4Box(col,width,LV_FLEX_FLOW_ROW,10);
+          lv_obj_t *i=lv_label_create(r);lv_label_set_text(i,LV_SYMBOL_RIGHT);lv_obj_set_style_text_font(i,body,0);lv_obj_set_style_text_color(i,lv_color_hex(p.muted),0);
+          p4Rich(r,arena,t,tl,width-40,body,bold,p.muted);
+          break;
+        }
+        case 'L':{
+          const char *sep=(const char*)memchr(t,'\x1f',tl);
+          lv_obj_t *g=lv_spangroup_create(col);lv_obj_clear_flag(g,LV_OBJ_FLAG_CLICKABLE);
+          lv_obj_set_width(g,width);lv_obj_set_height(g,LV_SIZE_CONTENT);lv_spangroup_set_mode(g,LV_SPAN_MODE_BREAK);
+          lv_obj_set_style_text_font(g,body,0);lv_obj_set_style_text_color(g,lv_color_hex(p.text),0);lv_obj_set_style_text_line_space(g,4,0);
+          if(sep){p4Spans(g,arena,t,size_t(sep-t),bold,p.accent,true);lv_span_set_text_static(lv_spangroup_new_span(g),"   ");tl-=size_t(sep-t)+1;t=sep+1;}
+          p4Spans(g,arena,t,tl,bold,p.text);lv_spangroup_refr_mode(g);
+          break;
+        }
+        case 'H':p4Rich(col,arena,t,tl,width,body,bold,p.text,true);break;
+        default:p4Rich(col,arena,t,tl,width,body,bold,p.text);break;
+      }
+    }
+    s=end?end+1:nullptr;
+  }
+  return number;
+}
+
+// Compact form for the full procedure: one span group for a whole block
+// string, so a long procedure stays small in the LVGL pool. Each block starts
+// on a new line (unless it is the first and `newline` is false), after `indent`.
+static void p4CompactBlocks(lv_obj_t *g,P4Arena *arena,const char *s,const char *indent="",bool newline=false) {
+  const P4Palette &p=p4Pal();
+  int number=0;bool first=true;
+  while(s&&*s){
+    const char *end=strchr(s,'\n');
+    const size_t n=end?size_t(end-s):strlen(s);
+    if(n>1){
+      const char k=s[0],*t=s+1;size_t tl=n-1;
+      char prefix[24];snprintf(prefix,sizeof(prefix),"%s%s",first&&!newline?"":"\n",indent);
+      first=false;
+      char lead[32]="";uint32_t color=p.accent;
+      switch(k){
+        case 'W':snprintf(lead,sizeof(lead),"WARNING  ");color=p.bad;break;
+        case 'C':snprintf(lead,sizeof(lead),"CAUTION  ");color=p.warn;break;
+        case 'N':snprintf(lead,sizeof(lead),"NOTE  ");break;
+        case 'V':snprintf(lead,sizeof(lead),"AFTER THE REPAIR  ");color=p.ok;break;
+        case 'D':snprintf(lead,sizeof(lead),LV_SYMBOL_OK "  ");color=p.ok;break;
+        case 'A':snprintf(lead,sizeof(lead),"%d.  ",++number);break;
+        case 'B':snprintf(lead,sizeof(lead),"\xE2\x80\xA2  ");break;
+        default:break;
+      }
+      if(k=='L'){
+        const char *sep=(const char*)memchr(t,'\x1f',tl);
+        if(sep){
+          p4Spans(g,arena,t,size_t(sep-t),&p4_font_bold_20,p.accent,true,prefix);prefix[0]=0;
+          lv_span_set_text_static(lv_spangroup_new_span(g),"   ");tl-=size_t(sep-t)+1;t=sep+1;
+        }
+      }
+      if(*lead){
+        char head[64];snprintf(head,sizeof(head),"%s%s",prefix,lead);prefix[0]=0;
+        lv_span_t *x=p4SpanCopy(g,arena,head);lv_style_set_text_font(&x->style,&p4_font_bold_20);lv_style_set_text_color(&x->style,lv_color_hex(color));
+      }
+      p4Spans(g,arena,t,tl,&p4_font_bold_20,k=='Q'?p.accent:p.text,k=='Q'||k=='H',prefix);
+    }
+    s=end?end+1:nullptr;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Walkthrough overlay.
 struct P4GuideNode { uint16_t step; int8_t choice; };  // choice -1: showing the step
 struct P4GuideSaved { int16_t proc=-1; uint8_t depth=0; P4GuideNode trail[64]; };
@@ -81,6 +283,7 @@ static void p4GuideClose(lv_event_t *) {
 }
 static void p4GuideReset() {
   lv_obj_clean(p4GuideArea);lv_obj_clean(p4GuideFooter);
+  p4GuideArenaMem.used=0;  // the objects that used it are gone
   lv_obj_scroll_to_y(p4GuideArea,0,LV_ANIM_OFF);
 }
 static lv_obj_t *p4GuideFooterButton(const char *text,int x,int w,lv_event_cb_t cb,void *data=nullptr) {
@@ -197,17 +400,22 @@ static void p4GuideProvenance(lv_obj_t *parent,const dtc_pack::Procedure &p,uint
   snprintf(text,sizeof(text),"Source: %s%s%s",p4GuidePack.str(p.sourceFile),*pg?"  \xE2\x80\xA2  PDF pages ":"",pg);
   p4Wrap(parent,text,&lv_font_montserrat_14,width,&p4StyleMuted);
 }
+static void p4GuideCauses(lv_obj_t *col,const dtc_pack::Procedure &p,int width) {
+  if(!*p4GuidePack.str(p.causes))return;
+  p4Section(col,"Possible causes");
+  p4Blocks(col,&p4GuideArenaMem,p4GuidePack.str(p.causes),width);
+}
 static void p4GuideShowReview() {
   p4GuideReset();
   const dtc_pack::Procedure &p=p4GuidePack.procedure(uint16_t(p4GuideProc));
   p4GuideHeader("Review this reference");
-  lv_obj_t *col=p4Column(p4GuideArea,0,0,976,420);
-  lv_obj_t *name=p4Wrap(col,p4GuidePack.str(p4GuideVariant),&lv_font_montserrat_24,956,&p4StyleText,true);(void)name;
-  if(*p4GuidePack.str(p.conditions))p4Wrap(col,p4GuidePack.str(p.conditions),&lv_font_montserrat_20,956,&p4StyleText,true);
-  if(*p4GuidePack.str(p.causes)){
-    p4Wrap(col,"Possible causes (from the manual)",&lv_font_montserrat_20,956,&p4StyleMuted);
-    p4Wrap(col,p4GuidePack.str(p.causes),&lv_font_montserrat_20,956,&p4StyleText,true);
+  lv_obj_t *col=p4Column(p4GuideArea,0,0,976,420,12);
+  p4Wrap(col,p4GuidePack.str(p4GuideVariant),&p4_font_bold_24,956,&p4StyleText,true);
+  if(*p4GuidePack.str(p.conditions)){
+    p4Section(col,"When it sets");
+    p4Blocks(col,&p4GuideArenaMem,p4GuidePack.str(p.conditions),956);
   }
+  p4GuideCauses(col,p,956);
   p4GuideProvenance(col,p,0,956);
   p4Wrap(col,"Confirm the fault condition and module against your service information before following these steps. Your place is kept on this display until it restarts.",&lv_font_montserrat_14,956,&p4StyleMuted);
   const bool saved=p4GuideSavedFor(p4GuideProc)!=nullptr;
@@ -251,13 +459,22 @@ static void p4GuideShowStep() {
   if(outcome)snprintf(title,sizeof(title),"Step %u result",unsigned(s->number));
   else snprintf(title,sizeof(title),"Step %u of %u",unsigned(s->number),unsigned(p.stepCount));
   p4GuideHeader(title);
-  lv_obj_t *text=p4Column(p4GuideArea,0,0,604,420);
+  lv_obj_t *text=p4Column(p4GuideArea,0,0,604,420,12);
   char eyebrow[96];
-  if(outcome)snprintf(eyebrow,sizeof(eyebrow),"ANSWER: %s",p4GuidePack.str(outcome->label));
+  if(outcome)snprintf(eyebrow,sizeof(eyebrow),"YOU ANSWERED: %s",p4GuidePack.str(outcome->label));
   else snprintf(eyebrow,sizeof(eyebrow),"STEP %02u  \xE2\x80\xA2  %u-STEP PROCEDURE",unsigned(s->number),unsigned(p.stepCount));
-  lv_obj_t *eb=p4Wrap(text,eyebrow,&lv_font_montserrat_14,584,&p4StyleMuted);(void)eb;
+  lv_obj_t *eb=p4Wrap(text,eyebrow,&p4_font_bold_16,584,&p4StyleMuted);(void)eb;
+  if(outcome)p4Section(text,"What to do");
   const char *body=outcome?p4GuidePack.str(outcome->text):p4GuidePack.str(s->text);
-  p4Wrap(text,*body?body:"No further instruction in the source.",&lv_font_montserrat_20,584,&p4StyleText,*body!=0);
+  // The question sits above the answers, so it stays in view on a long step.
+  const char *question=nullptr;size_t questionLen=0;
+  if(!outcome)for(const char *q=body;q&&*q;){
+    const char *end=strchr(q,'\n');
+    if(*q=='Q'){question=q+1;questionLen=end?size_t(end-q-1):strlen(q+1);}
+    q=end?end+1:nullptr;
+  }
+  if(*body)p4Blocks(text,&p4GuideArenaMem,body,580,0,question!=nullptr);
+  else p4Wrap(text,"No further instruction in the source.",&lv_font_montserrat_20,580,&p4StyleMuted);
   if(!outcome&&s->status==1){
     static char review[360];
     snprintf(review,sizeof(review),"This source step needs review. %s No missing answer has been invented.",p4GuidePack.str(s->review));
@@ -268,6 +485,11 @@ static void p4GuideShowStep() {
   if(!outcome&&unresolved){lv_obj_t *w=p4Wrap(text,"A branch could not be resolved. Check the full procedure; no destination has been guessed.",&lv_font_montserrat_14,584);p4Tint(w,p4Pal().warn);}
   p4GuideProvenance(text,p,s->pages,584);
   lv_obj_t *answers=p4Column(p4GuideArea,620,0,356,420,12);
+  if(question){
+    lv_obj_t *qh=lv_label_create(answers);lv_label_set_text(qh,"QUESTION");
+    lv_obj_set_style_text_font(qh,&p4_font_bold_16,0);lv_obj_set_style_text_color(qh,lv_color_hex(p4Pal().muted),0);
+    p4Rich(answers,&p4GuideArenaMem,question,questionLen,340,&p4_font_bold_20,&p4_font_bold_20,p4Pal().accent,true);
+  }
   if(outcome||!s->choiceCount){
     lv_obj_t *b=p4Button(answers,"Finish",0,0,340,64,p4GuideFinish);p4Check(b,true);
   }else for(uint8_t c=0;c<s->choiceCount;c++){
@@ -289,26 +511,41 @@ static void p4GuideShowStep() {
   p4GuideRemember();
 }
 static void p4GuideReturn(lv_event_t *) { if(p4Swiping())return; if(p4GuideDepth)p4GuideShowStep();else p4GuideShowReview(); }
+// One span group per step: its blocks, then each answer and where it leads.
+static void p4GuideFullStep(lv_obj_t *col,const dtc_pack::Step &st,int width) {
+  char head[24];snprintf(head,sizeof(head),"Step %u",unsigned(st.number));
+  p4Section(col,head);
+  lv_obj_t *g=lv_spangroup_create(col);lv_obj_clear_flag(g,LV_OBJ_FLAG_CLICKABLE);
+  lv_obj_set_width(g,width);lv_obj_set_height(g,LV_SIZE_CONTENT);lv_spangroup_set_mode(g,LV_SPAN_MODE_BREAK);
+  lv_obj_set_style_text_font(g,&lv_font_montserrat_20,0);lv_obj_set_style_text_color(g,lv_color_hex(p4Pal().text),0);
+  lv_obj_set_style_text_line_space(g,6,0);
+  p4CompactBlocks(g,&p4GuideArenaMem,p4GuidePack.str(st.text));
+  const dtc_pack::Choice *ch=p4GuidePack.choices(st);
+  for(uint8_t c=0;c<st.choiceCount;c++){
+    const char *label=p4GuidePack.str(ch[c].label);
+    // A blank line before the first answer, then one answer per line.
+    p4Spans(g,&p4GuideArenaMem,label,strlen(label),&p4_font_bold_20,p4Pal().accent,true,c?"\n":"\n\n");
+    if(ch[c].unresolved){lv_span_set_text_static(lv_spangroup_new_span(g),"   " LV_SYMBOL_RIGHT "  Review required: no destination in the source");continue;}
+    if(ch[c].target){
+      char target[24];snprintf(target,sizeof(target),"   " LV_SYMBOL_RIGHT "  Step %u",unsigned(ch[c].target));
+      lv_style_set_text_color(&p4SpanCopy(g,&p4GuideArenaMem,target)->style,lv_color_hex(p4Pal().muted));
+      continue;
+    }
+    p4CompactBlocks(g,&p4GuideArenaMem,p4GuidePack.str(ch[c].text),"      ",true);
+  }
+  lv_spangroup_refr_mode(g);
+}
 static void p4GuideShowFull(lv_event_t *) {
   if(p4Swiping()||p4GuideProc<0)return;
   p4GuideReset();
   const dtc_pack::Procedure &p=p4GuidePack.procedure(uint16_t(p4GuideProc));
   p4GuideHeader("Full procedure");
-  lv_obj_t *col=p4Column(p4GuideArea,0,0,976,420);
-  p4Wrap(col,p4GuidePack.str(p4GuideVariant),&lv_font_montserrat_24,956,&p4StyleText,true);
+  lv_obj_t *col=p4Column(p4GuideArea,0,0,976,420,10);
+  p4Wrap(col,p4GuidePack.str(p4GuideVariant),&p4_font_bold_24,956,&p4StyleText,true);
   p4GuideProvenance(col,p,0,956);
-  if(*p4GuidePack.str(p.causes)){
-    p4Wrap(col,"Possible causes (from the manual)",&lv_font_montserrat_20,956,&p4StyleMuted);
-    p4Wrap(col,p4GuidePack.str(p.causes),&lv_font_montserrat_20,956,&p4StyleText,true);
-  }
+  p4GuideCauses(col,p,956);
   const dtc_pack::Step *steps=p4GuidePack.steps(p);
-  char head[24];
-  for(uint16_t i=0;i<p.stepCount;i++){
-    snprintf(head,sizeof(head),"Step %u",unsigned(steps[i].number));
-    p4Wrap(col,head,&lv_font_montserrat_20,956,&p4StyleMuted);
-    const char *t=p4GuidePack.str(steps[i].sourceText);
-    p4Wrap(col,*t?t:p4GuidePack.str(steps[i].text),&lv_font_montserrat_20,956,&p4StyleText,true);
-  }
+  for(uint16_t i=0;i<p.stepCount;i++)p4GuideFullStep(col,steps[i],956);
   p4GuideFooterButton(LV_SYMBOL_LEFT "  Return",0,200,p4GuideReturn);
 }
 
@@ -386,26 +623,49 @@ static void p4FaultsBuild(lv_obj_t *page) {
   p4FaultTitle=p4Text(panel,"",20,12,&lv_font_montserrat_28);
   p4FaultStatus=p4Text(panel,"",20,52,&lv_font_montserrat_14,&p4StyleMuted);
   lv_label_set_long_mode(p4FaultStatus,LV_LABEL_LONG_DOT);lv_obj_set_width(p4FaultStatus,568);
-  lv_obj_t *box=lv_obj_create(panel);lv_obj_remove_style_all(box);
-  lv_obj_set_pos(box,20,80);lv_obj_set_size(box,568,226);lv_obj_set_scroll_dir(box,LV_DIR_VER);
-  p4FaultBody=p4Wrap(box,"",&lv_font_montserrat_20,556);
+  p4FaultBody=p4Column(panel,20,80,568,226,8);
   p4FaultGuide=p4Button(panel,LV_SYMBOL_RIGHT "  Troubleshoot",20,314,250,56,p4FaultGuideClicked);
   p4FaultGuideNote=p4Wrap(panel,"",&lv_font_montserrat_14,302,&p4StyleMuted);lv_obj_set_pos(p4FaultGuideNote,286,318);
+}
+// Description in bold, then the reported failure as bullets and notes.
+static void p4FaultsBody(bool packReady,const char *desc,const char *detail) {
+  lv_obj_clean(p4FaultBody);lv_obj_scroll_to_y(p4FaultBody,0,LV_ANIM_OFF);
+  p4Wrap(p4FaultBody,desc,&p4_font_bold_20,552);
+  if(p4FaultResolved.subValid){
+    p4Section(p4FaultBody,"This failure",&p4_font_bold_16);
+    // fault_reference.h lines: "• meaning", "Note: text", or a plain sentence.
+    static char blocks[1300];fault_ref::Text b(blocks,sizeof(blocks));
+    for(const char *s=detail;*s;){
+      const char *end=strchr(s,'\n');const size_t n=end?size_t(end-s):strlen(s);
+      char one[400];const size_t k=n<sizeof(one)-1?n:sizeof(one)-1;memcpy(one,s,k);one[k]=0;
+      if(!strncmp(one,"\xE2\x80\xA2 ",4)){b.add("B");b.add(one+4);}
+      else if(!strncmp(one,"Note: ",6)){b.add("N");b.add(one+6);}
+      else if(k){b.add("P");b.add(one);}
+      if(k)b.add("\n");
+      s=end?end+1:s+n;
+    }
+    p4Blocks(p4FaultBody,nullptr,blocks,552);
+  }else if(packReady)p4Wrap(p4FaultBody,"The ECU did not report which failure this is, so every condition for the code is possible.",&lv_font_montserrat_20,552,&p4StyleMuted);
+  if(p4FaultResolved.conflict){
+    static const char conflict[]="The reference notes disagree with the definition; no procedure is matched.";
+    p4Rich(p4Callout(p4FaultBody,552,p4Pal().warn,LV_SYMBOL_WARNING "  CHECK THE REFERENCE"),nullptr,conflict,strlen(conflict),552-P4_CALLOUT_INSET,&lv_font_montserrat_20,&p4_font_bold_20,p4Pal().text);
+  }
 }
 static void p4FaultsShowDetail() {
   const uint8_t module=P4_FAULT_MODULES[p4FaultTab];
   const P4FaultModule &m=p4FaultView.module[p4FaultTab];
   const dtc_pack::Pack pack=dtcPackRead();
   p4FaultShownSel=p4FaultSel;
-  static char desc[400],detail[1200],body[1800],line[96];
+  static char desc[400],detail[1200],line[96];
   p4FaultResolved=fault_ref::Resolved{};p4FaultCode[0]=0;
   if(!m.count){
     p4SetText(p4FaultTitle,m.baseline?"No fault codes":"Not scanned yet");
     p4SetText(p4FaultStatus,"");
-    p4SetText(p4FaultBody,m.baseline?(module==0?"The engine reported no stored codes in its last scan. Scans repeat automatically.":
+    lv_obj_clean(p4FaultBody);
+    p4Wrap(p4FaultBody,m.baseline?(module==0?"The engine reported no stored codes in its last scan. Scans repeat automatically.":
       "The transmission reported no stored codes in its last scan. It is checked every few minutes on the second K-line."):
       (module==0?"Codes appear after the first engine scan, a few seconds after the scanner connects.":
-       "Codes appear after the first transmission scan, shortly after the engine starts."));
+       "Codes appear after the first transmission scan, shortly after the engine starts."),&lv_font_montserrat_20,552,&p4StyleMuted);
     p4Show(p4FaultGuide,false);p4SetText(p4FaultGuideNote,pack.ready()?"Procedures lists every procedure for this module.":"");
     return;
   }
@@ -419,12 +679,7 @@ static void p4FaultsShowDetail() {
   snprintf(line,sizeof(line),"%s  \xE2\x80\xA2  %s%s",status,sub,c.unread?"  \xE2\x80\xA2  NEW":"");
   p4SetText(p4FaultStatus,line);
   p4FaultResolved=fault_ref::resolve(pack,module,p4FaultCode,c.detail,desc,sizeof(desc),detail,sizeof(detail));
-  fault_ref::Text b(body,sizeof(body));
-  b.add(desc);
-  if(p4FaultResolved.subValid){b.add("\n\nThis failure:\n");b.add(detail);}
-  else if(pack.ready())b.add("\n\nThe ECU did not report which failure this is, so every condition for the code is possible.");
-  if(p4FaultResolved.conflict)b.add("\nThe reference notes disagree with the definition; no procedure is matched.");
-  p4SetText(p4FaultBody,body);
+  p4FaultsBody(pack.ready(),desc,detail);
   const fault_ref::Resolved &r=p4FaultResolved;
   p4Show(p4FaultGuide,true);p4Enable(p4FaultGuide,r.guideCount>0);
   char note[160];

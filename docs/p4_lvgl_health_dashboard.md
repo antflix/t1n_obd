@@ -218,7 +218,7 @@ The fault reference is one file, `/dtc/pack.bin` in internal flash, built by
 `scripts/build_dtc_pack.py` from the imported manual references (they are
 private and not in git). It holds every module's code descriptions (1,118
 records in 16 families) and all 254 procedures with their steps and answer
-routes, about 1.2 MB, and is read into PSRAM at boot. The touchscreen never
+routes, about 0.7 MB, and is read into PSRAM at boot. The touchscreen never
 parses JSON or touches storage for it. Install or replace it over Wi-Fi:
 
     python3 scripts/build_dtc_pack.py --source <reference folder> \
@@ -236,13 +236,41 @@ reviewed procedure selectors that match it are offered, otherwise every
 procedure for the code is offered with a note that the type was not reported.
 Procedures lists a module's whole library, and from there every module's.
 
-The walkthrough shows a review screen (conditions, possible causes, source
-pages), then one step at a time with its answers on the right. An answer with
-a target goes to that step, one without shows its result, an unresolved
-answer is disabled, Back undoes the last answer, and Full procedure shows the
-source text of every step. The place in each procedure is kept until restart.
-It does not open while moving and closes if the van starts moving. Strings are
-limited to ASCII plus ° and • for the dashboard fonts.
+The walkthrough shows a review screen (when the code sets, possible causes,
+source pages), then one step at a time with the question and its answers on
+the right. An answer with a target goes to that step, one without shows its
+result, an unresolved answer is disabled, Back undoes the last answer, and Full
+procedure lists every step with each answer and where it leads. The place in
+each procedure is kept until restart. It does not open while moving and closes
+if the van starts moving.
+
+### Text layout
+
+The manuals' extracted text keeps the printed page's line wraps and split
+words, prints warnings in capitals and runs notes, actions and the question
+together. `firmware/sdcard/dtc_text.js` rebuilds it: wrapped lines are joined
+(a line of 50+ characters without closing punctuation was wrapped by the page),
+a word split at a line end is rejoined unless it is a known compound
+(high-pressure, re-check), all-capital warnings, causes and names are re-cased
+with abbreviations kept (ECM, CKP, SKREEM; CAN only before bus words), and each
+piece is labelled: warning, caution, note, numbered action, question,
+after-the-repair check, go to, test complete, When monitored / Set condition.
+Measurements (5.0 ohms, 23,200 PSI) and names the manual prints in capitals
+inside a sentence (ROAD TEST VERIFICATION - VER-2) are bold. The words
+themselves are never changed; `tests/dtc_text.mjs <reference folder>` checks
+that over every procedure.
+
+The web viewer imports the module directly. The pack builder runs it through
+`scripts/dtc_text_cli.mjs` (node) and stores each text as blocks, one per line
+with a kind letter and \x02/\x03 around bold text (pack format version 2; the
+raw source text is no longer stored). The touchscreen draws them with
+LVGL span groups and Montserrat Bold 16/20/24 (`p4_font_bold_*.c`, from
+`scripts/build_bold_fonts.py`, SIL Open Font License): coloured callout cards,
+numbered badges with a hanging indent, bullets and underlined section titles.
+The full procedure is one span group per step and its span text lives in a
+96 KB PSRAM arena, so the longest procedure (17 steps) adds about 56 KB to the
+LVGL pool while open. Strings are limited to ASCII plus ° and • for the
+fonts. A version 1 pack is refused with "older format; rebuild and upload it".
 
 ## Storage
 

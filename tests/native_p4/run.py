@@ -21,7 +21,7 @@ def compile_c(p):
  if not o.exists() or o.stat().st_mtime<max(config,p.stat().st_mtime):subprocess.run(['gcc','-w','-O1',*common,'-c',str(p),'-o',str(o)],check=True)
 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:list(pool.map(compile_c,src.rglob('*.c')))
 # Generated dashboard digit fonts are firmware sources, not LVGL library files.
-for p in (root/'firmware/t1n_obd').glob('p4_font_dash_*.c'):
+for p in (root/'firmware/t1n_obd').glob('p4_font_*.c'):
  o=out/('firmware_'+p.stem+'.o')
  if not o.exists() or o.stat().st_mtime<max(config,p.stat().st_mtime):subprocess.run(['gcc','-w','-O1',*common,'-I'+str(args.lvgl),'-c',str(p),'-o',str(o)],check=True)
 subprocess.run(['g++','-w','-O1',*common,'-I'+str(args.lvgl),str(work/'p4-operator-native.cpp'),str(root/'firmware/t1n_obd/p4_lvgl_memory.cpp'),*map(str,out.glob('*.o')),'-lm','-o',str(work/'p4-operator-native')],check=True)

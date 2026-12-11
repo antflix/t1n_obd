@@ -24,6 +24,7 @@ static_assert(sizeof(Library)==12&&sizeof(Procedure)==32&&sizeof(Step)==28&&size
 
 enum : uint8_t { KindNone=0, Cr2Mask=1, EgsSymptom=2 };
 enum : uint8_t { GuideVerified=1, GuideReview=2 };
+static constexpr uint32_t Version=2;  // v2: text laid out as blocks (scripts/build_dtc_pack.py)
 static constexpr uint32_t MaxSteps=64, MaxChoices=16;
 
 inline uint32_t fnv1a(const uint8_t *p,size_t n) {
@@ -83,7 +84,7 @@ inline Pack open(const uint8_t *data,size_t size,const char **error=nullptr) {
   if(!data||size<sizeof(Header))return fail("pack too small");
   const Header &h=*(const Header *)data;
   if(memcmp(h.magic,"T1NDTCP1",8)!=0)return fail("not a fault-reference pack");
-  if(h.version!=1)return fail("unsupported pack version");
+  if(h.version!=Version)return fail(h.version<Version?"fault reference is an older format; rebuild and upload it":"unsupported pack version");
   if(h.size!=size)return fail("pack size differs");
   if(fnv1a(data+sizeof(Header),size-sizeof(Header))!=h.checksum)return fail("pack checksum differs");
   if(!detail::span(size,h.strings,h.stringsSize,1)||h.stringsSize==0||data[h.strings]!=0||data[h.strings+h.stringsSize-1]!=0)return fail("bad string table");

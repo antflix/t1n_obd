@@ -16,8 +16,9 @@ import build_dtc_pack  # noqa: E402
 
 
 def procedure(family, title, steps):
-    return {'schemaVersion': 3, 'family': family, 'title': title, 'aliases': [title], 'conditions': 'When monitored: ignition on.',
-            'entryStep': 1, 'possibleCauses': ['WIRING', 'SENSOR'], 'source': {'file': 'manual.pdf', 'pages': [4, 5]},
+    conditions = title + '\n\nWhen Monitored:  With the ignition\non.\n\nSet Condition:   Battery voltage is below 6.0 volts.'
+    return {'schemaVersion': 3, 'family': family, 'title': title, 'aliases': [title], 'conditions': conditions,
+            'entryStep': 1, 'possibleCauses': ['WIRING', 'STARTER RELAY', 'WIRING'], 'source': {'file': 'manual.pdf', 'pages': [4, 5]},
             'sourceId': family + '-proc-1', 'verified': False, 'steps': steps}
 
 
@@ -38,8 +39,14 @@ def write_fixture(folder):
         return name
 
     starter = save_proc(procedure('cr2', 'P1330-STARTER RELAY OPEN', [
-        step(1, 'Did this DTC set again? → check 5°C', [{'label': 'Yes', 'text': 'Go To 2', 'target': 2},
-                                                                {'label': 'No', 'text': 'Intermittent condition'}]),
+        # Text as the manuals extract it: page wraps, a split word, a warning in capitals.
+        step(1, 'Turn the ignition off.\nNOTE: Check connectors - Clean/repair as\nnecessary.\n'
+                'WARNING: DO NOT STAND IN A DIRECT LINE WITH THE FAN. DO NOT PUT YOUR HANDS\nNEAR THE PULLEYS.\n'
+                'Measure the resistance of the Starter Relay circuit between the ECM harness\nconnector and the relay. → check 5°C\n'
+                'Is the resistance below 5.0 ohms?',
+             [{'label': 'Yes', 'text': 'Go To  2', 'target': 2},
+              {'label': 'No', 'text': 'Replace the Starter Relay in accordance with the Service Infor-\nmation.\n'
+                                      'Perform ROAD TEST VERIFICATION - VER-2.'}]),
         step(2, 'Replace the relay.', [{'label': 'Unknown', 'text': 'Review', 'unresolved': True}], status='manual_review'),
     ]))
     short = save_proc(procedure('cr2', 'P1330-STARTER RELAY SHORT', [step(1, 'Repair the short.', [], kind='terminal_action')]))
@@ -88,7 +95,7 @@ int main(int,char **argv){
   assert(r.subValid&&r.matched&&r.subMatches==1&&strstr(detail,"Open circuit")&&!strstr(detail,"Short"));
   assert(r.guideCount==1);
   const Family &cr2=p.family(uint32_t(r.family));
-  assert(!strcmp(p.str(p.guides(cr2)[r.guides[0]].variant),"P1330-STARTER RELAY OPEN"));
+  assert(!strcmp(p.str(p.guides(cr2)[r.guides[0]].variant),"P1330 \xE2\x80\xA2 Starter Relay Open"));
   // Mask 12 matches all three records (each record's bits are set) and both procedures.
   r=fault_ref::resolve(p,0,"P1330",sub(DTC_CR2_MASK,12),desc,sizeof desc,detail,sizeof detail);
   assert(r.subMatches==3&&r.guideCount==2&&strstr(detail,"Both"));
@@ -112,11 +119,22 @@ int main(int,char **argv){
   // Non-standard codes, the library and a walk through the steps.
   int esp=p.familyIndex("esp");uint16_t n=0;assert(esp>=0&&findRecords(p,p.family(uint32_t(esp)),"5100",n)&&n==1);
   const Family &egs=p.family(uint32_t(p.familyIndex("egs")));
-  assert(egs.libraryCount==1&&!strcmp(p.str(p.library(egs)[0].aliases),"SOLENOID SHORT"));
+  assert(egs.libraryCount==1&&!strcmp(p.str(p.library(egs)[0].aliases),"Solenoid Short"));
   r=fault_ref::resolve(p,0,"P1330",sub(DTC_CR2_MASK,8),desc,sizeof desc,detail,sizeof detail);
   const Procedure &pr=p.procedure(p.guides(cr2)[r.guides[0]].procedure);
   const Step *s1=p.step(pr,pr.entryStep);assert(s1&&s1->choiceCount==2);
-  assert(strstr(p.str(s1->text),"->")&&strstr(p.str(s1->text),"\xC2\xB0"));  // arrow made ASCII, degree kept
+  // Laid-out text (v2): sentences rejoined, the warning re-cased, emphasis marked.
+  assert(!strcmp(p.str(s1->text),
+    "ATurn the ignition off.\n"
+    "NCheck connectors - Clean/repair as necessary.\n"
+    "WDo not stand in a direct line with the fan. Do not put your hands near the pulleys.\n"
+    "AMeasure the resistance of the Starter Relay circuit between the ECM harness connector and the relay. -> check \x02" "5\xC2\xB0" "C\x03\n"
+    "QIs the resistance below 5.0 ohms?"));
+  assert(!strcmp(p.str(p.choices(*s1)[1].text),
+    "AReplace the Starter Relay in accordance with the Service Information.\nVPerform \x02ROAD TEST VERIFICATION - VER-2\x03."));
+  assert(!strcmp(p.str(pr.conditions),"LWhen monitored\x1fWith the ignition on.\nLSet condition\x1f" "Battery voltage is below \x02" "6.0 volts\x03."));
+  assert(!strcmp(p.str(pr.causes),"BWiring\nBStarter relay"));
+  assert(!strcmp(p.str(pr.title),"P1330 \xE2\x80\xA2 Starter Relay Open")&&s1->sourceText==0);
   assert(p.choices(*s1)[0].target==2&&p.choices(*s1)[1].target==0);
   const Step *s2=p.step(pr,2);assert(s2&&s2->status==1&&p.choices(*s2)[0].unresolved);
   // Labels.
