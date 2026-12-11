@@ -141,9 +141,20 @@ void engineLivePollTick(){if(!livePolling||!diagnosticSession||busy)return;if((i
 
 String dtcCodeString(uint16_t raw){const char kinds[4]={'P','C','B','U'};char out[7];char kind=kinds[(raw>>14)&3];uint8_t d1=(raw>>12)&3;uint16_t rest=raw&0x0FFF;sprintf(out,"%c%1X%03X",kind,d1,rest);return String(out);}
 String dtcStatusText(uint8_t s){uint8_t storage=(s>>5)&3;String st;if(storage==0)st="not detected";else if(storage==1)st="stored / not currently present";else if(storage==2)st="pending/implementation-specific";else st="active/stored";st+=(s&0x10)?", test incomplete":", test complete";if(s&0x80)st+=", warning requested";return st;}
-String egsEnvActualGear(uint8_t x){switch(x&0x0F){case 0:return"N";case 1:return"1";case 2:return"2";case 3:return"3";case 4:return"4";case 5:return"5";case 11:return"R";case 12:return"R2";case 13:return"P";case 14:return"Free";case 15:return"Implausible";default:return"Raw "+String(x&0x0F);}}
-String egsEnvTargetGear(uint8_t x){switch(x&0xF0){case 0x00:return"N";case 0x10:return"1";case 0x20:return"2";case 0x30:return"3";case 0x40:return"4";case 0x50:return"5";case 0xB0:return"R";case 0xC0:return"R2";case 0xD0:return"P";case 0xE0:return"Shift abort";case 0xF0:return"Implausible";default:return"Raw 0x"+hex2(x&0xF0);}}
-String egsEnvSelector(uint8_t x){switch(x){case 0:return"N/A";case 1:return"1";case 2:return"2";case 3:return"3";case 4:return"4";case 5:return"D";case 6:return"N";case 7:return"R";case 8:return"P";case 9:return"+";case 10:return"-";case 11:return"N-D";case 12:return"R-N";case 13:return"P-R";case 15:return"Implausible";default:return"Raw "+String(x);}}
+String egsEnvActualGear(uint8_t x){
+  const uint8_t gear=x&0x0f;
+  const char *label=egs_snapshot::gearLabel(gear,false);
+  return label?String(label):"Raw "+String(gear);
+}
+String egsEnvTargetGear(uint8_t x){
+  const uint8_t gear=x>>4;
+  const char *label=egs_snapshot::gearLabel(gear,true);
+  return label?String(label):"Raw 0x"+hex2(x&0xf0);
+}
+String egsEnvSelector(uint8_t x){
+  const char *label=egs_snapshot::selectorLabel(x);
+  return label?String(label):"Raw "+String(x);
+}
 String decodeEgsEnvironment(uint16_t code,const uint8_t*p,size_t pn){
   using namespace egs_snapshot;
   const Snapshot snapshot=decodeLegacyResponse(code,p,pn);

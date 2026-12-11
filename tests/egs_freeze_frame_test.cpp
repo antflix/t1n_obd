@@ -12,6 +12,23 @@ int main(){
   assert(s.first.outputRpm==0&&s.first.turbineRpm==0&&s.first.defined==31);
   assert(s.first.actualGear==13&&s.first.targetGear==13&&s.first.selector==8);
   assert(s.last.batteryDecivolts==80&&s.last.temperatureC==-50);
+  assert(std::strcmp(gearLabel(s.first.actualGear,false),"P")==0);
+  assert(std::strcmp(gearLabel(s.first.targetGear,true),"P")==0);
+  assert(std::strcmp(selectorLabel(s.first.selector),"P")==0);
+  const char *const expected[]={ "N","1","2","3","4","5",nullptr,
+    nullptr,nullptr,nullptr,nullptr,"R","R2","P","Free","Implausible" };
+  const char *const selectors[]={ "N/A","1","2","3","4","D","N","R",
+    "P","+","-","N-D","R-N","P-R","-","Implausible" };
+  for(uint8_t code=0;code<16;code++){
+    const char *actual=gearLabel(code,false),*target=gearLabel(code,true);
+    if(expected[code]){
+      assert(actual&&std::strcmp(actual,expected[code])==0);
+      assert(target&&std::strcmp(target,code==14?"Shift abort":expected[code])==0);
+    }else assert(!actual&&!target);
+    assert(std::strcmp(selectorLabel(code),selectors[code])==0);
+  }
+  assert(!selectorLabel(0xff)&&!gearLabel(0xff,false));
+
   uint8_t modified[51]{};
   std::memcpy(modified,egs,50);
   modified[49]=0;s=decode(true,0x2600,modified,50);

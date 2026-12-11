@@ -16,6 +16,27 @@ struct Snapshot {
   History history=History::Unknown;
   Frame first{}, last{};
 };
+// EGS environment presentations keep actual and target gear distinct:
+// code 14 means freewheeling for actual gear, but shift abort for target.
+inline const char* gearLabel(uint8_t raw, bool target){
+  switch(raw){
+    case 0:return "N"; case 1:return "1"; case 2:return "2";
+    case 3:return "3"; case 4:return "4"; case 5:return "5";
+    case 11:return "R"; case 12:return "R2"; case 13:return "P";
+    case 14:return target?"Shift abort":"Free";
+    case 15:return "Implausible"; default:return nullptr;
+  }
+}
+inline const char* selectorLabel(uint8_t raw){
+  switch(raw){
+    case 0:return "N/A"; case 1:return "1"; case 2:return "2";
+    case 3:return "3"; case 4:return "4"; case 5:return "D";
+    case 6:return "N"; case 7:return "R"; case 8:return "P";
+    case 9:return "+"; case 10:return "-"; case 11:return "N-D";
+    case 12:return "R-N"; case 13:return "P-R"; case 14:return "-";
+    case 15:return "Implausible"; default:return nullptr;
+  }
+}
 inline uint16_t word(const uint8_t* p){return uint16_t(uint16_t(p[0])<<8)|p[1];}
 // Input starts at the recorded odometer, two bytes after time since reset.
 // Expose neither reset-relative time as the fault time nor extra opaque bytes.
