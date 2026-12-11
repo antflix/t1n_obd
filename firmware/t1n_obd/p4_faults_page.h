@@ -11,11 +11,16 @@
 // answer; a choice without a target shows its result; unresolved choices are
 // disabled. Nothing here sends anything to a module.
 #include "fault_reference.h"
+#include "egs_freeze_frame.h"
 #include <esp_heap_caps.h>
 
 struct P4FaultCode { uint16_t raw; uint8_t status; bool unread; DtcSubFault detail; };
 struct P4FaultModule { bool baseline; uint8_t count; uint32_t scannedAgoMs; P4FaultCode codes[32]; };
-struct P4FaultsSnapshot { P4FaultModule module[2]; uint32_t revision; };
+struct P4FaultsSnapshot {
+  P4FaultModule module[2];
+  uint32_t revision;
+  egs_snapshot::Snapshot transmissionFrames[32];
+};
 static P4FaultsSnapshot p4FaultsShared{};
 static P4FaultsSnapshot p4ReadFaults() {
   portENTER_CRITICAL(&p4SnapshotLock);const P4FaultsSnapshot s=p4FaultsShared;portEXIT_CRITICAL(&p4SnapshotLock);
@@ -573,6 +578,39 @@ static void p4GuideRefresh() {
 
 // ---------------------------------------------------------------------------
 // Faults page.
+static void p4FreezeFrameRow(const char *title,const egs_snapshot::Frame &f){
+  using namespace egs_snapshot;
+  p4Section(p4FaultBody,title,&p4_font_bold_16);
+  char temp[24]="Not available",volts[24]="Not available",odo[24]="Not available";
+  char out[24]="Not available",turbine[24]="Not available",line[116];
+  if(f.defined&Temperature)snprintf(temp,sizeof(temp),"%.0f °F",f.temperatureC*1.8+32.0);
+  if(f.defined&Voltage)snprintf(volts,sizeof(volts),"%.1f V",f.batteryDecivolts/10.0);
+  if(f.defined&Distance)snprintf(odo,sizeof(odo),"%.0f mi",f.odometerKm*0.621371);
+  if(f.defined&OutputSpeed)snprintf(out,sizeof(out),"%u rpm",unsigned(f.outputRpm));
+  if(f.defined&TurbineSpeed)snprintf(turbine,sizeof(turbine),"%u rpm",unsigned(f.turbineRpm));
+  const char *a=gearLabel(f.actualGear,false),*t=gearLabel(f.targetGear,true),*sel=selectorLabel(f.selector);
+  snprintf(line,sizeof(line),"Transmission temp: %s    Battery: %s",temp,volts);
+  p4Wrap(p4FaultBody,line,&lv_font_montserrat_20,552);
+  snprintf(line,sizeof(line),"Gear: %s actual / %s target    Shifter: %s",a?a:"Unknown",t?t:"Unknown",sel?sel:"Unknown");
+  p4Wrap(p4FaultBody,line,&lv_font_montserrat_20,552);
+  snprintf(line,sizeof(line),"Output: %s    Turbine: %s",out,turbine);
+  p4Wrap(p4FaultBody,line,&lv_font_montserrat_20,552);
+  snprintf(line,sizeof(line),"Recorded mileage: %s",odo);
+  p4Wrap(p4FaultBody,line,&lv_font_montserrat_20,552);
+}
+static void p4FreezeFrameShow(const egs_snapshot::Snapshot &f){
+  using namespace egs_snapshot;
+  if(f.state!=State::Available){
+    if(f.state==State::ReadFailed)p4Wrap(p4FaultBody,"Freeze frame could not be read in this scan.",&lv_font_montserrat_14,552,&p4StyleMuted);
+    return;
+  }
+  p4Section(p4FaultBody,"Freeze frame",&p4_font_bold_20);
+  p4Wrap(p4FaultBody,"Readings saved when this fault occurred, not live data.",&lv_font_montserrat_14,552,&p4StyleMuted);
+  p4FreezeFrameRow("First occurrence",f.first);
+  if(f.history==History::FirstAndLast)p4FreezeFrameRow("Last occurrence",f.last);
+  else if(f.history==History::Unknown)
+    p4Wrap(p4FaultBody,"Last occurrence not available.",&lv_font_montserrat_14,552,&p4StyleMuted);
+}
 static void p4FaultsShowDetail();
 static void p4FaultItemClicked(lv_event_t *e) {
   if(p4Swiping())return;
@@ -680,6 +718,7 @@ static void p4FaultsShowDetail() {
   p4SetText(p4FaultStatus,line);
   p4FaultResolved=fault_ref::resolve(pack,module,p4FaultCode,c.detail,desc,sizeof(desc),detail,sizeof(detail));
   p4FaultsBody(pack.ready(),desc,detail);
+  if(module==2)p4FreezeFrameShow(p4FaultView.transmissionFrames[p4FaultSel]);
   const fault_ref::Resolved &r=p4FaultResolved;
   p4Show(p4FaultGuide,true);p4Enable(p4FaultGuide,r.guideCount>0);
   char note[160];

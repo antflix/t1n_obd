@@ -419,9 +419,11 @@ static void p4PublishReadings() {
     out.baseline=mm.dtcBaseline;out.count=mm.dtcCount>32?32:mm.dtcCount;
     out.scannedAgoMs=mm.lastDtcUptimeMs?now-mm.lastDtcUptimeMs:0;
     mix(out.baseline);mix(out.count);
+    if(i==1)mix(mm.acceptedDtcScan);
     for(uint8_t k=0;k<out.count;k++){
       P4FaultCode &c=out.codes[k];c.raw=mm.codes[k];c.status=mm.statuses[k];c.detail=mm.details[k];
       c.unread=faultInbox.find(P4_FAULT_MODULES[i],c.raw)!=0;
+      if(i==1)readEgsPublishedFrame(mm.acceptedDtcScan,c.raw,faults.transmissionFrames[k]);
       mix(c.raw|uint32_t(c.status)<<16|uint32_t(c.unread)<<24);mix(c.detail.kind|c.detail.value<<8|c.detail.state<<16|uint32_t(c.detail.nrc)<<24);
     }
   }

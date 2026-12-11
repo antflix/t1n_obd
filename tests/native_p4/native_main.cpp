@@ -897,6 +897,11 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   f.module[0].codes[1]={0x2200,0x20,false,{0,0,DTC_DETAIL_FAILED,0x12}};
   f.module[1].baseline=true;f.module[1].count=1;
   f.module[1].codes[0]={0x2315,0x00,false,{DTC_EGS_SYMPTOM,35,DTC_DETAIL_OK,0}};
+  auto &freeze=f.transmissionFrames[0];freeze.state=egs_snapshot::State::Available;
+  freeze.history=egs_snapshot::History::FirstAndLast;
+  freeze.first={400000,134,0,600,40,13,13,8,uint8_t(egs_snapshot::Distance|egs_snapshot::Voltage|
+    egs_snapshot::Temperature|egs_snapshot::OutputSpeed|egs_snapshot::TurbineSpeed)};
+  freeze.last=freeze.first;freeze.last.defined=egs_snapshot::OutputSpeed;
   f.revision=1;p4FaultsShared=f;
   lv_event_send(p4Nav[P4_FAULTS],LV_EVENT_CLICKED,nullptr);
   assert(p4Page==P4_FAULTS&&!hidden(p4Pages[P4_FAULTS]));
@@ -913,7 +918,18 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   // Transmission tab: EGS symptom by value.
   lv_event_send(p4FaultTabs[1],LV_EVENT_CLICKED,nullptr);
   assert(strstr(text(p4FaultTitle),"P2315")&&strstr(treeText(p4FaultBody),"Signal offline")&&strstr(text(p4FaultStatus),"Symptom 35"));
+  assert(strstr(treeText(p4FaultBody),"Freeze frame")&&strstr(treeText(p4FaultBody),"104 °F"));
+  assert(strstr(treeText(p4FaultBody),"13.4 V")&&strstr(treeText(p4FaultBody),"0 rpm"));
+  assert(strstr(treeText(p4FaultBody),"P actual / P target"));
+  assert(strstr(treeText(p4FaultBody),"Last occurrence")&&strstr(treeText(p4FaultBody),"Not available"));
   render("/tmp/p4-test-faults-trans.ppm");
+  lv_obj_scroll_to_y(p4FaultBody,lv_obj_get_scroll_bottom(p4FaultBody),LV_ANIM_OFF);
+  render("/tmp/p4-test-faults-trans-freeze.ppm");
+  freeze.history=egs_snapshot::History::FirstOnly;freeze.first.temperatureC=45;f.revision++;p4FaultsShared=f;
+  p4FaultsRefresh();assert(!strstr(treeText(p4FaultBody),"Last occurrence")&&strstr(treeText(p4FaultBody),"113 °F"));
+  freeze.state=egs_snapshot::State::ReadFailed;f.revision++;p4FaultsShared=f;
+  p4FaultsRefresh();assert(!strstr(treeText(p4FaultBody),"113 °F")&&strstr(treeText(p4FaultBody),"could not be read"));
+
   // Walkthrough: review, a step, an answer with a target, back, a result, full text, close.
   lv_event_send(p4FaultTabs[0],LV_EVENT_CLICKED,nullptr);
   lv_mem_monitor_t guideMem;lv_mem_monitor(&guideMem);const size_t guideFree=guideMem.free_size;
