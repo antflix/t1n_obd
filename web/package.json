@@ -1,0 +1,19 @@
+{
+  "name": "antlink-web",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "AntLink scanner web app (served by the scanner at /)",
+  "scripts": {
+    "build": "node build.mjs",
+    "dev": "node dev-server.mjs"
+  },
+  "dependencies": {
+    "echarts": "6.1.0",
+    "preact": "10.29.8"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12",
+    "playwright": "1.56.1"
+  }
+}

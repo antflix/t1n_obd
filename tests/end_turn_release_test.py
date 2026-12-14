@@ -188,33 +188,38 @@ class ReleaseTests(unittest.TestCase):
 
     def test_web_dependencies_cleaned_on_success_and_both_failures(self):
         for fail in (None, "npm", "node"):
-            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as d:
-                source = Path(d).resolve() / "source"
-                project = source / "design/pi-health-preview"
-                project.mkdir(parents=True)
-                deps = project / "node_modules"
-                cache = Path(d) / "outside"
-                cache.write_text("keep")
-                asset = project / "generated.js"
-                def run(*args, **kwargs):
-                    self.assertEqual(kwargs["cwd"], source)
-                    if args[0] == "npm":
-                        deps.mkdir()
-                        (deps / "external").symlink_to(cache)
-                    else:
-                        self.assertTrue(deps.is_dir())
-                        asset.write_text("bundle")
-                    if args[0] == fail:
-                        raise subprocess.CalledProcessError(1,args)
-                with patch.object(release,"run",side_effect=run):
-                    if fail:
-                        with self.assertRaises(subprocess.CalledProcessError):
+            for failing in ("design/pi-health-preview", "web"):
+                with self.subTest(fail=fail, project=failing), tempfile.TemporaryDirectory() as d:
+                    source = Path(d).resolve() / "source"
+                    projects = [source / "design/pi-health-preview", source / "web"]
+                    for project in projects:
+                        project.mkdir(parents=True)
+                    cache = Path(d) / "outside"
+                    cache.write_text("keep")
+                    built = []
+                    def run(*args, **kwargs):
+                        self.assertEqual(kwargs["cwd"], source)
+                        if args[0] == "npm":
+                            project = source / args[args.index("--prefix") + 1]
+                            (project / "node_modules").mkdir()
+                            (project / "node_modules" / "external").symlink_to(cache)
+                        else:
+                            project = source / Path(args[1]).parts[0] if args[1].startswith("web/") else source / "design/pi-health-preview"
+                            self.assertTrue((project / "node_modules").is_dir())
+                            (project / "generated.js").write_text("bundle")
+                            built.append(project)
+                        if args[0] == fail and project == source / failing:
+                            raise subprocess.CalledProcessError(1,args)
+                    with patch.object(release,"run",side_effect=run):
+                        if fail:
+                            with self.assertRaises(subprocess.CalledProcessError):
+                                release.build_web(source)
+                        else:
                             release.build_web(source)
-                    else:
-                        release.build_web(source)
-                        self.assertEqual(asset.read_text(),"bundle")
-                self.assertFalse(deps.exists())
-                self.assertEqual(cache.read_text(),"keep")
+                            self.assertEqual(built, projects)
+                    for project in projects:
+                        self.assertFalse((project / "node_modules").exists())
+                    self.assertEqual(cache.read_text(),"keep")
 
     def test_web_does_not_delete_preexisting_or_follow_linked_dependencies(self):
         with tempfile.TemporaryDirectory() as d:

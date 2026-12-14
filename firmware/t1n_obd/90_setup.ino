@@ -288,7 +288,9 @@ web.on("/wifi/save",HTTP_POST,[]{
   web.sendHeader("Location","/wifi",true);web.send(303,"text/plain","Saved; reconnecting");
   wifiUseSaved(ssid,password,"Web UI saved settings");
 });
-web.on("/",HTTP_GET,[]{
+// The previous web page stays available at /classic (and is "/" on boards
+// without the embedded AntLink app).
+auto classicPage=[]{
   if(sdServePage("/www/index.html"))return;
   web.sendHeader("Cache-Control","no-store");
 #ifdef T1N_USE_GZIP_PAGE
@@ -297,7 +299,14 @@ web.on("/",HTTP_GET,[]{
 #else
   web.send(200,"text/html; charset=utf-8",scannerPage());
 #endif
-});
+};
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+web.on("/",HTTP_GET,webAppServeIndex);
+#else
+web.on("/",HTTP_GET,classicPage);
+#endif
+web.on("/classic",HTTP_GET,classicPage);
+webAppRoutes();
 web.on("/advanced",HTTP_GET,[]{if(sdServePage("/www/advanced.html"))return;web.sendHeader("Cache-Control","no-store");
 #ifdef T1N_USE_GZIP_PAGE
   web.sendHeader("Content-Encoding","gzip");
@@ -401,7 +410,7 @@ web.handleClient();
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
 sessionCsvTick();
 #endif
-driveSendTick();driveLogTick();
+driveSendTick();webAppSendTick();driveLogTick();
 #ifdef T1N_ABS_OFF_QUALIFICATION
 if(absQualificationOwnsUart()){
  absQualificationTick();if(!absQualificationHolding()){criticalAlertsTick();historyQueryTick();}

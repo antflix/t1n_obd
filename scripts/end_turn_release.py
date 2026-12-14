@@ -17,8 +17,8 @@ SCANNER = "http://192.168.8.233"
 # These public routes are served from flash, even when the dashboard is on SD.
 FLASH_TEST_ASSETS = ("www/operator-tests.json", "www/operator-tests.js", "www/operator-tests.css")
 ORIGIN = "https://github.com/antflix/t1n_obd.git"
-SAFE_DIRS = ("firmware/t1n_obd/", "firmware/sdcard/", "scripts/", "tests/", "design/", "data/", ".codex/")
-SAFE_EXT = {".c", ".cpp", ".h", ".hpp", ".ino", ".py", ".js", ".cjs", ".mjs", ".json", ".css", ".html", ".toml"}
+SAFE_DIRS = ("firmware/t1n_obd/", "firmware/sdcard/", "scripts/", "tests/", "design/", "data/", ".codex/", "web/")
+SAFE_EXT = {".c", ".cpp", ".h", ".hpp", ".ino", ".py", ".js", ".cjs", ".mjs", ".jsx", ".json", ".css", ".html", ".toml", ".webmanifest"}
 
 
 def run(*cmd, capture=False, **kwargs):
@@ -139,22 +139,25 @@ def validate_bundle(app, bundle):
 def build_web(source):
     # Each immutable release holds its own extracted build tree. Only clean
     # dependencies created by this build, never the checkout or project cache.
-    project = source / "design/pi-health-preview"
-    if project.resolve() != project.absolute():
-        raise RuntimeError("Unexpected symlink in release Web build path.")
-    dependencies = project / "node_modules"
-    if dependencies.is_symlink():
-        raise RuntimeError("Unexpected symlink for release Web dependencies.")
-    created_here = not dependencies.exists()
-    try:
-        run("npm", "ci", "--include=dev", "--prefix", "design/pi-health-preview", cwd=source, timeout=240)
-        run("node", "design/pi-health-preview/build-live.mjs", cwd=source, timeout=120)
-    finally:
-        if created_here and dependencies.is_dir() and dependencies.resolve() == dependencies.absolute():
-            try:
-                shutil.rmtree(dependencies)
-            except OSError as exc:
-                print(f"Could not clean temporary Web dependencies: {exc}", file=sys.stderr)
+    # design/pi-health-preview builds the shared chart runtime; web/ builds the
+    # embedded AntLink app (firmware/t1n_obd/webapp_generated.h).
+    for folder, script in (("design/pi-health-preview", "design/pi-health-preview/build-live.mjs"), ("web", "web/build.mjs")):
+        project = source / folder
+        if project.resolve() != project.absolute():
+            raise RuntimeError("Unexpected symlink in release Web build path.")
+        dependencies = project / "node_modules"
+        if dependencies.is_symlink():
+            raise RuntimeError("Unexpected symlink for release Web dependencies.")
+        created_here = not dependencies.exists()
+        try:
+            run("npm", "ci", "--include=dev", "--prefix", folder, cwd=source, timeout=240)
+            run("node", script, cwd=source, timeout=180)
+        finally:
+            if created_here and dependencies.is_dir() and dependencies.resolve() == dependencies.absolute():
+                try:
+                    shutil.rmtree(dependencies)
+                except OSError as exc:
+                    print(f"Could not clean temporary Web dependencies: {exc}", file=sys.stderr)
 
 
 def build(commit, out):
