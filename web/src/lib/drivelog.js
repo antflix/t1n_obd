@@ -51,13 +51,17 @@ export function parseDriveLog(text, name = '') {
     const t = Number(f[0]);
     if (!Number.isFinite(t)) continue;
     if (t > duration) duration = t;
-    const source = f[1], key = f[2], value = f[3].trim(), unit = (f[4] || '').trim();
+    const source = f[1], key = f[2], value = f[3].trim();
+    let unit = (f[4] || '').trim();
     if (source === 'event') { events.push({t, text: f[3].trim()}); continue; }
     const id = source + '.' + key;
+    // Older firmware logged air mass in g/s from one ECU group and kg/h from another.
+    let text = value;
+    if (id === 'ECU.maf' && unit === 'g/s') { text = value === '' ? '' : (Number(value) * 3.6).toFixed(1); unit = 'kg/h'; }
     let ch = raw.get(id);
     if (!ch) { ch = {id, source, key, unit, t: [], s: []}; raw.set(id, ch); }
     if (unit && !ch.unit) ch.unit = unit;
-    ch.t.push(t); ch.s.push(value);
+    ch.t.push(t); ch.s.push(text);
   }
   const channels = new Map();
   for (const ch of raw.values()) channels.set(ch.id, finish(ch));
@@ -143,7 +147,21 @@ function derive(channels, id, key, label, unit, a, b, fn) {
   channels.set(id, ch);
 }
 
+// Air-mass target as flow (kg/h), for logs recorded before the scanner logged it:
+// mg per cylinder stroke x five cylinders, each drawing every second revolution.
+export const airTargetKgh = (mgPerStroke, rpm) => mgPerStroke * rpm * 2.5 * 60 / 1e6;
+function deriveAirTarget(channels) {
+  const M = channels.get('ECU.airMassTarget'), R = channels.get('ECU.rpm');
+  if (channels.has('ECU.mafTarget') || !M || !R || M.kind !== 'numeric' || R.kind !== 'numeric') return;
+  const t = M.t;
+  const v = Float64Array.from(t, (x, i) => { const rpm = valueAt(R, x); return rpm > 400 ? airTargetKgh(M.v[i], rpm) : NaN; });
+  const ch = {id: 'ECU.mafTarget', source: 'ECU', key: 'mafTarget', unit: 'kg/h', label: humanize('mafTarget'), kind: 'numeric', t, v, count: t.length, derived: true};
+  ch.stats = stats(ch);
+  channels.set(ch.id, ch);
+}
+
 function addDerived(channels) {
+  deriveAirTarget(channels);
   derive(channels, 'calc.boostError', 'boostError', 'Boost error (actual − target)', 'hPa', 'ECU.boost', 'ECU.boostTarget', (a, b) => a - b);
   derive(channels, 'calc.railError', 'railError', 'Rail pressure error (actual − target)', 'bar', 'ECU.rail', 'ECU.railTarget', (a, b) => a - b);
   derive(channels, 'calc.slipError', 'slipError', 'Converter slip error (actual − target)', 'rpm', 'TCM.converterSlip', 'TCM.converterTargetSlip', (a, b) => a - b);
@@ -154,7 +172,7 @@ function addDerived(channels) {
 export const PRESETS = [
   {id: 'overview', label: 'Drive overview', icon: 'gauge', channels: ['ECU.speed', 'ECU.rpm', 'ECU.pedal1', 'ECU.load', 'TCM.gear']},
   {id: 'temps', label: 'Temperatures', icon: 'thermo', channels: ['ECU.coolant', 'ECU.oilTemp', 'TCM.temp', 'ECU.intake', 'ECU.fuelTemp']},
-  {id: 'boost', label: 'Boost & air', icon: 'wind', channels: ['ECU.boost', 'ECU.boostTarget', 'calc.boostError', 'ECU.maf', 'ECU.rpm']},
+  {id: 'boost', label: 'Boost & air', icon: 'wind', channels: ['ECU.boost', 'ECU.boostTarget', 'calc.boostError', 'ECU.maf', 'ECU.mafTarget', 'ECU.rpm']},
   {id: 'fuel', label: 'Fuel system', icon: 'fuel', channels: ['ECU.rail', 'ECU.railTarget', 'calc.railError', 'ECU.lowFuel', 'ECU.fuelQty', 'ECU.fuelRate']},
   {id: 'shifts', label: 'Shift quality', icon: 'gear', channels: ['TCM.gear', 'TCM.targetGear', 'TCM.turbineRpm', 'TCM.outputRpm', 'TCM.converterSlip', 'TCM.converterTargetSlip']},
   {id: 'solenoids', label: 'Solenoids & TCC', icon: 'chip', channels: ['TCM.sol1245Feedback', 'TCM.sol23Feedback', 'TCM.sol34Feedback', 'TCM.tccActive', 'TCM.upshift', 'TCM.downshift', 'TCM.tccDuty']},

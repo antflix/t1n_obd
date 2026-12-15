@@ -1,0 +1,13 @@
+{"cases": [
+ {"name": "straight and even", "speed": [400, 401, 400, 399], "min": 100, "overall": "ok", "levels": ["ok","ok","ok","ok"], "turning": false},
+ {"name": "parked", "speed": [0, 0, 0, 0], "min": 100, "overall": "unknown", "moving": false},
+ {"name": "crawling below the judging speed", "speed": [60, 90, 60, 60], "min": 100, "overall": "unknown", "moving": false},
+ {"name": "left turn: right side faster on both axles", "speed": [380, 410, 381, 409], "min": 100, "overall": "ok", "levels": ["ok","ok","ok","ok"], "turning": true},
+ {"name": "drive slip: both rears faster", "speed": [400, 400, 430, 431], "min": 100, "overall": "ok", "levels": ["ok","ok","ok","ok"]},
+ {"name": "one front tyre 3% larger reads slower", "speed": [388, 400, 400, 400], "min": 100, "overall": "watch", "levels": ["watch","ok","ok","ok"], "worst": 0},
+ {"name": "rear right 6% fast", "speed": [400, 400, 400, 424], "min": 100, "overall": "off", "levels": ["ok","ok","ok","off"], "worst": 3},
+ {"name": "dead sensor", "speed": [400, 0, 400, 400], "min": 100, "overall": "off", "levels": ["ok","off","ok","ok"], "worst": 1, "dead": [false,true,false,false]},
+ {"name": "turning with a fast wheel", "speed": [380, 410, 381, 440], "min": 100, "overall": "off", "levels": ["ok","ok","ok","off"], "worst": 3, "turning": true},
+ {"name": "ABS km/h", "speed": [52.0, 52.2, 51.9, 54.9], "min": 15, "overall": "off", "levels": ["ok","ok","ok","off"], "worst": 3},
+ {"name": "invalid reading", "speed": [400, -1, 400, 400], "min": 100, "overall": "unknown"}
+]}

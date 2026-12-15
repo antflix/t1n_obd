@@ -8,6 +8,7 @@ import {parseIndex} from '../lib/drivelog.js';
 import {usePack} from '../lib/usepack.js';
 import {enrichFault, MODULE_NAMES, MODULE_DETAIL} from '../lib/faults.js';
 import {go} from '../lib/router.js';
+import {WheelsCard, StartupCheckCard} from '../charts/van.jsx';
 
 const GAUGES = [
   {id: 'rpm', label: 'Engine speed', unit: 'rpm', min: 0, max: 4500, zones: [{from: 3800, to: 4500, tone: 'bad'}]},
@@ -192,12 +193,12 @@ export function Dashboard() {
     <div class="stack">
       <div class="hero">
         <VehicleCard />
-        <div class="stack"><FaultsCard /></div>
+        <div class="stack"><FaultsCard /><StartupCheckCard /></div>
       </div>
       <div class="grid grid-3">
+        <WheelsCard compact />
         <DrivesCard />
-        <WarningsCard />
-        <QuickActions />
+        <div class="stack"><WarningsCard /><QuickActions /></div>
       </div>
       <ModulesCard />
     </div>

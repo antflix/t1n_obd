@@ -8,6 +8,7 @@ import {pref, setPref} from '../lib/idb.js';
 import {MODULE_NAMES} from '../lib/faults.js';
 import {pairsFor, pairStatus, alignPair, PAIRS} from '../lib/pairs.js';
 import {PairChart, PairHistory} from '../charts/pairchart.jsx';
+import {WheelsCard} from '../charts/van.jsx';
 
 const CATEGORY_ORDER = ['Engine & driving', 'Temperatures', 'Air & boost', 'Fuel & injection', 'Transmission', 'Wheels & brakes', 'Electrical', 'Climate', 'Controls & status', 'Other readings', 'Raw readings'];
 
@@ -247,6 +248,7 @@ export function Live({module: moduleParam}) {
             samples={samples} sampleModule={live ? sensors.data.module : module} onHistory={setPairOpen} />)}</div>
         </Card>
       )}
+      {module <= 2 && <WheelsCard />}
       {(live ? false : saved.loading) ? <Spinner label="Loading saved values…" /> :
         !items.length ? <Empty icon="live" title={live ? 'No readings yet' : 'No saved values for this module'}>{live ? 'Readings appear once the module answers.' : saved.error || 'Values are saved while the scanner is connected to this module.'}</Empty> :
           ordered.map(([cat, list]) => (

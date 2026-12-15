@@ -124,6 +124,8 @@ render("/tmp/p4-test-drive-offline.ppm");
   swipe(800,300,300);assert(p4Page==P4_SENSORS);
   swipe(800,300,300);swipe(800,300,300);swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==3);
   swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==4&&!strcmp(text(p4Sensor[0].title),"Gear"));
+  swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==P4_WHEELS_TAB&&!hidden(p4WheelPanel)&&hidden(p4Sensor[0].card));
+  assert(!strcmp(text(p4WheelTitle),"No wheel speeds yet"));
   swipe(800,300,300);assert(p4Page==P4_TRIP);
   swipe(800,300,300);assert(p4Page==P4_FAULTS);
   swipe(800,300,300);assert(p4Page==P4_ALERTS);
@@ -934,7 +936,7 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   lv_event_send(p4FaultTabs[0],LV_EVENT_CLICKED,nullptr);
   lv_mem_monitor_t guideMem;lv_mem_monitor(&guideMem);const size_t guideFree=guideMem.free_size;
   lv_event_send(p4FaultGuide,LV_EVENT_CLICKED,nullptr);
-  assert(p4GuidePage&&p4ModalOpen()&&!strcmp(text(p4GuideTitle),"Review this reference")&&strstr(text(p4GuideEyebrow),"CR2")&&strstr(text(p4GuideEyebrow),"P1330"));
+  assert(p4GuidePage&&p4ModalOpen()&&!strcmp(text(p4GuideTitle),"Procedure overview")&&strstr(text(p4GuideEyebrow),"CR2")&&strstr(text(p4GuideEyebrow),"P1330"));
   render("/tmp/p4-test-guide-review.ppm");
   p4GuideStart(nullptr);
   assert(p4GuideDepth==1&&!strcmp(text(p4GuideTitle),"Step 1 of 2"));
@@ -994,6 +996,64 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   lv_event_send(p4FaultTabs[1],LV_EVENT_CLICKED,nullptr);assert(!strcmp(text(p4FaultTitle),"No fault codes"));
   p4FaultsShared={};lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   puts("LVGL Faults: descriptions, sub-fault matching, walkthrough routes/back/result/full/resume, library, moving lock PASS");
+}
+{
+  // Start-up check: opens on a new start, ticks rows as results arrive, a
+  // clean result counts down and closes, a failure stays, driving closes it.
+  using namespace startup;
+  lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
+  P4StartupView &s=p4VehicleShared.startup;
+  s={};s.generation=7;s.active=true;s.elapsedMs=6000;s.overall=State::Waiting;
+  for(auto &i:s.item)i={State::Waiting,NAN,NAN,None};
+  s.item[Idle]={State::Pass,681,680,None};s.item[Rail]={State::Pass,305,300,None};s.item[Faults]={State::Pass,2,NAN,StoredCodes};
+  s.item[Transmission]={State::Pass,0,NAN,None};
+  p4UpdateUi();
+  assert(!hidden(p4Startup)&&p4ModalOpen()&&!strcmp(text(p4StartupTitle),"Checking the van...")&&!strcmp(text(p4StartupRowText[Charging]),"Checking..."));
+  assert(!strcmp(text(p4StartupRowIcon[Idle]),LV_SYMBOL_OK)&&!strcmp(text(p4StartupRowText[Idle]),"OK"));
+  swipe(800,300,300);assert(p4Page==P4_DRIVE);  // no swiping underneath
+  render("/tmp/p4-test-startup-running.ppm");
+  for(auto &i:s.item)if(i.state==State::Waiting)i={State::Pass,NAN,NAN,None};
+  s.item[BoostSensor]={State::Pass,960,947,None};s.item[Air]={State::Pass,48,43,None};s.item[FuelSupply]={State::Pass,3.45f,2.2f,None};
+  s.item[Charging]={State::Pass,14.1f,NAN,None};s.item[SensorSupply]={State::Pass,5.0f,5,None};
+  s.finished=true;s.overall=State::Pass;s.elapsedMs=22000;
+  p4UpdateUi();
+  assert(!strcmp(text(p4StartupTitle),"All clear")&&strstr(text(p4StartupClock),"Continuing in"));
+  render("/tmp/p4-test-startup-pass.ppm");
+  lv_event_send(p4StartupDetails,LV_EVENT_CLICKED,nullptr);
+  now+=20000;p4UpdateUi();
+  assert(!hidden(p4Startup)&&!strcmp(text(p4StartupClock),"")&&strstr(text(p4StartupRowText[Rail]),"psi  /  target"));
+  render("/tmp/p4-test-startup-details.ppm");
+  lv_event_send(p4StartupClose,LV_EVENT_CLICKED,nullptr);assert(hidden(p4Startup)&&!p4ModalOpen());
+  p4UpdateUi();assert(hidden(p4Startup));  // the same start does not reopen
+  // Without Details the clean result closes on its own.
+  s.generation=8;s.elapsedMs=20000;p4UpdateUi();assert(!hidden(p4Startup));
+  now+=P4_STARTUP_COUNTDOWN+1000;p4UpdateUi();assert(hidden(p4Startup));
+  // A failure stays on screen.
+  s.generation=9;s.item[Rail]={State::Fail,210,300,None};s.item[Air]={State::Skipped,NAN,NAN,Moved};s.overall=State::Fail;
+  p4UpdateUi();now+=30000;p4UpdateUi();
+  assert(!hidden(p4Startup)&&!strcmp(text(p4StartupTitle),"Problem found")&&strstr(text(p4StartupRowText[Rail]),"3046 psi")&&strstr(text(p4StartupRowText[Air]),"moved"));
+  render("/tmp/p4-test-startup-fail.ppm");
+  p4MovingUntil=now+10000;p4UpdateUi();assert(hidden(p4Startup)&&!hidden(p4Toast));p4MovingUntil=0;
+  // More > Last start-up check reopens the result with values.
+  lv_event_send(p4Nav[P4_MORE],LV_EVENT_CLICKED,nullptr);
+  p4StartupOpenLatest(nullptr);assert(!hidden(p4Startup)&&p4StartupExpanded);
+  lv_event_send(p4StartupClose,LV_EVENT_CLICKED,nullptr);
+  render("/tmp/p4-test-more-startup.ppm");
+  // Wheels: an overhead view, the odd wheel out coloured.
+  P4WheelView &w=p4VehicleShared.wheels;
+  w={};w.source=1;w.fresh=true;w.moving=true;w.hasKmh=true;w.ageMs=800;w.samples=140;w.averageReady=true;
+  const float kmh[4]={56.2f,56.3f,56.1f,59.6f},share[4]={0.001f,0.002f,0,0.062f},avg[4]={0.0f,0.001f,-0.001f,0.058f};
+  for(int i=0;i<4;i++){w.kmh[i]=kmh[i];w.value[i]=kmh[i]*7.5f;w.share[i]=share[i];w.average[i]=avg[i];w.level[i]=wheels::levelOf(share[i]);}
+  lv_event_send(p4Nav[P4_SENSORS],LV_EVENT_CLICKED,nullptr);
+  lv_event_send(p4SensorTabs[P4_WHEELS_TAB],LV_EVENT_CLICKED,nullptr);
+  assert(!strcmp(text(p4WheelTitle),"Rear right is 6% fast")&&!strcmp(text(p4WheelSpeed[3]),"37 mph")&&!strcmp(text(p4WheelShare[3]),"+6.2%"));
+  assert(lv_obj_get_style_bg_color(p4WheelTyre[3],0).full==hex(p4Pal().bad)&&lv_obj_get_style_bg_color(p4WheelTyre[0],0).full==hex(p4Pal().ok));
+  render("/tmp/p4-test-wheels.ppm");
+  w.moving=false;for(auto &k:w.kmh)k=0;p4UpdateUi();
+  assert(!strcmp(text(p4WheelTitle),"Drive to compare wheels"));
+  lv_event_send(p4SensorTabs[0],LV_EVENT_CLICKED,nullptr);assert(hidden(p4WheelPanel)&&!hidden(p4Sensor[0].card));
+  p4VehicleShared={};lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
+  puts("LVGL start-up check (progressive, countdown, failure holds, driving closes, More reopens) and Wheels tab PASS");
 }
 
 lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %u runnable Tests options, no browse commands, one-shot and recovery UI PASS; arena %zu / %zu bytes (max %zu)\n",p4TestCount,memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);

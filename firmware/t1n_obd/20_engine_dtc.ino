@@ -1,3 +1,4 @@
+#include "air_mass.h"
 #include "egs_freeze_frame.h"
 #include "fuel_economy.h"
 extern uint32_t lastDtcScanMs; // scheduled scan timestamp, defined in 90_setup.ino
@@ -20,7 +21,7 @@ String decodeLiveGroup(uint8_t id,const uint8_t*frame,size_t fn){
     if(have(8,2)){double v=be16(p+8)*0.25;setNum(engRpm,v,"rpm",0);out+=metricLine("RPM",v,"rpm",0);}
     if(have(11,1)){double v=p[11];setNum(engSpeed,v,"km/h",0);out+=metricLine("Vehicle speed",v,"km/h",0);}
     if(have(13,1)){double v=p[13]-40.0;setNum(engIntake,v,"°C",0);out+=metricLine("Intake temp",v,"C",0);}
-    if(have(14,2)){double v=be16(p+14)*0.01;setNum(engMaf,v,"g/s",2);out+=metricLine("Air mass",v,"g/s",2);}
+    if(have(14,2)){double v=air_mass::fromGramsPerSecond(be16(p+14)*0.01);setNum(engMaf,v,"kg/h",1);out+=metricLine("Air mass",v,"kg/h",1);}
     if(have(17,1)){double v=p[17]*0.392;setNum(engPedal1,v,"%",1);out+=metricLine("Accelerator",v,"%",1);}
   }
 
@@ -90,6 +91,9 @@ String decodeLiveGroup(uint8_t id,const uint8_t*frame,size_t fn){
     if(have(4,2)){double v=be16(p+4);setNum(engDiagIdleTarget,v,"rpm",0);out+=metricLine("Diagnostic idle target",v,"rpm",0);}
     if(have(6,2)){double v=be16(p+6)*0.01;setNum(engSpeedTarget,v,"km/h",2);out+=metricLine("Speed target",v,"km/h",2);}
     if(have(8,2)){double v=be16(p+8)*0.1;setNum(engAirMassTarget,v,"mg/stroke",1);out+=metricLine("Air-mass target after limiting",v,"mg/stroke",1);}
+    // The same target as air flow, at the latest engine speed (group 0x10 is read every other request).
+    if(have(8,2)&&engRpm.valid&&uint32_t(millis()-engRpm.updatedMs)<3000&&engRpm.value>400){double v=air_mass::targetKgPerHour(be16(p+8)*0.1,engRpm.value);setNum(engMafTarget,v,"kg/h",1);out+=metricLine("Air-mass target (flow)",v,"kg/h",1);}
+    else if(have(8,2))engMafTarget.valid=false;
     if(have(10,2)){double v=be16(p+10)*0.1;setNum(engEgrAirMassTarget,v,"mg/stroke",1);out+=metricLine("EGR air-mass target",v,"mg/stroke",1);}
     if(have(12,2)){double v=be16(p+12);setNum(engBoostTarget,v,"hPa",0);out+=metricLine("Boost target",v,"hPa",0);}
     if(have(14,2)){double v=be16(p+14)*0.01;setNum(engFuelReqPWG,v,"mm³/stroke",2);out+=metricLine("Desired fuel quantity PWG",v,"mm3/stroke",2);}

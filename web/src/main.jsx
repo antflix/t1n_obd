@@ -22,6 +22,8 @@ import {DriveView} from './pages/drive.jsx';
 import {History} from './pages/history.jsx';
 import {Tests} from './pages/tests.jsx';
 import {System} from './pages/system.jsx';
+import {Compare} from './pages/compare.jsx';
+import {Report} from './pages/report.jsx';
 
 function parseRoute(hash) {
   const parts = hash.replace(/^#\/?/, '').split('?')[0].split('/').filter(Boolean).map(decodeURIComponent);
@@ -46,6 +48,7 @@ const NAV = [
   {page: 'guide', label: 'Troubleshoot', icon: 'wrench'},
   {page: 'logs', label: 'Drive logs', icon: 'logs', mobile: true},
   {page: 'history', label: 'Trends', icon: 'history'},
+  {page: 'report', label: 'Health report', icon: 'print'},
   {page: 'tests', label: 'Actuator tests', icon: 'test'},
   {page: 'library', label: 'Code library', icon: 'book'},
   {page: 'system', label: 'Scanner', icon: 'settings'}
@@ -182,7 +185,8 @@ function Page({route}) {
     case 'faults': return <Faults focus={parts[1] ? {module: Number(parts[1]), code: parts[2]} : null} />;
     case 'guide': return <Guide family={parts[1]} code={parts[2]} proc={query.get('p')} sub={query.get('s')} kind={query.get('k')} />;
     case 'library': return <Library family={parts[1]} code={parts[2]} />;
-    case 'logs': return parts[1] ? <DriveView name={parts[1]} /> : <Logs />;
+    case 'logs': return parts[1] === 'compare' ? <Compare a={query.get('a')} b={query.get('b')} /> : parts[1] ? <DriveView name={parts[1]} /> : <Logs />;
+    case 'report': return <Report />;
     case 'history': return <History />;
     case 'tests': return <Tests testId={parts[1] ? Number(parts[1]) : null} />;
     case 'system': return <System />;

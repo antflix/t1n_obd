@@ -5,34 +5,42 @@ import {download, getJson} from '../lib/api.js';
 import {idb, pref, setPref} from '../lib/idb.js';
 import {parseDriveLog, valueAt, PRESETS, SOURCE_LABELS, stats} from '../lib/drivelog.js';
 import {LOG_TARGETS} from '../lib/pairs.js';
+import {DriveWheels} from '../charts/van.jsx';
 import {convert, unitLabel, fmtDuration, fmtDate, fmtNumber, fmtBytes, fmtClock, digitsFor, saveFile} from '../lib/format.js';
 
 const MAX_LANES = 10;
 
-function useDrive(name) {
+// Fetch a drive log once and keep it on this device (unless it is still recording).
+export async function loadDrive(name, onProgress) {
+  let listing = null;
+  try { listing = await getJson('/api/drives', 8000); } catch { /* offline */ }
+  const file = listing?.drives?.find(d => d.name === name);
+  const recording = listing?.current === name && listing?.recording;
+  const keys = await idb.keys();
+  const key = file ? 'drive:' + name + ':' + file.bytes : keys.find(k => String(k).startsWith('drive:' + name + ':'));
+  let text = key && !recording ? await idb.get(key) : null;
+  if (!text) {
+    if (!file) throw new Error(listing ? 'This drive is no longer on the scanner and was not saved on this device.' : 'Scanner unreachable and this drive is not saved on this device.');
+    text = await download('/api/drives/file?name=' + encodeURIComponent(name), {onProgress: (got, total) => onProgress?.((total || file.bytes) ? got / (total || file.bytes) : null)});
+    if (!recording) {
+      for (const k of keys) if (String(k).startsWith('drive:' + name + ':') && k !== key) idb.del(k);
+      idb.set(key, text);
+    }
+  }
+  const log = parseDriveLog(text, name);
+  log.bytes = text.length; log.recording = recording; log.text = text;
+  return log;
+}
+
+export function useDrive(name) {
   const [state, setState] = useState({loading: true, progress: null});
   useEffect(() => {
+    if (!name) { setState({loading: false}); return; }
     let live = true;
-    (async () => {
-      let listing = null;
-      try { listing = await getJson('/api/drives', 8000); } catch { /* offline */ }
-      const file = listing?.drives?.find(d => d.name === name);
-      const recording = listing?.current === name && listing?.recording;
-      const keys = await idb.keys();
-      let key = file ? 'drive:' + name + ':' + file.bytes : keys.find(k => String(k).startsWith('drive:' + name + ':'));
-      let text = key && !recording ? await idb.get(key) : null;
-      if (!text) {
-        if (!file) throw new Error(listing ? 'This drive is no longer on the scanner and was not saved on this device.' : 'Scanner unreachable and this drive is not saved on this device.');
-        text = await download('/api/drives/file?name=' + encodeURIComponent(name), {onProgress: (got, total) => live && setState(s => ({...s, progress: (total || file.bytes) ? got / (total || file.bytes) : null}))});
-        if (!recording) {
-          for (const k of keys) if (String(k).startsWith('drive:' + name + ':') && k !== key) idb.del(k);
-          idb.set(key, text);
-        }
-      }
-      const log = parseDriveLog(text, name);
-      log.bytes = text.length; log.recording = recording; log.text = text;
-      live && setState({loading: false, log});
-    })().catch(e => live && setState({loading: false, error: e.message}));
+    setState({loading: true, progress: null});
+    loadDrive(name, progress => live && setState(s => ({...s, progress})))
+      .then(log => live && setState({loading: false, log}))
+      .catch(e => live && setState({loading: false, error: e.message}));
     return () => { live = false; };
   }, [name]);
   return state;
@@ -431,7 +439,7 @@ export function DriveView({name}) {
         <div class="stat"><span class="stat-label">Speed</span><span class="stat-value">{spd ? fmtNumber(convert(spd.stats.max, spd.unit), 0) : '—'}<small>{spd ? unitLabel(spd.unit) : ''} max</small></span><span class="stat-foot">{spd ? fmtNumber(convert(spd.stats.avg, spd.unit), 1) + ' average' : ''}</span></div>
         <div class="stat"><span class="stat-label">Coolant</span>{(() => { const c = log.channels.get('ECU.coolant'); return c ? <><span class="stat-value">{fmtNumber(convert(c.stats.max, c.unit), 0)}<small>{unitLabel(c.unit)} max</small></span><span class="stat-foot">from {fmtNumber(convert(c.stats.min, c.unit), 0)} {unitLabel(c.unit)}</span></> : <span class="stat-value">—</span>; })()}</div>
       </div>
-      <Tabs value={tab} onChange={setTab} tabs={[{value: 'charts', label: 'Charts', icon: 'logs'}, {value: 'xy', label: 'Compare (X-Y)', icon: 'scatter'}, {value: 'stats', label: 'Statistics', icon: 'grid'}, {value: 'events', label: 'Events', icon: 'clock', count: log.events.length}, {value: 'table', label: 'Table', icon: 'table'}]} />
+      <Tabs value={tab} onChange={setTab} tabs={[{value: 'charts', label: 'Charts', icon: 'logs'}, {value: 'xy', label: 'Compare (X-Y)', icon: 'scatter'}, {value: 'stats', label: 'Statistics', icon: 'grid'}, {value: 'wheels', label: 'Wheels', icon: 'wheel'}, {value: 'events', label: 'Events', icon: 'clock', count: log.events.length}, {value: 'table', label: 'Table', icon: 'table'}]} />
       {tab === 'charts' && (
         <div class="analyzer">
           <ChannelPicker log={log} selected={valid} setSelected={setSelected} colors={colors} />
@@ -453,6 +461,7 @@ export function DriveView({name}) {
       )}
       {tab === 'xy' && <Card title="Compare two readings" icon="scatter"><XYPlot log={log} /></Card>}
       {tab === 'stats' && <Statistics log={log} />}
+      {tab === 'wheels' && <DriveWheels log={log} />}
       {tab === 'events' && <Events log={log} onJump={jump} clock={clock} />}
       {tab === 'table' && <DataTable log={log} selected={valid} clock={clock} />}
     </div>

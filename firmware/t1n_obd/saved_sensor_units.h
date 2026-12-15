@@ -40,6 +40,8 @@ static const SavedSensorUnit savedSensorUnits[]={
   {0,"idleTarget","rpm"},
   {0,"diagIdleTarget","rpm"},
   {0,"speedTarget","km/h"},
+  {0,"maf","kg/h"},
+  {0,"mafTarget","kg/h"},
   {0,"airMassTarget","mg/stroke"},
   {0,"egrAirMassTarget","mg/stroke"},
   {0,"fuelReqPWG","mm³/stroke"},

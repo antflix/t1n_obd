@@ -309,7 +309,7 @@ String engineExpected(const char*id){
   if(k=="fuelTemp")return"Cold-soak ≈ ambient · rises while running";
   if(k=="oilTemp")return"Warm roughly 80–110 °C";
   if(k=="egtPre"||k=="egtPost")return"Load-dependent · use as a trend/comparison value";
-  if(k=="maf")return"Load/EGR-dependent · sensor span roughly 15–480 kg/h";
+  if(k=="maf"){if(engMafTarget.valid){double d=engMaf.value-engMafTarget.value;return"Target "+engMafTarget.text+" kg/h · Δ "+String(d,1)+" kg/h";}return"Load/EGR-dependent · sensor span roughly 15–480 kg/h";}
   if(k=="pedal1"){if(engPedal2.valid)return"0–100% · pedal 2 = "+engPedal2.text+"%";return"0–100% · both pedal channels should track";}
   if(k=="pedal2"){if(engPedal1.valid)return"0–100% · pedal 1 = "+engPedal1.text+"%";return"0–100% · both pedal channels should track";}
   if(k=="atmos")return"Altitude/weather-dependent · compare with local barometric pressure";
@@ -334,7 +334,8 @@ String engineExpected(const char*id){
   if(k=="idleTarget")return"Warm idle target is usually around 680 rpm";
   if(k=="diagIdleTarget")return"Compare with ECU idle target/actual RPM when active";
   if(k=="speedTarget")return"ECU target · operating-dependent";
-  if(k=="airMassTarget")return"ECU air-mass target after limiting";
+  if(k=="mafTarget")return"ECU air-mass target as flow · compare with measured air mass";
+  if(k=="airMassTarget")return"ECU air-mass target per cylinder stroke";
   if(k=="egrAirMassTarget")return"ECU EGR-control air-mass target";
   if(k.startsWith("fuelReq"))return"ECU-requested fuel quantity · operating/control-state dependent";
   return"";
@@ -358,7 +359,7 @@ template <typename Add> void forEachSensor(Add add,ModuleId module=activeModule)
   if(module==MOD_ENGINE){
     add("rpm","Engine RPM",engRpm);add("speed","Vehicle speed",engSpeed);add("coolant","Coolant temperature",engCoolant);add("oilTemp","Engine oil temperature",engOilTemp);add("battery","Battery voltage",engBattery);add("lowFuel","Low-side fuel pressure",engLowFuel);
     add("boost","Boost / MAP actual",engBoost);add("boostTarget","Boost target",engBoostTarget);add("rail","Rail pressure actual",engRail);add("railTarget","Rail pressure target",engRailTarget);
-    add("load","Calculated engine load",engLoad);add("intake","Intake-air temperature",engIntake);add("fuelTemp","Fuel temperature",engFuelTemp);add("egtPre","EGT before catalyst",engEgtPre);add("egtPost","EGT after catalyst",engEgtPost);add("maf","Air mass / MAF",engMaf);
+    add("load","Calculated engine load",engLoad);add("intake","Intake-air temperature",engIntake);add("fuelTemp","Fuel temperature",engFuelTemp);add("egtPre","EGT before catalyst",engEgtPre);add("egtPost","EGT after catalyst",engEgtPost);add("maf","Air mass / MAF",engMaf);add("mafTarget","Air-mass target",engMafTarget);
     add("pedal1","Accelerator channel 1",engPedal1);add("pedal2","Accelerator channel 2",engPedal2);add("atmos","Atmospheric pressure",engAtmos);
     add("sensor5vDiag1","5 V sensor supply 1",engSensor5v1);add("sensor5vDiag2","5 V sensor supply 2",engSensor5v2);add("oilQualityScaled","Oil quality",engOilQuality);add("oilLevelMm","Oil level MOK",engOilLevel);
     add("lowFuelRaw","Low-side pressure sensor voltage",engLowFuelRawV);add("lowFuelDiag","Low-side pressure diagnostic",engLowFuelDiag);add("lowFuelMin","Low-side pressure ECU minimum",engLowFuelMin);

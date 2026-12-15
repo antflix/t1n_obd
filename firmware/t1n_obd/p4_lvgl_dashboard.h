@@ -53,7 +53,8 @@ static lv_obj_t *p4AlertNavBadge,*p4AlertNavCount;
 // Group navigation only changes which readings are shown; it starts no sensor jobs.
 static constexpr unsigned P4_SENSOR_GROUPS=P4_METRICS/6;
 static_assert(P4_METRICS%6==0,"Sensor groups must cover every metric");
-static lv_obj_t *p4SensorTabs[P4_SENSOR_GROUPS];
+static constexpr unsigned P4_SENSOR_TABS=P4_SENSOR_GROUPS+1,P4_WHEELS_TAB=P4_SENSOR_GROUPS;
+static lv_obj_t *p4SensorTabs[P4_SENSOR_TABS];
 static unsigned p4SensorGroup=0;
 enum class P4Kind : uint8_t { Gauge,Bar,Compact,Sensor };
 struct P4Tile { lv_obj_t *card,*title,*value,*unit,*detail,*arc,*zoneWarn,*zoneBad,*bar,*marker; P4Kind kind; };
@@ -343,6 +344,11 @@ static bool p4Swiping() { lv_indev_t *indev=lv_indev_get_act(); return indev&&lv
 #include "p4_audible_controls.h"
 #include "p4_faults_page.h"
 static P4AlertsSnapshot p4AlertsShared{};
+#include "p4_vehicle_view.h"
+static P4VehicleView p4VehicleShared{};
+static P4VehicleView p4ReadVehicle() {
+  P4VehicleView v; portENTER_CRITICAL(&p4SnapshotLock); v=p4VehicleShared; portEXIT_CRITICAL(&p4SnapshotLock); return v;
+}
 struct P4AlertAckRequest { const char *id; uint32_t generation; };
 static P4AlertAckRequest p4AlertAckRequest{};
 static bool p4AlertQueueAck(const char *id,uint32_t generation) {
@@ -428,8 +434,9 @@ static void p4PublishReadings() {
     }
   }
   faults.revision=revision;
+  P4VehicleView vehicle{};vehicleChecksView(vehicle);
   portENTER_CRITICAL(&p4SnapshotLock);
-  p4Snapshot=s; p4AlertsShared=alerts; p4FaultsShared=faults;
+  p4Snapshot=s; p4AlertsShared=alerts; p4FaultsShared=faults; p4VehicleShared=vehicle;
   portEXIT_CRITICAL(&p4SnapshotLock);
 }
 #endif
@@ -869,27 +876,32 @@ static void p4BuildTakeover() {
   p4Button(p4Takeover,"VIEW ALERTS",536,446,392,104,p4TakeoverView,nullptr,&lv_font_montserrat_28);
   lv_obj_add_flag(p4Takeover,LV_OBJ_FLAG_HIDDEN);
 }
+#include "p4_vehicle_pages.h"
 // ---------------------------------------------------------------------------
-// Sensors page.
+// Sensors page. The last tab is the overhead wheel-speed view.
 static void p4SetSensorGroup(unsigned group) {
-  if(group>=P4_SENSOR_GROUPS)return;
+  if(group>=P4_SENSOR_TABS)return;
   p4SensorGroup=group;
-  for(unsigned i=0;i<P4_SENSOR_GROUPS;i++)p4Check(p4SensorTabs[i],i==p4SensorGroup);
+  for(unsigned i=0;i<P4_SENSOR_TABS;i++)p4Check(p4SensorTabs[i],i==p4SensorGroup);
+  const bool wheels=group==P4_WHEELS_TAB;
+  for(auto &t:p4Sensor)p4Show(t.card,!wheels);
+  p4Show(p4WheelPanel,wheels);
   p4UpdateUi();
 }
 static void p4SensorTabClicked(lv_event_t *event){
   const auto next=(uintptr_t)lv_event_get_user_data(event);
-  if(p4Page!=P4_SENSORS||next>=P4_SENSOR_GROUPS||p4Swiping())return;
+  if(p4Page!=P4_SENSORS||next>=P4_SENSOR_TABS||p4Swiping())return;
   if(next!=p4SensorGroup)p4SetSensorGroup(next);
 }
 static void p4BuildSensors(lv_obj_t *page) {
-  static const char *const groups[]={"Basics","Targets & temps","Engine & speed","Economy & more","Transmission"};
-  static_assert(sizeof(groups)/sizeof(*groups)==P4_SENSOR_GROUPS,"Label every sensor group");
-  for(unsigned i=0;i<P4_SENSOR_GROUPS;i++){
-    p4SensorTabs[i]=p4Button(page,groups[i],i*200,0,192,52,p4SensorTabClicked,(void*)(uintptr_t)i);
+  static const char *const groups[]={"Basics","Targets","Engine","Economy","Transmission","Wheels"};
+  static_assert(sizeof(groups)/sizeof(*groups)==P4_SENSOR_TABS,"Label every sensor tab");
+  for(unsigned i=0;i<P4_SENSOR_TABS;i++){
+    p4SensorTabs[i]=p4Button(page,groups[i],i*166,0,158,52,p4SensorTabClicked,(void*)(uintptr_t)i);
     p4Check(p4SensorTabs[i],i==p4SensorGroup);
   }
   for(int i=0;i<6;i++)p4BuildTile(p4Sensor[i],page,P4Kind::Sensor,(i%3)*335,64+(i/3)*198,322,186,-1);
+  p4BuildWheels(page);
 }
 // ---------------------------------------------------------------------------
 // Trip page.
@@ -1030,13 +1042,14 @@ static void p4BuildMore(lv_obj_t *page) {
   p4Text(left,"Mute custom sounds from the speaker button above.",20,384,&lv_font_montserrat_14,&p4StyleMuted);
   lv_obj_t *right=p4Card(page,496,0,496,448);
   p4Text(right,"TOOLS",20,16,&lv_font_montserrat_20,&p4StyleMuted);
-  p4SoundRules=p4Button(right,LV_SYMBOL_BELL "  Alert rules and sound",20,52,456,54,p4SoundRulesClicked);
-  p4CsvButton=p4Button(right,LV_SYMBOL_DOWNLOAD "  Export session CSV",20,113,456,54,p4CsvOpen);
-  p4SavedOpen=p4Button(right,LV_SYMBOL_SD_CARD "  Saved history",20,174,456,54,p4MakeSavedPage);
-  p4DriveLogsButton=p4Button(right,LV_SYMBOL_SD_CARD "  Drive logs",20,235,456,54,p4DriveLogsOpen);
-  p4WifiButton=p4Button(right,LV_SYMBOL_WIFI "  Wi-Fi network",20,296,456,54,p4WifiOpen);
-  p4LayoutReset=p4Button(right,LV_SYMBOL_REFRESH "  Reset Drive layout",20,357,456,54,p4LayoutResetClicked);
-  p4Text(right,"Long-press a Drive tile to change it.",20,420,&lv_font_montserrat_14,&p4StyleMuted);
+  p4SoundRules=p4Button(right,LV_SYMBOL_BELL "  Alert rules and sound",20,50,456,48,p4SoundRulesClicked);
+  p4CsvButton=p4Button(right,LV_SYMBOL_DOWNLOAD "  Export session CSV",20,103,456,48,p4CsvOpen);
+  p4SavedOpen=p4Button(right,LV_SYMBOL_SD_CARD "  Saved history",20,156,456,48,p4MakeSavedPage);
+  p4DriveLogsButton=p4Button(right,LV_SYMBOL_SD_CARD "  Drive logs",20,209,456,48,p4DriveLogsOpen);
+  p4Button(right,LV_SYMBOL_OK "  Last start-up check",20,262,456,48,p4StartupOpenLatest);
+  p4WifiButton=p4Button(right,LV_SYMBOL_WIFI "  Wi-Fi network",20,315,456,48,p4WifiOpen);
+  p4LayoutReset=p4Button(right,LV_SYMBOL_REFRESH "  Reset Drive layout",20,368,456,48,p4LayoutResetClicked);
+  p4Text(right,"Long-press a Drive tile to change it.",20,424,&lv_font_montserrat_14,&p4StyleMuted);
   p4ToolLock=p4Text(right,"Locked while moving",0,0,&lv_font_montserrat_20);
   lv_obj_align(p4ToolLock,LV_ALIGN_TOP_RIGHT,-20,16); lv_obj_add_flag(p4ToolLock,LV_OBJ_FLAG_HIDDEN);
 }
@@ -1058,7 +1071,7 @@ static void p4MoreRefresh(const audible::View &sound,uint32_t now) {
 // Navigation.
 static bool p4ModalOpen() {
   return p4Picker||p4ChartOverlay||p4SoundOverlay||p4SavedPage||p4WifiOverlay||p4DriveLogsPage||p4GuidePage||
-    (p4CsvPage&&!lv_obj_has_flag(p4CsvPage,LV_OBJ_FLAG_HIDDEN))||(p4Takeover&&!lv_obj_has_flag(p4Takeover,LV_OBJ_FLAG_HIDDEN));
+    (p4CsvPage&&!lv_obj_has_flag(p4CsvPage,LV_OBJ_FLAG_HIDDEN))||(p4Takeover&&!lv_obj_has_flag(p4Takeover,LV_OBJ_FLAG_HIDDEN))||p4StartupOpen();
 }
 static void p4ChromeRefresh() {
   for(int i=0;i<P4_PAGES;i++){p4Show(p4Pages[i],i==p4Page);p4Check(p4Nav[i],i==p4Page);}
@@ -1093,7 +1106,7 @@ static void p4Gesture(lv_event_t *) {
   const int step=dir==LV_DIR_LEFT?1:-1;
   if(p4Page==P4_SENSORS){
     const int group=int(p4SensorGroup)+step;
-    if(group>=0&&group<int(P4_SENSOR_GROUPS)){p4SetSensorGroup(group);return;}
+    if(group>=0&&group<int(P4_SENSOR_TABS)){p4SetSensorGroup(group);return;}
   }
   constexpr int count=sizeof(p4SwipeOrder)/sizeof(*p4SwipeOrder);
   for(int i=0;i<count;i++)if(p4SwipeOrder[i]==p4Page){
@@ -1114,6 +1127,7 @@ static void p4UpdateUi() {
   p4Capture(s,now);p4Observe(s,now);p4CsvRefresh();p4SavedAvailability();p4ChartDetailRefresh();
   p4StatusRefresh(s,now,sound);
   if(p4Page==P4_DRIVE)for(int slot=0;slot<P4_DRIVE_SLOTS;slot++)p4TileRefresh(p4Drive[slot],p4Choice[slot],s,now);
+  else if(p4Page==P4_SENSORS&&p4SensorGroup==P4_WHEELS_TAB)p4WheelsRefresh();
   else if(p4Page==P4_SENSORS)for(int slot=0;slot<6;slot++)p4TileRefresh(p4Sensor[slot],int(p4SensorGroup*6+slot),s,now);
   else if(p4Page==P4_TRIP)p4TripRefresh(now);
   else if(p4Page==P4_MORE)p4MoreRefresh(sound,now);
@@ -1134,6 +1148,7 @@ static void p4UpdateUi() {
   if(alerts.perf.active&&!perfShown&&alerts.perf.label){char t[64];snprintf(t,sizeof(t),LV_SYMBOL_WARNING "  %s",alerts.perf.label);p4ShowToast(t);}
   perfShown=alerts.perf.active;
   p4TakeoverRefresh(alerts);
+  p4StartupRefresh();
   p4WifiRefresh();p4DriveLogsRefresh();
   if(p4ToastUntil&&int32_t(now-p4ToastUntil)>=0){p4ToastUntil=0;p4Show(p4Toast,false);}
 }
@@ -1229,6 +1244,7 @@ static bool p4DashboardBegin() {
   p4FaultsBuild(p4Pages[P4_FAULTS]);
   p4BuildChrome(screen);
   p4BuildTakeover();
+  p4BuildStartup();
   p4LastTick=millis(); p4UpdateUi();p4UiStage=3;p4UiReady=true;return true;
 }
 static void p4DashboardTick() {

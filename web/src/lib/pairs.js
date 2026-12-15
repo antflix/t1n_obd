@@ -11,6 +11,9 @@
 export const PAIRS = [
   {key: 'boost', module: 0, log: 'ECU', actual: 'boost', target: 'boostTarget', title: 'Boost pressure', pct: [0.10, 0.20], abs: [50, 100]},
   {key: 'rail', module: 0, log: 'ECU', actual: 'rail', target: 'railTarget', title: 'Rail pressure', pct: [0.10, 0.20], abs: [30, 60]},
+  // The ECU's air-mass target is per cylinder stroke; the scanner reports it as
+  // flow (kg/h) at the current engine speed so it compares with measured air.
+  {key: 'air', module: 0, log: 'ECU', actual: 'maf', target: 'mafTarget', title: 'Air mass (EGR control)', pct: [0.20, 0.35], abs: [10, 20]},
   {key: 'idle', module: 0, log: 'ECU', actual: 'rpm', target: 'idleTarget', title: 'Idle speed', targetLabel: 'Idle target', abs: [40, 100],
     // The idle target only applies at idle; above it the engine is under pedal control.
     applies: (a, t) => a < t + 300},

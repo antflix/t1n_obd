@@ -4,7 +4,7 @@ import json,pathlib,subprocess,sys,tempfile
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 def run(*args,**kw):return subprocess.run(args,cwd=ROOT,check=True,**kw)
 with tempfile.TemporaryDirectory(prefix='t1n-shared-checks-') as folder:
-    for name in ['operator_runner','history_export','critical_alerts','monitor_dtc_diff','dtc_details','egs_freeze_frame_test','egs_freeze_store_test','history_storage','saved_values','bounded_json']:
+    for name in ['operator_runner','history_export','critical_alerts','monitor_dtc_diff','dtc_details','egs_freeze_frame_test','egs_freeze_store_test','history_storage','saved_values','startup_check','bounded_json']:
         binary=str(pathlib.Path(folder)/name)
         run('g++','-std=c++17','-Wall','-Wextra','-Werror','-Itests/fakes','-Ifirmware/t1n_obd','tests/'+name+'.cpp','-o',binary)
         if name=='bounded_json':
@@ -36,6 +36,7 @@ run(sys.executable,'tests/drb_abs.py')
 run(sys.executable,'tests/abs_off_qualification.py')
 run(sys.executable,'tests/abs_off_collector.py')
 run(sys.executable,'tests/abs_pulse_qualification.py')
+run(sys.executable,'tests/wheel_balance.py')
 run(sys.executable,'tests/web_app.py')
 run(sys.executable,'tests/end_turn_release_test.py')
 print('Offline checks PASS')

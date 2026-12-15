@@ -99,7 +99,7 @@ static const char* FIRMWARE_VERSION = "1.10.47-abs-manual-start-stop-r3";
 static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification-r2";
 #else
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-static const char* FIRMWARE_VERSION = "1.10.75-p4-antlink-web-r6";
+static const char* FIRMWARE_VERSION = "1.10.76-p4-antlink-web-r7";
 #else
 static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";
 #endif
@@ -232,7 +232,7 @@ ValueState engMaf, engPedal1, engPedal2, engAtmos, engBattery, engSensor5v1, eng
 ValueState engLowFuel, engLowFuelRawV, engLowFuelDiag, engLowFuelMin;
 ValueState engBoost, engBoostTarget, engRail, engRailTarget, engEgr, engBoostDuty, engDrvCurrent, engFuelQty, engFuelRate;
 ValueState engCylCorr[5], engCylRpm[5];
-ValueState engIdleTarget, engDiagIdleTarget, engSpeedTarget, engAirMassTarget, engEgrAirMassTarget;
+ValueState engIdleTarget, engDiagIdleTarget, engSpeedTarget, engAirMassTarget, engEgrAirMassTarget, engMafTarget;
 ValueState engFuelReqADR, engFuelReqFGR, engFuelReqPWG, engFuelReqSync;
 ValueState absWheelFL, absWheelFR, absWheelRL, absWheelRR, absVoltage, absWheelSensorV, absBrakeLamp, absBrakeSwitch, absPump, absOutletFL, absOutletFR;
 ValueState absExtra[19]; bool absKm20=false; String absPartId="";

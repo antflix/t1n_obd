@@ -61,14 +61,33 @@ let simInbox = [
   {id: 8, module: 0, epoch: Math.floor(Date.now() / 1000) - 600, fault: {rawCode: 5249, code: 'P1481', rawStatus: '60', subFault: {kind: 'cr2-mask', state: 'known', value: 9, nrc: null}}}
 ];
 
+// Wheel speeds with the rear right tyre running 6% fast (low pressure or the
+// wrong size), and a start-up check that ticks through its items.
+const mockStart = Date.now();
+function mockWheels() {
+  const s = Date.now() / 1000, kmh = 40 + 50 * Math.max(0, Math.sin(s / 20)), n = () => 1 + (Math.random() - 0.5) * 0.004;
+  const f = [n(), n(), n(), 1.06 * n()], rear = (f[2] + f[3]) / 2, rpm = kmh * 7.4;
+  const share = [0, 0, 0, 0.058], level = ['ok', 'ok', 'ok', 'off'];
+  return {source: 'transmission', unit: 'rpm', fresh: true, ageMs: 600, moving: true, turning: false, overall: 'off', samples: 240, averageReady: true,
+    wheels: ['FL', 'FR', 'RL', 'RR'].map((id, i) => ({id, value: +(rpm * f[i]).toFixed(1), kmh: +(kmh * f[i] / rear).toFixed(1), share: share[i], level: level[i], dead: false, average: i === 3 ? 0.061 : 0.001 * i}))};
+}
+function mockStartup() {
+  const age = Date.now() - mockStart, done = Math.min(9, Math.floor(age / 1500));
+  const checks = [['idle', 'Idle speed', 'pass', 772, 760], ['rail', 'Rail pressure', 'pass', 281, 280], ['boostSensor', 'Boost sensor', 'pass', 1012, 1009],
+    ['air', 'Air mass (EGR)', 'pass', 47, 44], ['fuelSupply', 'Fuel supply pressure', 'warn', 2.45, 2.2, 'low'], ['charging', 'Charging voltage', 'pass', 14.1, null],
+    ['sensorSupply', 'Sensor 5 V supply', 'pass', 5.02, 5], ['transmission', 'Transmission', 'pass', 0, null], ['faults', 'Fault codes', 'pass', 2, null, 'storedCodes']]
+    .map(([id, title, state, value, reference, note], i) => ({id, title, state: i < done ? state : 'waiting', value, reference, ...(note && i < done ? {note} : {})}));
+  return {active: true, generation: 1, startedAgoMs: age, finished: done >= 9, overall: done >= 9 ? 'warn' : 'waiting', startedEpoch: Math.floor(mockStart / 1000), checks};
+}
+
 // --simulate: an engine that accelerates and lifts every ~2 min, with boost
 // lagging and short of its target, so the live charts have something to show.
 function simulate(data) {
   const s = Date.now() / 1000, up = Math.max(0, Math.sin(s / 20)), lag = Math.max(0, Math.sin((s - 2.5) / 20)), n = () => Math.random() - 0.5;
   const v = {rpm: 760 + 1500 * up + n() * 15, idleTarget: 760, boostTarget: 1010 + 1000 * up, boost: 1010 + 1000 * lag * 0.86 + n() * 12,
     railTarget: 280 + 1000 * up, rail: 280 + 1000 * lag * 0.98 + n() * 8, lowFuel: 3.3 - 0.4 * up + n() * 0.05, lowFuelMin: 2.2,
-    speed: 40 + 50 * lag, load: 20 + 70 * up, coolant: 88, battery: 14.1};
-  const UNITS = {rpm: 'rpm', idleTarget: 'rpm', boost: 'hPa', boostTarget: 'hPa', rail: 'bar', railTarget: 'bar', lowFuel: 'bar', lowFuelMin: 'bar', speed: 'km/h', load: '%', coolant: '°C', battery: 'V'};
+    speed: 40 + 50 * lag, load: 20 + 70 * up, coolant: 88, battery: 14.1, mafTarget: 45 + 420 * up, maf: 48 + 400 * lag + n() * 4};
+  const UNITS = {rpm: 'rpm', idleTarget: 'rpm', boost: 'hPa', boostTarget: 'hPa', rail: 'bar', railTarget: 'bar', lowFuel: 'bar', lowFuelMin: 'bar', speed: 'km/h', load: '%', coolant: '°C', battery: 'V', maf: 'kg/h', mafTarget: 'kg/h'};
   const uptime = Math.round(performance.now());
   return {...data, uptimeMs: uptime, items: data.items.map(i => (i.id in v ? {...i, value: +v[i.id].toFixed(i.id === 'lowFuel' || i.id === 'lowFuelMin' ? 2 : 0), unit: UNITS[i.id], valid: 1, stale: 0, state: 'ok', ageMs: 40, sampleMs: uptime} : i))};
 }
@@ -118,6 +137,8 @@ http.createServer(async (req, res) => {
   }
   if (p === '/api/sensors' && args.simulate) return send(res, 200, JSON.stringify(simulate(JSON.parse(fs.readFileSync(path.join(fixtures, FIXTURE[p]))))));
   if (p === '/api/status' && args.simulate) return send(res, 200, JSON.stringify({...JSON.parse(fs.readFileSync(path.join(fixtures, FIXTURE[p]))), connected: true, polling: true, moduleId: 0, module: 'Engine / CR2'}));
+  if (p === '/api/wheels') return send(res, 200, JSON.stringify(mockWheels()));
+  if (p === '/api/startup-check') return send(res, 200, JSON.stringify(mockStartup()));
   if (FIXTURE[p]) return send(res, 200, fs.readFileSync(path.join(fixtures, FIXTURE[p])));
   if (isApi) return send(res, 404, '{"error":"No fixture"}');
   let file = path.join(dist, p === '/' ? 'index.html' : p);

@@ -79,7 +79,7 @@ export function Logs() {
     <div class="stack">
       <div class="page-head">
         <div><h2>Drive logs</h2><p>Every drive is recorded automatically: each reading as it changes, transmission checks and the scanner's activity. Open a drive to chart and compare anything it captured.</p></div>
-        <div class="page-actions"><a class="btn btn-secondary" href="/api/drives/file?name=index.csv" download="drive-index.csv"><Icon name="download" size={16} /><span>Summary CSV</span></a></div>
+        <div class="page-actions">{real.length > 1 && <Button icon="layers" onClick={() => go('/logs/compare')}>Compare drives</Button>}<a class="btn btn-secondary" href="/api/drives/file?name=index.csv" download="drive-index.csv"><Icon name="download" size={16} /><span>Summary CSV</span></a></div>
       </div>
       {d?.recording && <Notice tone="ok" icon="live" title={'Recording ' + d.current}>{fmtNumber(d.rows, 0)} readings and {d.events} events so far. Open it after the drive ends for the complete log.</Notice>}
       {index.error && <Notice tone="warn" title={index.cached ? 'Showing the drive list saved on this device' : 'Drive summary unavailable'}>{index.error}</Notice>}
