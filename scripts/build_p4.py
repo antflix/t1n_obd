@@ -14,7 +14,6 @@ FQBN = 'esp32:esp32:esp32p4:UploadSpeed=115200,PSRAM=enabled,FlashSize=32M,ChipV
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--build-path', type=Path, default=Path('/tmp/sprinter-operator-build'))
-    parser.add_argument('--assets-zip', type=Path)
     parser.add_argument('--cli', default=shutil.which('arduino-cli') or str(Path.home()/'.cache/arduino-cli-bin/arduino-cli'))
     args = parser.parse_args()
     # Override only the compiler's extra flags. Replacing build.extra_flags drops
@@ -22,9 +21,8 @@ def main():
     source = (ROOT/'firmware/t1n_obd/t1n_obd.ino').read_text()
     version = re.search(r'#if defined\(CONFIG_IDF_TARGET_ESP32P4\)\s*static const char\* FIRMWARE_VERSION\s*=\s*"([^"]+)"', source)
     if not version: raise RuntimeError('P4 firmware version not found')
-    package = [sys.executable, str(ROOT/'scripts/package_web.py'), '--version', version[1]]
-    if args.assets_zip: package += ['--zip', str(args.assets_zip.resolve())]
-    subprocess.run(package, cwd=ROOT, check=True)
+    subprocess.run([sys.executable, str(ROOT/'scripts/build_operator_tests.py')], cwd=ROOT, check=True)
+    print('Building P4 firmware', version[1])
     subprocess.run([args.cli, 'compile', '--fqbn', FQBN,
                     '--build-property', 'compiler.c.extra_flags=-DLV_CONF_INCLUDE_SIMPLE',
                     '--build-property', 'compiler.cpp.extra_flags=-DLV_CONF_INCLUDE_SIMPLE',

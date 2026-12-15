@@ -1,6 +1,6 @@
 import {useEffect, useMemo, useRef, useState} from 'preact/hooks';
 import {Card, Badge, Icon, Notice, Empty, Spinner, Button, Segmented, Toggle, KeyValue, Tabs, Progress, Modal, useToast} from '../ui.jsx';
-import {api, getJson, getText, uploadFirmware, ApiError} from '../lib/api.js';
+import {api, getJson, getText, uploadFirmware} from '../lib/api.js';
 import {usePoll, useStatus, useMonitor, useAlerts} from '../lib/store.js';
 import {fmtBytes, fmtDuration, fmtAgo, fmtValue, fmtNumber, saveFile} from '../lib/format.js';
 import {pref, setPref, idb} from '../lib/idb.js';
@@ -174,8 +174,7 @@ function Storage() {
           <div style={{height: 12}} />
           <KeyValue rows={[
             ['Primary storage', s.storage?.primary || (s.mounted ? 'microSD' : 'none')], ['Mounted', s.mounted ? 'Yes' : 'No'],
-            ...(s.error ? [['Error', s.error]] : []),
-            ['Web files', (s.files || []).filter(f => f.present).length + ' of ' + (s.files || []).length + ' present']
+            ...(s.error ? [['Error', s.error]] : [])
           ]} />
         </> : <Spinner />}
       </Card>
@@ -448,37 +447,23 @@ function Update() {
   const [file, setFile] = useState(null);
   const [progress, setProgress] = useState(null);
   const [result, setResult] = useState('');
-  const [checking, setChecking] = useState(false);
   const [before] = useState(() => status.data?.firmware);
   const upload = async () => {
     if (!file) return;
     if (!/\.bin$/i.test(file.name)) { toast('Choose a .bin firmware file', 'bad'); return; }
-    if (/firmware-full/i.test(file.name)) { toast('Use the versioned t1n-….bin file, not firmware-full.bin (USB image).', 'bad'); return; }
     if (!confirm('Install ' + file.name + '? The scanner stops diagnostics, installs and restarts. Keep it powered until it comes back.')) return;
     setResult(''); setProgress(0);
     try { const r = await uploadFirmware(file, (a, b) => setProgress(a / b)); setResult(r); }
     catch (e) { setResult(e.message); }
     finally { setProgress(null); }
   };
-  const latest = async () => {
-    if (!confirm('Check GitHub for the newest firmware and install it if newer? The scanner needs internet through its Wi-Fi network and will restart after installing.')) return;
-    setChecking(true); setResult('Checking… this can take a minute.');
-    try { setResult(String(await api.updateLatest())); }
-    catch (e) { setResult(e instanceof ApiError && e.code === 'TIMEOUT' ? 'The scanner is still working or restarting. Wait, then check the running version above.' : e.message); }
-    finally { setChecking(false); }
-  };
   return (
     <div class="grid grid-2">
       <Card title="Installed firmware" icon="chip">
         <div class="stat-value" style={{fontSize: 22, wordBreak: 'break-all'}}>{status.data?.firmware || '…'}</div>
         <p class="muted small">{status.error ? 'Scanner not answering (restarting?)' : 'Confirmed running · updates every few seconds'}{before && status.data?.firmware && before !== status.data.firmware ? ' · changed since this page opened' : ''}</p>
-        <div class="row" style={{marginTop: 14}}>
-          <Button variant="primary" icon="download" disabled={checking} onClick={latest}>{checking ? 'Working…' : 'Check & install latest'}</Button>
-          <a class="btn btn-secondary" href="https://github.com/antflix/t1n_obd/releases/tag/latest" target="_blank" rel="noopener"><Icon name="external" size={17} /><span>Releases</span></a>
-        </div>
-        <p class="faint small" style={{marginTop: 10}}>The release fingerprint (SHA-256) is checked before the scanner restarts.</p>
       </Card>
-      <Card title="Install from a file" icon="upload" subtitle="Use the versioned t1n-1.10.x-….bin file. Not firmware-full.bin (that is the USB image).">
+      <Card title="Install from a file" icon="upload" subtitle="Choose the P4 application image (t1n_obd.ino.bin from a release build).">
         <label class="dropzone">
           <input type="file" accept=".bin" onChange={e => setFile(e.currentTarget.files[0] || null)} />
           <Icon name="upload" size={26} />
@@ -529,10 +514,8 @@ function AppSettings() {
       </Card>
       <Card title="Other scanner pages" icon="link">
         <div class="link-list">
-          <a href="/classic"><Icon name="grid" />Classic interface<span class="faint small">The previous web page</span></a>
-          <a href="/advanced"><Icon name="wrench" />Advanced (raw status)<span class="faint small">Raw JSON and transport log</span></a>
           <a href="/session"><Icon name="download" />Session CSV<span class="faint small">Download using a code from the scanner screen</span></a>
-          <a href="/pi"><Icon name="chip" />Pi dashboard</a>
+          <a href="/wifi"><Icon name="wifi" />Wi-Fi setup<span class="faint small">Works without this app, for changing networks</span></a>
         </div>
       </Card>
       <Card title="About AntLink" icon="info">

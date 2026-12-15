@@ -6,7 +6,6 @@ import hashlib
 import re
 import shutil
 import time
-import zipfile
 import json
 import os
 from pathlib import Path
@@ -14,10 +13,10 @@ import subprocess
 import sys
 
 SCANNER = "http://192.168.8.233"
-# These public routes are served from flash, even when the dashboard is on SD.
-FLASH_TEST_ASSETS = ("www/operator-tests.json", "www/operator-tests.js", "www/operator-tests.css")
+# The Tests catalog route is compiled into the image; a release must carry it.
+CATALOG = "firmware/sdcard/operator-tests.json"
 ORIGIN = "https://github.com/antflix/t1n_obd.git"
-SAFE_DIRS = ("firmware/t1n_obd/", "firmware/sdcard/", "scripts/", "tests/", "design/", "data/", ".codex/", "web/")
+SAFE_DIRS = ("firmware/t1n_obd/", "firmware/sdcard/", "scripts/", "tests/", "data/", ".codex/", "web/")
 SAFE_EXT = {".c", ".cpp", ".h", ".hpp", ".ino", ".py", ".js", ".cjs", ".mjs", ".jsx", ".json", ".css", ".html", ".toml", ".webmanifest"}
 
 
@@ -92,7 +91,7 @@ def checkpoint(allow_upload):
         fcntl.flock(build_lock, fcntl.LOCK_EX)
         release_dir = Path.home() / "sprinter-turn-releases" / commit
         release_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
-        app, bundle = build(commit, release_dir)
+        app, source = build(commit, release_dir)
         if not published:
             return "Build preserved; GitHub verification pending."
         if not allow_upload:
@@ -102,7 +101,7 @@ def checkpoint(allow_upload):
             return "Build preserved; not yet qualified for automatic installation."
         if git("symbolic-ref", "--short", "HEAD") != branch or git("rev-parse", ref) != commit:
             return "Build preserved; a newer checkout superseded installation."
-        return deploy(app, bundle, json.loads(proof.read_text()), release_dir)
+        return deploy(app, source, json.loads(proof.read_text()), release_dir)
 
 
 
@@ -110,38 +109,30 @@ def digest(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def validate_bundle(app, bundle):
-    """Verify the local flash/SD pair with no scanner access."""
-    from provision_sd import FILES
-    with zipfile.ZipFile(bundle) as z:
-        names = z.namelist()
-        if names != list(dict.fromkeys(names)) or "www/manifest.json" not in names:
-            raise RuntimeError("Invalid assets archive.")
-        assets = {n:z.read(n) for n in names}
-    sd = json.loads(assets.pop("www/manifest.json"))
-    target = sd.get("version")
-    if not isinstance(target, str) or not re.fullmatch(r"[A-Za-z0-9.-]+", target):
-        raise RuntimeError("Release bundle lacks a valid firmware version.")
-    if set(assets) != set(sd["sha256"]) or any(
-        not re.fullmatch(r"www/[A-Za-z0-9_.-]+", n) or hashlib.sha256(v).hexdigest() != sd["sha256"][n]
-        for n, v in assets.items()
-    ):
-        raise RuntimeError("Release assets do not match manifest hashes.")
-    if set(assets) != set(FILES[:-1]) | set(FLASH_TEST_ASSETS):
-        raise RuntimeError("Release bundle does not match the SD and flash asset contract.")
+def p4_version(source):
+    text = (source / "firmware/t1n_obd/t1n_obd.ino").read_text()
+    match = re.search(r'#if defined\(CONFIG_IDF_TARGET_ESP32P4\)\s*static const char\* FIRMWARE_VERSION\s*=\s*"([^"]+)"', text)
+    if not match or not re.fullmatch(r"[A-Za-z0-9.-]+", match[1]):
+        raise RuntimeError("Release source lacks a valid P4 firmware version.")
+    return match[1]
+
+
+def validate_app(app, source):
+    """Verify the image matches its own source, with no scanner access."""
+    target = p4_version(source)
     binary = app.read_bytes()
-    for name in FLASH_TEST_ASSETS:
-        if not assets[name] or assets[name] not in binary:
-            raise RuntimeError(f"{name}: packaged Tests asset is not in the firmware.")
-    return target, assets
+    if target.encode() not in binary:
+        raise RuntimeError("Release version is not in the firmware.")
+    if (source / CATALOG).read_bytes() not in binary:
+        raise RuntimeError("Tests catalog is not in the firmware.")
+    return target
 
 
 def build_web(source):
     # Each immutable release holds its own extracted build tree. Only clean
     # dependencies created by this build, never the checkout or project cache.
-    # design/pi-health-preview builds the shared chart runtime; web/ builds the
-    # embedded AntLink app (firmware/t1n_obd/webapp_generated.h).
-    for folder, script in (("design/pi-health-preview", "design/pi-health-preview/build-live.mjs"), ("web", "web/build.mjs")):
+    # web/ builds the embedded AntLink app (firmware/t1n_obd/webapp_generated.h).
+    for folder, script in (("web", "web/build.mjs"),):
         project = source / folder
         if project.resolve() != project.absolute():
             raise RuntimeError("Unexpected symlink in release Web build path.")
@@ -162,44 +153,43 @@ def build_web(source):
 
 def build(commit, out):
     source, archive = out / "source", out / "source.tar"
-    app, bundle = out / "build/t1n_obd.ino.bin", out / "web.zip"
+    app = out / "build/t1n_obd.ino.bin"
     manifest = out / "build.json"
-    if manifest.is_file() and app.is_file() and bundle.is_file() and archive.is_file():
+    if manifest.is_file() and app.is_file() and archive.is_file() and source.is_dir():
         m = json.loads(manifest.read_text())
-        if (m["commit"], m["app"], m["web"], m["source"]) == (commit, digest(app), digest(bundle), digest(archive)):
-            validate_bundle(app, bundle)
-            return app, bundle
+        if (m.get("commit"), m.get("app"), m.get("source")) == (commit, digest(app), digest(archive)):
+            validate_app(app, source)
+            return app, source
     source.mkdir(exist_ok=True)
     with archive.open("wb") as stream:
         subprocess.run(["git", "archive", commit], stdout=stream, check=True)
     run("tar", "-xf", str(archive), "-C", str(source))
     build_web(source)
-    run(sys.executable, "scripts/build_p4.py", "--build-path", str(app.parent),
-        "--assets-zip", str(bundle), cwd=source, timeout=1200)
-    validate_bundle(app, bundle)
-    result = {"commit": commit, "app": digest(app), "web": digest(bundle), "source": digest(archive)}
+    run(sys.executable, "scripts/build_p4.py", "--build-path", str(app.parent), cwd=source, timeout=1200)
+    result = {"commit": commit, "version": validate_app(app, source), "app": digest(app), "source": digest(archive)}
     tmp = out / "build.json.tmp"
     tmp.write_text(json.dumps(result, indent=2) + "\n")
     tmp.replace(manifest)
-    return app, bundle
+    return app, source
 
 
-def deploy(app, bundle, proof, out):
-    # Existing updater and SD readback helpers are reused. A release proof is
-    # written only after feature, profile and rollback checks, never by Stop.
-    from provision_sd import FILES, request, upload
+def deploy(app, source, proof, out):
+    # A release proof is written only after feature, profile and rollback
+    # checks, never by Stop.
     if (out / "installed.json").is_file():
         return "Release already verified on this device."
-    if (proof.get("commit"), proof.get("app"), proof.get("web")) != (out.name, digest(app), digest(bundle)):
+    if (proof.get("commit"), proof.get("app")) != (out.name, digest(app)):
         raise RuntimeError("Release qualification does not match this build.")
     if proof.get("profile") != "rewired-abs23-touch-polled-audio-i2c1":
         raise RuntimeError("Release profile mismatch.")
     if not re.fullmatch(r"[A-Za-z0-9.-]+", proof.get("from", "")):
         raise RuntimeError("Release proof lacks the expected installed version.")
+    def fetch(path):
+        return run("curl", "--noproxy", "*", "-fsS", "--max-time", "5", SCANNER+path,
+                   capture=True, stderr=subprocess.DEVNULL).stdout
     def get(path):
-        return json.loads(run("curl", "--noproxy", "*", "-fsS", "--max-time", "3", SCANNER+path,
-                              capture=True, stderr=subprocess.DEVNULL).stdout)
-    target, assets = validate_bundle(app, bundle)
+        return json.loads(fetch(path))
+    target = validate_app(app, source)
     if target == proof["from"] or target != proof.get("version"):
         raise RuntimeError("Release needs a unique target firmware version.")
     try:
@@ -232,18 +222,8 @@ def deploy(app, bundle, proof, out):
                 pass
         else:
             return "OTA attempt not verified; no automatic retry."
-    if any(status.get(k) for k in ("connected", "busy", "polling")):
-        return "ESP firmware verified; SD asset sync deferred while scanner is busy."
-    # This content is compiled into the image. The SD endpoint intentionally
-    # rejects these names; writing them there cannot update the active routes.
-    for n in FLASH_TEST_ASSETS:
-        if hashlib.sha256(request(SCANNER, n.removeprefix("www"), timeout=5)).digest() != hashlib.sha256(assets[n]).digest():
-            raise RuntimeError(f"{n}: embedded Tests asset does not match the release.")
-    if get("/api/sd/status").get("mounted"):
-        with zipfile.ZipFile(bundle) as z:
-            # FILES ends with the activation manifest, after verified readbacks.
-            for n in FILES:
-                upload(SCANNER, n.split("/")[1], z.read(n))
+    if fetch("/operator-tests.json") != (source / CATALOG).read_text():
+        raise RuntimeError("Installed Tests catalog does not match the release.")
     (out / "installed.json").write_text(json.dumps({"version":target, "at":time.time()})+"\n")
     return "ESP firmware verified: " + target
 

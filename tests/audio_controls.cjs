@@ -2,7 +2,7 @@
 // Pure browser/controller and real portable HTTP-handler contract; no networking.
 const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('node:path'),vm=require('node:vm'),{spawnSync}=require('node:child_process');
 const root=path.resolve(__dirname,'..'),work=path.join(root,'.workbench/web-audio-tests');fs.mkdirSync(work,{recursive:true});
-const esbuild=require(require.resolve('esbuild',{paths:[path.join(root,'design/pi-health-preview')]}));
+const esbuild=require(require.resolve('esbuild',{paths:[path.join(root,'web')]}));
 const source=fs.readFileSync(path.join(root,'firmware/sdcard/audible-alerts.js'),'utf8');
 const code=esbuild.transformSync(source,{format:'cjs',target:'node18'}).code;
 const context={module:{exports:{}},exports:{},URLSearchParams,AbortController,setTimeout,clearTimeout};vm.runInNewContext(code,context);

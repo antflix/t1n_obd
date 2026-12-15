@@ -49,12 +49,12 @@ with tempfile.TemporaryDirectory(prefix='antlink-web-') as folder:
         '--log-level=warning', '--loader:.png=dataurl', '--outfile=' + str(bundle))
     run('node', str(bundle), str(folder / 'pack.bin'))
 
-# Firmware: "/" is the app on the P4, the previous page stays at /classic, the
-# fault library is downloadable, and large replies are sent from the loop.
+# Firmware: "/" is the app, the legacy pages are gone, the fault library is
+# downloadable, and large replies are sent from the loop.
 setup = (FW / '90_setup.ino').read_text()
 app = (FW / '42_web_app.ino').read_text()
 assert 'web.on("/",HTTP_GET,webAppServeIndex);' in setup
-assert 'web.on("/classic",HTTP_GET,classicPage);' in setup and 'webAppRoutes();' in setup
+assert 'webAppRoutes();' in setup and '"/classic"' not in setup and 'classicPage' not in setup
 assert 'webAppSendTick();' in setup
 assert '"/api/dtc-pack/file"' in app and 'MSG_DONTWAIT' in app and 'If-None-Match' in app
 print('AntLink web app checks PASS')

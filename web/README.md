@@ -1,6 +1,6 @@
 # AntLink web app
 
-The browser interface served by the scanner at `/` (P4 firmware). It is built with Preact and ECharts and embedded in the firmware. The previous page is still at `/classic`.
+The browser interface served by the scanner at `/` (P4 firmware). It is built with Preact and ECharts and embedded in the firmware. `/wifi` and `/update` remain as plain fallback pages.
 
 ```sh
 cd web

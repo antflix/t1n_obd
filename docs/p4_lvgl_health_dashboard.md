@@ -9,10 +9,10 @@ board flags. Replacing `build.extra_flags` discards `BOARD_HAS_PSRAM` even when
 the menu says PSRAM is enabled. The board settings are ESP32P4, 32 MB flash,
 PSRAM enabled, post-v3 chip, and app5M_fat24M_32MB partition scheme.
 
-Before compiling P4 firmware, run `npm ci --prefix design/pi-health-preview`
-and `node design/pi-health-preview/build-live.mjs` to generate the compressed
-shared chart runtime in program flash. The P4 serves it with an ETag for browser
-caching; sensor history continues to be stored on microSD.
+Before compiling P4 firmware, run `npm ci --prefix web` and `node web/build.mjs`
+to generate the embedded AntLink web app (`webapp_generated.h`). The P4 serves
+it gzip-compressed with ETags for browser caching; sensor history continues to
+be stored on microSD.
 
 The bounded 256 KiB LVGL arena prefers PSRAM and falls back to internal RAM.
 It is reserved and checked before LVGL initialization. If neither allocation

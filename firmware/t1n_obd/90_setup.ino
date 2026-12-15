@@ -85,17 +85,7 @@ String wifiPage(){
   return R"UI(<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>T1N Wi-Fi</title><style>body{font:16px system-ui;background:#091423;color:#f2f6ff;max-width:620px;margin:auto;padding:22px}section{background:#152539;border:1px solid #33506e;border-radius:15px;padding:18px;margin-top:15px}input,button{font:inherit;padding:12px;margin:7px 0;border-radius:9px}input{width:100%;box-sizing:border-box}button{background:#2779e6;color:#fff;border:0}a{color:#9fcaff}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style></head><body><a href="/">Back to scanner</a><h2>Van Wi-Fi connection</h2><section><pre id="status">Checking...</pre><button onclick="refresh()">Refresh status</button><button onclick="scan()">Scan nearby networks</button><pre id="scanOutput"></pre></section><section><h3>Change Wi-Fi credentials</h3><p>Only use if the built-in AntNet connection fails. Saved settings override the GitHub build credentials.</p><form action="/wifi/save" method="POST"><label>Wi-Fi network<input name="ssid" id="ssid" required maxlength="32"></label><label>Wi-Fi password<input name="password" type="password" required minlength="8" maxlength="63"></label><button type="submit">Save and reconnect</button></form></section><script>async function scan(){let p=document.querySelector("#scanOutput");p.textContent="Scanning...";try{let d=await(await fetch("/api/wifi/scan")).json();p.textContent=d.error?d.error:(d.networks.map(x=>x.ssid+" / "+x.rssi+" dBm / channel "+x.channel).join(String.fromCharCode(10))||"Scan completed: 0 networks");}catch(e){p.textContent="Wi-Fi scan error: "+String(e)}}async function refresh(){try{let d=await(await fetch('/api/wifi',{cache:'no-store'})).json();document.querySelector('#status').textContent='Network: '+d.ssid+'\nSource: '+d.source+'\nWi-Fi: '+d.status+' (code '+d.statusCode+')\nStation IP: '+d.stationIP+'\nSignal: '+d.rssi+' dBm\nPassword configured: '+d.passwordConfigured+' ('+d.passwordLength+' characters)\nAccess point: '+d.apIP+'\nLast event: '+d.lastEvent+'\nDisconnect reason: '+d.disconnectReason+' ('+d.disconnectExplanation+')'+'\nConnection attempts: '+d.connectAttempts+'\nEvent age: '+d.eventAgeSeconds+' seconds';document.querySelector('#ssid').value=d.ssid||'';}catch(e){document.querySelector('#status').textContent='Unable to retrieve status: '+e}}refresh();setInterval(refresh,4000)</script></body></html>)UI";
 }
 
-#ifdef T1N_USE_GZIP_PAGE
-#include "scanner_ui_gzip_generated.h"
-#include "advanced_ui_gzip_generated.h"
-#endif
-
-#include "shared_client_generated.h"
 #include "operator_assets_generated.h"
-#include "shared_theme_generated.h"
-#if defined(CONFIG_IDF_TARGET_ESP32P4)
-#include "chart_runtime_generated.h"
-#endif
 void sendTextResponse(const String &text){
   web.setContentLength(text.length());
   web.send(200,"text/plain; charset=utf-8","");
@@ -196,30 +186,7 @@ void setupRoutes(){
    web.send(409,"application/json","{\"ok\":false,\"code\":\"AUTOMATIC_MONITORING\",\"error\":\"Automatic monitoring owns diagnostics; manual commands are unavailable\"}");
  });
 
-web.on("/t1n-data.js",HTTP_GET,[]{
-  web.sendHeader("Cache-Control","no-store");
-  web.send_P(200,"application/javascript; charset=utf-8",T1N_SHARED_CLIENT);
-});
-web.on("/t1n-ui.css",HTTP_GET,[]{
-  web.sendHeader("Cache-Control","no-store");
-  web.send_P(200,"text/css; charset=utf-8",T1N_SHARED_THEME);
-});
-web.on("/t1n-ui.js",HTTP_GET,[]{
-#if defined(CONFIG_IDF_TARGET_ESP32P4)
-  web.sendHeader("Cache-Control","public, max-age=0, must-revalidate");
-  web.sendHeader("ETag",T1N_CHART_ETAG);
-  if(web.header("If-None-Match")==T1N_CHART_ETAG){web.send(304);return;}
-  web.sendHeader("Content-Encoding","gzip");
-  web.send_P(200,"application/javascript; charset=utf-8",(const char*)T1N_CHART_GZIP,T1N_CHART_GZIP_LEN);
-#else
-  if(sdServePage("/www/t1n-ui.js.gz","application/javascript; charset=utf-8"))return;
-  web.send(503,"application/javascript; charset=utf-8","/* Shared chart library unavailable: install the matching microSD dashboard assets. */");
-#endif
-});
-web.on("/pi",HTTP_GET,[]{
-  if(sdServePage("/www/pi.html.gz"))return;
-  web.send(503,"text/html; charset=utf-8","<!doctype html><meta name=viewport content=width=device-width><title>T1N display unavailable</title><h2>Pi display unavailable</h2><p>Mount the microSD card and install the matching dashboard files.</p><p><a href='/'>Open scanner</a></p><script>setTimeout(()=>location.reload(),10000)</script>");
-});
+
 web.on("/api/sd/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",sdStatusJson());});
 web.on("/api/sd/test",HTTP_POST,[]{String msg;bool ok=sdTestCard(msg);web.send(ok?200:409,"text/plain",msg);});
 web.on("/api/sd/upload",HTTP_POST,sdUploadFinish,sdUploadChunk);
@@ -261,8 +228,6 @@ web.on("/api/hardware/lines",HTTP_GET,[]{web.sendHeader("Cache-Control","no-stor
 web.on("/api/hzr/blower/pulse",HTTP_POST,[]{bool ok=operatorAction("start",1,0,web.arg("confirmed")=="yes");operatorSendStatus(ok?202:409);});
 operatorRoutes();
 web.on("/operator-tests.json",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send_P(200,"application/json",OP_CATALOG);});
-web.on("/operator-tests.js",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send_P(200,"application/javascript",OP_JS);});
-web.on("/operator-tests.css",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send_P(200,"text/css",OP_CSS);});
 web.on("/api/tests/pointer/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",pointerStatusJson());});
 web.on("/api/tests/pointer/start",HTTP_POST,[]{bool ok=web.arg("confirmed")=="yes"&&pointerStart();web.send(ok?200:409,"application/json",pointerStatusJson());});
 web.on("/api/tests/pointer/stop",HTTP_POST,[]{bool ok=pointerStop();web.send(ok?200:409,"application/json",pointerStatusJson());});
@@ -288,33 +253,8 @@ web.on("/wifi/save",HTTP_POST,[]{
   web.sendHeader("Location","/wifi",true);web.send(303,"text/plain","Saved; reconnecting");
   wifiUseSaved(ssid,password,"Web UI saved settings");
 });
-// The previous web page stays available at /classic (and is "/" on boards
-// without the embedded AntLink app).
-auto classicPage=[]{
-  if(sdServePage("/www/index.html"))return;
-  web.sendHeader("Cache-Control","no-store");
-#ifdef T1N_USE_GZIP_PAGE
-  web.sendHeader("Content-Encoding","gzip");
-  web.send_P(200,"text/html; charset=utf-8",(const char*)SCANNER_UI_GZIP,SCANNER_UI_GZIP_LEN);
-#else
-  web.send(200,"text/html; charset=utf-8",scannerPage());
-#endif
-};
-#if defined(CONFIG_IDF_TARGET_ESP32P4)
 web.on("/",HTTP_GET,webAppServeIndex);
-#else
-web.on("/",HTTP_GET,classicPage);
-#endif
-web.on("/classic",HTTP_GET,classicPage);
 webAppRoutes();
-web.on("/advanced",HTTP_GET,[]{if(sdServePage("/www/advanced.html"))return;web.sendHeader("Cache-Control","no-store");
-#ifdef T1N_USE_GZIP_PAGE
-  web.sendHeader("Content-Encoding","gzip");
-  web.send_P(200,"text/html; charset=utf-8",(const char*)ADVANCED_UI_GZIP,ADVANCED_UI_GZIP_LEN);
-#else
-  web.send(200,"text/html; charset=utf-8",advancedPage());
-#endif
-});
 web.on("/update",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store, no-cache, must-revalidate");web.sendHeader("Pragma","no-cache");web.send(200,"text/html; charset=utf-8",updatePage());});
 web.on("/api/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",moduleStatusJson());});
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
@@ -355,11 +295,6 @@ web.on("/api/shared-probe/targets",HTTP_GET,[]{web.send(200,"application/json",s
 
 web.on("/status",HTTP_GET,[]{web.send(200,"application/json",statusJson());});web.on("/live",HTTP_GET,[]{web.send(200,"application/json",liveJson());});web.on("/dtc",HTTP_GET,[]{sendTextResponse(dtcText);});web.on("/log",HTTP_GET,[]{sendTextResponse(logText);});web.on("/api/raw-log.txt",HTTP_GET,[]{web.sendHeader("Content-Disposition","attachment; filename=t1n_scanner_raw_log.txt");sendTextResponse(logText);});web.on("/log/clear",HTTP_POST,[]{logText="";web.send(200,"text/plain","CLEARED");});web.on("/config",HTTP_GET,[]{web.send(200,"application/json",configJson());});
 
-web.on("/api/update-latest",HTTP_POST,[]{
-#ifdef T1N_ABS_OFF_QUALIFICATION
-if(absQualificationRejectUpdate())return;
-#endif
-if(busy||operatorOwns()){web.send(409,"text/plain","Scanner busy or output cleanup pending");return;}activity("Firmware update check/install requested");livePolling=false;diagnosticSession=false;releaseKL();String v,u,sha,r;if(!fetchLatestManifest(v,u,sha,r)){web.send(502,"text/plain","Manifest failed: "+r);return;}bool ok=installFirmwareFromUrl(u,sha,r);web.sendHeader("Connection","close");web.send(ok?200:500,"text/plain",ok?"Installed "+v+". "+r+". Rebooting...":r);if(ok){delay(800);ESP.restart();}});
 web.on("/api/update",HTTP_POST,[]{
 #ifdef T1N_ABS_OFF_QUALIFICATION
 if(absQualificationRejectUpdate())return;

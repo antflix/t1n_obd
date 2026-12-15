@@ -149,10 +149,7 @@ assert 't1nmonitor' not in monitor
 for p in (ROOT/'firmware/t1n_obd').glob('*.ino'):
     for obsolete in ['autoReconnect','reconnectAtMs','jobConnect']:
         assert obsolete not in p.read_text(),(p.name,obsolete)
-mobile=(ROOT/'firmware/t1n_obd/50_scanner_ui.ino').read_text()
 advanced=(ROOT/'firmware/t1n_obd/40_advanced_ui.ino').read_text()
-for obsolete in ['connectActive','disconnectActive','pollOn','pollOff','testCmd','cr2TestPanel','readDtc','readGroupOnce','buildActuators']:
-    assert obsolete not in mobile,obsolete
 for obsolete in ['sendRaw','clearDtc','saveCfg','probeGroup','CONNECT CR2','/connect','/poll/']:
     assert obsolete not in advanced,obsolete
 assert not (ROOT/'firmware/t1n_obd/25_engine_tests.ino').exists()

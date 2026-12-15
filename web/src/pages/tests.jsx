@@ -1,4 +1,4 @@
-// Actuator and read-only tests. A faithful port of firmware/sdcard/operator-tests.js:
+// Actuator and read-only tests, driven by the catalog at /operator-tests.json:
 // browsing and reading status never sends a command; every output needs an
 // explicit setup confirmation; a test this page started is cancelled if the
 // page is left while it is running; recovery needs a physical confirmation.
@@ -57,7 +57,7 @@ export function Tests({testId}) {
       .catch(() => { setCatalog([]); setCatalogError('Test catalog unavailable. Reload the matching firmware/UI assets.'); });
   }, []);
 
-  // Status every second while this page is open (the classic page did the same).
+  // Status every second while this page is open.
   useEffect(() => {
     let stop = false;
     const refresh = async () => {

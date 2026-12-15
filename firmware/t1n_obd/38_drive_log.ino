@@ -326,22 +326,7 @@ static String driveLogJson(){
   }
   return out+"]}";
 }
-static const char DRIVE_LOG_PAGE[]=R"PAGE(<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Drive logs</title>
-<style>body{font:16px system-ui,sans-serif;background:#0a1421;color:#f1f7fc;margin:0;padding:16px;max-width:760px}a{color:#77eee1}table{border-collapse:collapse;width:100%}td,th{padding:8px;border-bottom:1px solid #24394a;text-align:left}.m{color:#9fb8ca}</style>
-<h1>Drive logs</h1><p class="m" id="s">Loading...</p><p><a href="/api/drives/file?name=index.csv">Download drive summary (index.csv)</a></p>
-<table><thead><tr><th>Drive</th><th>Size</th><th></th></tr></thead><tbody id="t"></tbody></table>
-<p class="m">Each file has every reading as it changed, transmission and climate readings from their checks, and the activity log. Times are seconds since the drive started.</p>
-<script>
-const kb=b=>b>1048576?(b/1048576).toFixed(1)+' MB':Math.max(1,Math.round(b/1024))+' KB';
-fetch('/api/drives').then(r=>r.json()).then(j=>{
- document.getElementById('s').textContent=(j.sdReady?'Stored on '+j.storage+'. ':'No storage mounted. ')+(j.recording?'Recording '+j.current+'. ':'Not recording (starts with the engine). ')+j.drives.length+' drives, '+kb(j.totalBytes)+' of '+kb(j.capBytes)+' kept; oldest are removed first.';
- const t=document.getElementById('t');
- for(const d of j.drives){const r=t.insertRow();r.insertCell().textContent=d.name+(d.name==j.current?' (recording)':'');r.insertCell().textContent=kb(d.bytes);
-  const a=document.createElement('a');a.href='/api/drives/file?name='+encodeURIComponent(d.name);a.textContent='Download';r.insertCell().appendChild(a);}
-}).catch(e=>{document.getElementById('s').textContent='Could not load: '+e;});
-</script></html>)PAGE";
 void driveLogRoutes(){
-  web.on("/drives",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"text/html; charset=utf-8",DRIVE_LOG_PAGE);});
   web.on("/api/drives",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",driveLogJson());});
   web.on("/api/drives/file",HTTP_GET,driveLogFileSend);
 }

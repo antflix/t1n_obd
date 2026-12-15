@@ -77,8 +77,7 @@ static void storeMoveList(){
   StoreMove &m=storeMove;m.count=0;
   // Small logs first, so they are moved before the engine writes new entries.
   static const char *const fixed[]={"/t1nlogs/monitor_events.csv","/t1nlogs/dtc_events.csv","/t1nlogs/hist_now.dat",
-    "/t1nlogs/hist_15m.dat","/t1nlogs/hist_day.dat","/dtc/pack.bin","/www/manifest.json","/www/index.html",
-    "/www/advanced.html","/www/pi.html.gz","/www/troubleshoot.html.gz","/www/t1n-ui.js.gz"};
+    "/t1nlogs/hist_15m.dat","/t1nlogs/hist_day.dat","/dtc/pack.bin"};
   for(const char *path:fixed)if(SD.exists(path)&&!FFat.exists(path)&&m.count<48)m.paths[m.count++]=path;
   m.phase=StoreMove::Phase::Copying;m.index=0;
 }
@@ -181,41 +180,7 @@ String sdStatusJson() {
       +",\"capacityMiB\":"+String((unsigned long)(SD.totalBytes()/1048576ULL))
       +",\"usedMiB\":"+String((unsigned long)(SD.usedBytes()/1048576ULL));
   }
-  const char* names[]={"index.html","advanced.html","pi.html.gz","troubleshoot.html.gz","t1n-ui.js.gz","manifest.json"};
-  out+=",\"files\":[";
-  for(size_t i=0;i<sizeof(names)/sizeof(names[0]);i++){
-    if(i)out+=",";
-    String name=names[i],path="/www/"+name;
-    fs::FS *where=assetFs(path);
-    File file=where?where->open(path,FILE_READ):File();
-    out+="{\"name\":\""+name+"\",\"present\":"+String(file?"true":"false")
-       +",\"bytes\":"+String(file?file.size():0)+"}";
-    if(file)file.close();
-  }
-  return out+"]}";
-}
-bool sdUiReady(){
-  fs::FS *where=assetFs("/www/manifest.json");
-  if(!where)return false;
-  File manifest=where->open("/www/manifest.json",FILE_READ);
-  if(!manifest||manifest.size()>4096){if(manifest)manifest.close();return false;}
-  String body=manifest.readString();manifest.close();
-  int key=body.indexOf("\"version\"");
-  int colon=key<0?-1:body.indexOf(':',key+9);
-  int quote=colon<0?-1:body.indexOf('"',colon+1);
-  int end=quote<0?-1:body.indexOf('"',quote+1);
-  return end>quote&&body.substring(quote+1,end)==FIRMWARE_VERSION;
-}
-bool sdServePage(const char*path,const char*contentType="text/html; charset=utf-8") {
-  if(!sdUiReady())return false;
-  fs::FS *where=assetFs(path);
-  if(!where)return false;
-  File f=where->open(path,FILE_READ);
-  if(!f||f.isDirectory()){if(f)f.close();return false;}
-  web.sendHeader("Cache-Control","no-store");
-  web.streamFile(f,contentType);
-  f.close();
-  return true;
+  return out+"}";
 }
 bool sdTestCard(String &result) {
   if(!sdReady){result=sdLastError;return false;}

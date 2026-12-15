@@ -1,4 +1,3 @@
-import hashlib
 import json
 from pathlib import Path
 import subprocess
@@ -8,11 +7,9 @@ from concurrent.futures import ThreadPoolExecutor
 import tempfile
 import unittest
 from unittest.mock import patch
-import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import end_turn_release as release
-import provision_sd
 
 
 class ReleaseTests(unittest.TestCase):
@@ -70,7 +67,7 @@ class ReleaseTests(unittest.TestCase):
                     (out / "approved.json").write_text("{}")
                     first_build.set()
                     self.assertTrue(release_build.wait(5))
-                return out / "app", out / "web"
+                return out / "app", out / "source"
             with patch.object(release, "git", git), patch.object(release, "run", run), patch.object(release, "staged_paths", side_effect=lambda: state["staged"]), patch.object(release, "build", build), patch.object(release, "deploy") as deploy, patch.object(Path, "home", return_value=Path(d)), ThreadPoolExecutor(max_workers=2) as pool:
                 first = pool.submit(release.checkpoint, True)
                 try:
@@ -89,86 +86,80 @@ class ReleaseTests(unittest.TestCase):
                 self.assertEqual(pushes, ["a", "b"])
                 self.assertEqual(builds, ["a", "b"])
 
-    def build_fake_candidate(self, out, extras=()):
-        app, bundle = out/"app.bin", out/"web.zip"
-        assets = {name:name.encode() for name in (*provision_sd.FILES[:-1], *release.FLASH_TEST_ASSETS, *extras)}
-        app.write_bytes(b"mock" + b"\0".join(assets[n] for n in release.FLASH_TEST_ASSETS))
-        with zipfile.ZipFile(bundle,"w") as z:
-            for name, data in assets.items():
-                z.writestr(name, data)
-            z.writestr("www/manifest.json",json.dumps({"version":"v2","sha256":{
-                name:hashlib.sha256(data).hexdigest() for name, data in assets.items()}}))
-        proof = {"commit":out.name,"version":"v2","from":"v1","profile":"rewired-abs23-touch-polled-audio-i2c1","app":release.digest(app),"web":release.digest(bundle)}
-        return app, bundle, proof
+    VERSION = "1.10.99-p4-test"
 
-    def fake_installed_status(self, *args, **kwargs):
-        responses = {"/api/status":{"firmware":"v2"}, "/api/display/status":{"uiReady":True},
-                     "/api/sd/status":{"mounted":True}}
-        assert "-F" not in args
-        path = args[-1].removeprefix(release.SCANNER)
-        return subprocess.CompletedProcess(args, 0, json.dumps(responses[path]))
+    def build_fake_candidate(self, out, catalog=b'{"tests":[]}'):
+        source = out / "source"
+        (source / "firmware/t1n_obd").mkdir(parents=True)
+        (source / "firmware/sdcard").mkdir(parents=True)
+        (source / "firmware/t1n_obd/t1n_obd.ino").write_text(
+            '#if defined(CONFIG_IDF_TARGET_ESP32P4)\nstatic const char* FIRMWARE_VERSION = "%s";\n#endif\n' % self.VERSION)
+        (source / release.CATALOG).write_bytes(catalog)
+        app = out / "app.bin"
+        app.write_bytes(b"mock\0" + self.VERSION.encode() + b"\0" + catalog)
+        proof = {"commit":out.name, "version":self.VERSION, "from":"v1",
+                 "profile":"rewired-abs23-touch-polled-audio-i2c1", "app":release.digest(app)}
+        return app, source, proof
+
+    def fake_scanner(self, catalog='{"tests":[]}'):
+        calls = []
+        def run(*args, **kwargs):
+            calls.append(args)
+            path = args[-1].removeprefix(release.SCANNER)
+            if "-F" in args:
+                return subprocess.CompletedProcess(args, 0, "ok")
+            body = {"/api/status": json.dumps({"firmware":self.VERSION}),
+                    "/api/display/status": json.dumps({"uiReady":True}),
+                    "/operator-tests.json": catalog}[path]
+            return subprocess.CompletedProcess(args, 0, body)
+        return run, calls
 
     def test_offline_never_attempts_upload(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
-            app, bundle, proof = self.build_fake_candidate(out)
+            app, source, proof = self.build_fake_candidate(out)
             with patch.object(release,"run",side_effect=subprocess.CalledProcessError(7,["curl"])) as curl:
-                self.assertIn("offline",release.deploy(app,bundle,proof,out))
+                self.assertIn("offline",release.deploy(app,source,proof,out))
                 self.assertEqual(curl.call_count,1)
                 self.assertNotIn("-F", curl.call_args.args)
                 self.assertFalse((out/"ota-attempted").exists())
 
-    def test_verifies_flash_routes_and_only_writes_sd_assets(self):
+    def test_installed_release_checks_embedded_catalog(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
-            app, bundle, proof = self.build_fake_candidate(out)
-            with patch.object(release,"run",side_effect=self.fake_installed_status), \
-                 patch.object(provision_sd,"request",side_effect=lambda base, path, **kwargs: ("www"+path).encode()) as read, \
-                 patch.object(provision_sd,"upload") as write:
-                self.assertIn("verified: v2",release.deploy(app,bundle,proof,out))
-                self.assertEqual([c.args[1] for c in read.call_args_list],
-                                 [n.removeprefix("www") for n in release.FLASH_TEST_ASSETS])
-                self.assertEqual([c.args[1] for c in write.call_args_list],
-                                 [n.split("/")[1] for n in provision_sd.FILES])
-                self.assertTrue((out/"installed.json").exists())
+            app, source, proof = self.build_fake_candidate(out)
+            run, calls = self.fake_scanner()
+            with patch.object(release,"run",side_effect=run):
+                self.assertIn("verified: " + self.VERSION, release.deploy(app,source,proof,out))
+            self.assertFalse(any("-F" in c for c in calls))
+            self.assertEqual(calls[-1][-1], release.SCANNER + "/operator-tests.json")
+            self.assertTrue((out/"installed.json").exists())
 
-    def test_bad_flash_bytes_leave_sd_and_completion_marker_untouched(self):
+    def test_wrong_served_catalog_leaves_completion_marker_untouched(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
-            app, bundle, proof = self.build_fake_candidate(out)
-            with patch.object(release,"run",side_effect=self.fake_installed_status), \
-                 patch.object(provision_sd,"request",return_value=b"wrong"), \
-                 patch.object(provision_sd,"upload") as write:
-                with self.assertRaisesRegex(RuntimeError, "embedded Tests asset"):
-                    release.deploy(app,bundle,proof,out)
-                write.assert_not_called()
-                self.assertFalse((out/"installed.json").exists())
+            app, source, proof = self.build_fake_candidate(out)
+            run, _ = self.fake_scanner(catalog="wrong")
+            with patch.object(release,"run",side_effect=run):
+                with self.assertRaisesRegex(RuntimeError, "Tests catalog"):
+                    release.deploy(app,source,proof,out)
+            self.assertFalse((out/"installed.json").exists())
 
-    def test_unexpected_zip_asset_rejected_before_scanner_io(self):
+    def test_image_from_other_source_rejected_before_scanner_io(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
-            app, bundle, proof = self.build_fake_candidate(out, ("www/unexpected.html",))
-            with patch.object(release,"run") as run:
-                with self.assertRaisesRegex(RuntimeError,"asset contract"):
-                    release.deploy(app,bundle,proof,out)
-                run.assert_not_called()
-
-    def test_cross_build_pair_rejected_even_when_each_hash_matches_proof(self):
-        with tempfile.TemporaryDirectory() as d:
-            out = Path(d)
-            app, bundle, proof = self.build_fake_candidate(out)
-            app.write_bytes(app.read_bytes().replace(b"www/operator-tests.json", b"other catalog"))
-            proof["app"] = release.digest(app)
-            with patch.object(release, "run", side_effect=subprocess.CalledProcessError(7, ["curl"])) as run:
+            app, source, proof = self.build_fake_candidate(out)
+            (source / release.CATALOG).write_bytes(b'{"tests":[1]}')
+            with patch.object(release, "run") as run:
                 with self.assertRaisesRegex(RuntimeError, "not in the firmware"):
-                    release.deploy(app, bundle, proof, out)
+                    release.deploy(app, source, proof, out)
                 run.assert_not_called()
             self.assertFalse((out/"ota-attempted").exists())
 
-    def test_cached_pair_revalidated_without_rebuild_or_scanner_contact(self):
+    def test_cached_build_revalidated_without_rebuild_or_scanner_contact(self):
         with tempfile.TemporaryDirectory() as d:
             out = Path(d)
-            app, bundle, _ = self.build_fake_candidate(out)
+            app, source, _ = self.build_fake_candidate(out)
             (out/"build").mkdir()
             app = app.rename(out/"build/t1n_obd.ino.bin")
             archive = out/"source.tar"
@@ -176,10 +167,10 @@ class ReleaseTests(unittest.TestCase):
             manifest = out/"build.json"
             def cache():
                 manifest.write_text(json.dumps({"commit":"mock", "app":release.digest(app),
-                    "web":release.digest(bundle), "source":release.digest(archive)}))
+                    "source":release.digest(archive)}))
             cache()
             with patch.object(release,"run") as run:
-                self.assertEqual(release.build("mock",out),(app,bundle))
+                self.assertEqual(release.build("mock",out),(app,source))
                 app.write_bytes(b"other firmware")
                 cache()
                 with self.assertRaisesRegex(RuntimeError, "not in the firmware"):
@@ -188,43 +179,38 @@ class ReleaseTests(unittest.TestCase):
 
     def test_web_dependencies_cleaned_on_success_and_both_failures(self):
         for fail in (None, "npm", "node"):
-            for failing in ("design/pi-health-preview", "web"):
-                with self.subTest(fail=fail, project=failing), tempfile.TemporaryDirectory() as d:
-                    source = Path(d).resolve() / "source"
-                    projects = [source / "design/pi-health-preview", source / "web"]
-                    for project in projects:
-                        project.mkdir(parents=True)
-                    cache = Path(d) / "outside"
-                    cache.write_text("keep")
-                    built = []
-                    def run(*args, **kwargs):
-                        self.assertEqual(kwargs["cwd"], source)
-                        if args[0] == "npm":
-                            project = source / args[args.index("--prefix") + 1]
-                            (project / "node_modules").mkdir()
-                            (project / "node_modules" / "external").symlink_to(cache)
-                        else:
-                            project = source / Path(args[1]).parts[0] if args[1].startswith("web/") else source / "design/pi-health-preview"
-                            self.assertTrue((project / "node_modules").is_dir())
-                            (project / "generated.js").write_text("bundle")
-                            built.append(project)
-                        if args[0] == fail and project == source / failing:
-                            raise subprocess.CalledProcessError(1,args)
-                    with patch.object(release,"run",side_effect=run):
-                        if fail:
-                            with self.assertRaises(subprocess.CalledProcessError):
-                                release.build_web(source)
-                        else:
+            with self.subTest(fail=fail), tempfile.TemporaryDirectory() as d:
+                source = Path(d).resolve() / "source"
+                project = source / "web"
+                project.mkdir(parents=True)
+                cache = Path(d) / "outside"
+                cache.write_text("keep")
+                built = []
+                def run(*args, **kwargs):
+                    self.assertEqual(kwargs["cwd"], source)
+                    if args[0] == "npm":
+                        (project / "node_modules").mkdir()
+                        (project / "node_modules" / "external").symlink_to(cache)
+                    else:
+                        self.assertEqual(args[1], "web/build.mjs")
+                        self.assertTrue((project / "node_modules").is_dir())
+                        built.append(project)
+                    if args[0] == fail:
+                        raise subprocess.CalledProcessError(1,args)
+                with patch.object(release,"run",side_effect=run):
+                    if fail:
+                        with self.assertRaises(subprocess.CalledProcessError):
                             release.build_web(source)
-                            self.assertEqual(built, projects)
-                    for project in projects:
-                        self.assertFalse((project / "node_modules").exists())
-                    self.assertEqual(cache.read_text(),"keep")
+                    else:
+                        release.build_web(source)
+                        self.assertEqual(built, [project])
+                self.assertFalse((project / "node_modules").exists())
+                self.assertEqual(cache.read_text(),"keep")
 
     def test_web_does_not_delete_preexisting_or_follow_linked_dependencies(self):
         with tempfile.TemporaryDirectory() as d:
             source = Path(d).resolve() / "source"
-            deps = source / "design/pi-health-preview/node_modules"
+            deps = source / "web/node_modules"
             deps.mkdir(parents=True)
             with patch.object(release,"run"):
                 release.build_web(source)

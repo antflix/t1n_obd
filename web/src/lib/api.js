@@ -5,6 +5,26 @@ import T1NData from '../../../firmware/sdcard/t1n-data.js';
 export const D = T1NData;
 export const client = T1NData.createClient();
 
+// The scanner runs one saved-history query at a time and answers a second
+// one with HISTORY_QUERY_BUSY. Run ours one after another, and wait and
+// retry if the scanner's own screen happens to be querying.
+const rawHistory = client.history.bind(client);
+let historyQueue = Promise.resolve();
+client.history = query => {
+  const run = async () => {
+    for (let attempt = 0; ; attempt++) {
+      try { return await rawHistory(query); }
+      catch (error) {
+        if (attempt < 5 && /BUSY|in progress/i.test((error.code || '') + ' ' + error.message)) { await new Promise(r => setTimeout(r, 400 * (attempt + 1))); continue; }
+        throw error;
+      }
+    }
+  };
+  const result = historyQueue.then(run);
+  historyQueue = result.catch(() => {});
+  return result;
+};
+
 export class ApiError extends Error {
   constructor(message, {status = 0, code = ''} = {}) { super(message); this.status = status; this.code = code; }
 }
@@ -112,7 +132,6 @@ export const api = {
   sdTest: () => postForm('/api/sd/test'),
   clearActivity: () => postForm('/api/activity-log/clear'),
   saveWifi: (ssid, password) => postForm('/wifi/save', {ssid, password}),
-  updateLatest: () => postForm('/api/update-latest', {}, 30000),
   testAction: fields => postForm('/api/tests/action', fields, 9000)
 };
 
