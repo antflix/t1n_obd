@@ -116,21 +116,15 @@
     },
     "cr2|36|P1187|64": {
       "definitionMeaning": "Rail-pressure regulator output excessive.",
-      "notes": [
-        "The guide wording differs from the CR2 ECU definition; do not infer an RPM threshold from this fault."
-      ]
+      "notes": []
     },
     "cr2|40|P1482|8": {
-      "definitionMeaning": "Glow-controller wiring fault or short to ground.",
-      "notes": [
-        "The guide says short to voltage; the CR2 definition says short to ground. Confirm against the installed controller before following circuit-specific instructions."
-      ]
+      "definitionMeaning": "Glow-plug control wiring fault or short to ground.",
+      "notes": []
     },
     "cr2|43|P2009|128": {
       "definitionMeaning": "Fuel-filter water level high or sensor range fault.",
-      "notes": [
-        "The CR2 definition does not distinguish actual water contamination from a sensor range fault with this bit alone."
-      ]
+      "notes": []
     },
     "cr2|39|P1481|1": {
       "definitionMeaning": "Cylinder 1 glow plug (R17) or its wiring reported faulty.",

@@ -44,7 +44,7 @@ bool hzrFanRead(String &out) {
   uint8_t active=0;
   if (!hzrRequest(req,sizeof(req),0x61,out,&active)) return false;
   out = String("Auxiliary fan commanded ") + (active?"ON":"OFF") +
-        " (HZRKL 21 64, bit 2). This is ECU status, not proof that the motor spins.\n" + out;
+        " (HZRKL 21 64, bit 2).\n" + out;
   activity("HZRKL fan status: "+String(active?"ON":"OFF"));
   return true;
 }
@@ -133,7 +133,7 @@ bool hzrBlowerPulse(String &out) {
   out+=String("ON response: ")+(onOk?"accepted. ":"unconfirmed. ")+response+"\n";
   if(onOk && (uint32_t)(millis()-started)<1200){
     bool readOk=hzrRequest(status,sizeof(status),0x61,response,&commanded,0x02,350);
-    out+=readOk ? String("Commanded blower state: ")+(commanded?"ON":"OFF")+" (not proof of physical airflow).\n" : "Commanded-state read unavailable.\n";
+    out+=readOk ? String("Commanded blower state: ")+(commanded?"ON":"OFF")+".\n" : "Commanded-state read unavailable.\n";
   }
   // A timed-out ON may still have been received: go straight to OFF.
   if(onOk){uint32_t target=started+2000;while((int32_t)(target-millis())>0)delay(1);}

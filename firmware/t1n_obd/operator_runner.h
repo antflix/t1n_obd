@@ -92,7 +92,7 @@ struct Runner {
  }
  bool recover(uint32_t j,bool physicallyNormal){
   if(!validJob(j)||!pending||state!=State::StopUnconfirmed||!stopAttempted||!physicallyNormal)return false;
-  finish(State::Recovered,"You confirmed normal physical operation. Recovery cleared the lock; this is not a successful Stop reply.");return !owns();
+  finish(State::Recovered,"You confirmed normal operation. The test is cleared.");return !owns();
  }
  bool observe(uint32_t j,int result){if(!validJob(j)||active()||result<0||result>2)return false;observation=result;revision++;return true;}
  bool next(uint32_t j,uint32_t now){
@@ -125,7 +125,7 @@ struct Runner {
      "HVAC test communication failed. Cancel acknowledged; no test result is available.");
     return;
    }
-   finish(State::Stopped,"HVAC observation ended. Verify normal operation. No automatic pass/fail result.");
+   finish(State::Stopped,"HVAC test ended. Check that normal operation has resumed.");
    return;
   }
   if(state==State::Starting&&phase==1){
@@ -275,7 +275,7 @@ struct Runner {
      "Pump request did not receive a valid reply. Off and stopped feedback replied.");
     return;
    }
-   if(releaseOk)finish(State::Stopped,"Factory pump Off acknowledged; ECU reports stopped. Verify the physical output is off. This does not prove pump or brake health.");
+   if(releaseOk)finish(State::Stopped,"Pump Off acknowledged; the ABS module reports the pump stopped.");
    else {cleanup=releaseReply==Reply::Accepted?Reply::Invalid:releaseReply;state=State::StopUnconfirmed;say("Pump Off replied, but stopped feedback is unconfirmed. Keep clear; retry return or confirm the pump is physically stopped.");}
    return;
   }
@@ -376,8 +376,8 @@ struct Runner {
     // Keep the OFF reply as well as the separate release reply.
     size_t used=strlen(stopRaw);snprintf(stopRaw+used,sizeof(stopRaw)-used," / release %s",raw);
    } else if(!hvac())releaseOk=true;
-   if(offOk&&releaseOk)finish(State::Stopped,"Stop / cleanup acknowledged. Check that normal physical operation is restored. An ACK does not prove it.");
-   else {state=State::StopUnconfirmed;say("Stop is unconfirmed. Retry Stop. If the output is physically normal, use the explicit recovery confirmation; it does not claim a Stop reply.");}return;
+   if(offOk&&releaseOk)finish(State::Stopped,"Stop acknowledged. Check that normal operation is restored.");
+   else {state=State::StopUnconfirmed;say("Stop is unconfirmed. Retry Stop. If the output is physically normal, confirm recovery below.");}return;
   }
   if(state==State::StopUnconfirmed)return; // No hidden cleanup/start retry.
   if(state==State::Starting&&phase==0){

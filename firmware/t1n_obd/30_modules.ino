@@ -314,8 +314,8 @@ String engineExpected(const char*id){
   if(k=="pedal2"){if(engPedal1.valid)return"0–100% · pedal 1 = "+engPedal1.text+"%";return"0–100% · both pedal channels should track";}
   if(k=="atmos")return"Altitude/weather-dependent · compare with local barometric pressure";
   if(k=="battery")return engRpm.valid&&engRpm.value>400?"Running roughly 13.2–14.7 V":"Engine off: ~12.6 V full; ≥12.4 V generally healthy";
-  if(k=="sensor5vDiag1"||k=="sensor5vDiag2")return"ECU diagnostic reading · verify actual supply with a meter";
-  if(k=="oilQualityScaled")return"ECU oil-quality scale · interpretation depends on sensor and conditions";
+  if(k=="sensor5vDiag1"||k=="sensor5vDiag2")return"Normally about 5.0 V";
+  if(k=="oilQualityScaled")return"ECU oil-quality scale";
   if(k=="oilLevelMm")return"Engine-off measurement only · sensor measuring window roughly 40–120 mm";
   if(k=="lowFuel"){if(engLowFuelMin.valid)return"ECU minimum "+engLowFuelMin.text+" bar · actual should stay ≥ minimum";return"Idle typically ~2.0–2.5 bar · ECU minimum shown separately";}
   if(k=="lowFuelRaw")return"Pressure-sensor signal roughly 0.5–3.5 V";

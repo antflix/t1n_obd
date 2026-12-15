@@ -29,7 +29,7 @@ window.createOperatorTests=function(root){
   const t=known||(same?{id:currentId(),enabled:false,title:currentId()?'Test #'+currentId():'Current diagnostic job',module:'Current job',kind:'Status / recovery',
    reason:'This job is not in the matching browser catalog. Reconnect with matching UI assets; do not start another test while recovery is pending.',
    setup:'Check the current output and the status below.',run:'No new test is available from this status view.',watch:'Verify the physical output and normal controls.',
-   stop:'Use Stop or the explicit physical-recovery confirmation below when available.',implication:'Keep the job and reply evidence. A command reply does not prove physical recovery.',evidence:''}:null);
+   stop:'Use Stop or the explicit physical-recovery confirmation below when available.',implication:'Confirm the output has returned to normal before starting another test.',evidence:''}:null);
   if(!t)return;
   const s=same?status:{},active=!!s.active,uncertain=s.state==='stop unconfirmed',locked=needsAttention();
   const key=JSON.stringify([selected,s,locked,inFlight,notice]);if(key===renderKey)return;renderKey=key;
@@ -46,10 +46,10 @@ window.createOperatorTests=function(root){
   <section><h3>Run &amp; observe</h3><p>${escape(t.run)}</p><p>${escape(t.watch)}</p><p class="ot-muted">${escape(t.stop)}</p></section>
   <section class="ot-result" aria-live="polite"><h3>Result / what it means</h3><strong class="ot-state">${escape(s.state||'Not started')}</strong><p>${escape(s.message||'No command has been sent.')}</p>
   ${same?`<dl><dt>Command</dt><dd>${escape(s.command)}</dd><dt>Cleanup</dt><dd>${escape(s.cleanup)}</dd><dt>Physical observation</dt><dd>${s.observation===1?'Observed (your input)':s.observation===2?'Not observed (your input)':'Not checked'}</dd></dl>`:''}
-  ${s.hasSample?`<p class="ot-reading ${s.fresh?'':'ot-stale'}">${s.fresh?'Fresh':'STALE / last reply'} · Supply ${Number(s.sample.supplyV).toFixed(2)} V · Raw selector ${s.sample.selectorRaw}<br>Actual-values lamp bit: ${s.sample.actualLamp?'set':'clear'} · Guided command bit: ${s.sample.guidedLampCommand?'set':'clear'}<br>Plus: ${s.sample.plus?'set':'clear'} · Minus: ${s.sample.minus?'set':'clear'}. Bits are module readouts, not proof the lamps lit.</p>`:''}
+  ${s.hasSample?`<p class="ot-reading ${s.fresh?'':'ot-stale'}">${s.fresh?'Fresh':'STALE / last reply'} · Supply ${Number(s.sample.supplyV).toFixed(2)} V · Raw selector ${s.sample.selectorRaw}<br>Actual-values lamp bit: ${s.sample.actualLamp?'set':'clear'} · Guided command bit: ${s.sample.guidedLampCommand?'set':'clear'}<br>Plus: ${s.sample.plus?'set':'clear'} · Minus: ${s.sample.minus?'set':'clear'}.</p>`:''}
   ${same&&!active&&t.kind==='Output test'?`<p>Did you observe the requested output?</p><div class="ot-observations">${[[1,'Yes'],[2,'No'],[0,'Not checked']].map(([value,label])=>`<button data-observe="${value}" aria-pressed="${s.observation===value}">${label}</button>`).join('')}</div>`:''}
-  <p>${escape(s.observation===1?'You observed the output. Confirm normal operation after the test. This does not verify calibration or the whole system.':t.implication)}</p><p class="ot-muted">${escape(t.evidence)}</p>
-  ${same?`<details><summary>Request evidence</summary><p>Start / read reply</p><code>${escape(s.startReply||'No confirmed reply')}</code><p>Stop / cleanup reply</p><code>${escape(s.stopReply||'No confirmed reply')}</code></details>`:''}</section>
+  <p>${escape(s.observation===1?'You observed the output. Confirm normal operation after the test.':t.implication)}</p>
+  ${same?`<details><summary>Module replies</summary><p>Start / read reply</p><code>${escape(s.startReply||'No confirmed reply')}</code><p>Stop / cleanup reply</p><code>${escape(s.stopReply||'No confirmed reply')}</code></details>`:''}</section>
 `;
  }
  async function action(action,observation=0){

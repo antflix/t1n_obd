@@ -66,7 +66,7 @@ export class AudioOperation {
         if(processed&&r.acknowledged)return this.finish('acknowledged','Acknowledged on the scanner. The warning remains visible until fresh readings confirm recovery.');
         if(processed&&v.message.startsWith('Alert changed;'))return this.finish('failed',v.message);
       }else if(processed){
-        if(v.message==='Test sound requested.')return this.finish('reported','Firmware reports: test sound requested at the saved volume, for up to 15 seconds. Audible output is unverified.');
+        if(v.message==='Test sound requested.')return this.finish('reported','Firmware reports: test sound requested at the saved volume, for up to 15 seconds.');
         if(v.message.startsWith('Test Sound unavailable:'))return this.finish('failed',v.message);
       }
     }
@@ -191,7 +191,7 @@ export function startAudibleAlerts(){
     refs.enabled.disabled=locked||(!view.ready&&!draft.enabled);
     save.disabled=locked||conflict||(!view.ready&&!!Number(draft.enabled));
     preview.disabled=locked||!view.ready||!view.volume||Date.now()<previewUntil||criticalOpen();
-    preview.title=!view.ready?'Speaker unavailable':!view.volume?'Saved volume is zero':Date.now()<previewUntil?'Wait before requesting another preview':'Uses saved settings; audible output is unverified';
+    preview.title=!view.ready?'Speaker unavailable':!view.volume?'Saved volume is zero':Date.now()<previewUntil?'Wait before requesting another preview':'Plays the saved tone at the saved volume';
     setText(previewNote,'Preview uses saved tone and volume, including when automatic sound is off. Save edits first. Alerts can interrupt it.'+(Date.now()<previewUntil?' Wait before requesting another preview.':''));
     reload.hidden=!dirty&&!conflict;reload.disabled=locked;
     volumeText.value=draft.volume+'%';

@@ -67,7 +67,7 @@ export function Tests({testId}) {
         if (!r.ok) throw Error();
         if (stop) return;
         setStatus(r.data);
-      } catch { !stop && setNotice('Scanner status unavailable. Stop may be unconfirmed; reconnect and verify the physical output.'); }
+      } catch { !stop && setNotice('Lost connection to the scanner. Reconnect and check that the output has stopped.'); }
     };
     refresh();
     const timer = setInterval(refresh, 1000);
@@ -175,7 +175,7 @@ export function Tests({testId}) {
   const t = known || (same ? {id: currentId(), enabled: false, title: currentId() ? 'Test #' + currentId() : 'Current diagnostic job', module: 'Current job', kind: 'Status / recovery',
     reason: 'This job is not in the matching browser catalog. Reconnect with matching UI assets; do not start another test while recovery is pending.',
     setup: 'Check the current output and the status below.', run: 'No new test is available from this status view.', watch: 'Verify the physical output and normal controls.',
-    stop: 'Use Stop or the explicit physical-recovery confirmation below when available.', implication: 'Keep the job and reply evidence. A command reply does not prove physical recovery.', evidence: ''} : null);
+    stop: 'Use Stop or the explicit physical-recovery confirmation below when available.', implication: 'Confirm the output has returned to normal before starting another test.', evidence: ''} : null);
   if (!t) return <Spinner label="Checking the scanner…" />;
   const s = same ? status : {}, active = !!s.active, uncertain = s.state === 'stop unconfirmed', locked = needsAttention();
   const stage = !s.state || s.state === 'idle' ? 0 : active || s.pending ? 1 : 2;
@@ -246,7 +246,7 @@ export function Tests({testId}) {
                   <div class={'notice ' + (s.fresh ? 'tone-info' : 'tone-warn')} style={{display: 'block'}}>
                     <b>{s.fresh ? 'Fresh' : 'STALE / last reply'}</b> · Supply {Number(s.sample.supplyV).toFixed(2)} V · Raw selector {s.sample.selectorRaw}<br />
                     Actual-values lamp bit: {s.sample.actualLamp ? 'set' : 'clear'} · Guided command bit: {s.sample.guidedLampCommand ? 'set' : 'clear'}<br />
-                    Plus: {s.sample.plus ? 'set' : 'clear'} · Minus: {s.sample.minus ? 'set' : 'clear'}. <span class="muted">Bits are module readouts, not proof the lamps lit.</span>
+                    Plus: {s.sample.plus ? 'set' : 'clear'} · Minus: {s.sample.minus ? 'set' : 'clear'}.
                   </div>
                 )}
                 {same && !active && t.kind === 'Output test' && (
@@ -259,8 +259,7 @@ export function Tests({testId}) {
                     </div>
                   </div>
                 )}
-                <p style={{marginTop: 12}}>{s.observation === 1 ? 'You observed the output. Confirm normal operation after the test. This does not verify calibration or the whole system.' : t.implication}</p>
-                {t.evidence && <p class="muted small">{t.evidence}</p>}
+                <p style={{marginTop: 12}}>{s.observation === 1 ? 'You observed the output. Confirm normal operation after the test.' : t.implication}</p>
               </div>
             </div>
           </Card>
@@ -277,7 +276,7 @@ export function Tests({testId}) {
             ) : <p class="muted">No command has been sent for this test.</p>}
           </Card>
           {same && (
-            <Card title="Request evidence" icon="layers">
+            <Card title="Module replies" icon="layers">
               <p class="small muted">Start / read reply</p>
               <pre class="log-view" style={{maxHeight: 160}}>{s.startReply || 'No confirmed reply'}</pre>
               <p class="small muted" style={{marginTop: 10}}>Stop / cleanup reply</p>

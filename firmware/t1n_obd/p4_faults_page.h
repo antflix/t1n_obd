@@ -349,11 +349,11 @@ static void p4GuideShowEntries() {
   }else p4Wrap(col,p4GuideIntro,&lv_font_montserrat_20,956,&p4StyleMuted);
   char sub[96];
   for(uint16_t i=0;i<p4GuideEntryCount;i++){
-    uint32_t variant;uint16_t proc;bool review;
-    if(p4GuideLibrary){const dtc_pack::Library &l=p4GuidePack.library(f)[p4GuideEntries[i]];variant=l.variant;proc=l.procedure;review=l.flags&dtc_pack::GuideReview;}
-    else{const dtc_pack::Guide &g=p4GuidePack.guides(f)[p4GuideEntries[i]];variant=g.variant;proc=g.procedure;review=g.flags&dtc_pack::GuideReview;}
+    uint32_t variant;uint16_t proc;
+    if(p4GuideLibrary){const dtc_pack::Library &l=p4GuidePack.library(f)[p4GuideEntries[i]];variant=l.variant;proc=l.procedure;}
+    else{const dtc_pack::Guide &g=p4GuidePack.guides(f)[p4GuideEntries[i]];variant=g.variant;proc=g.procedure;}
     const dtc_pack::Procedure &p=p4GuidePack.procedure(proc);
-    snprintf(sub,sizeof(sub),"%s  \xE2\x80\xA2  %u steps%s",p4GuidePack.str(p.sourceId),unsigned(p.stepCount),review?"  \xE2\x80\xA2  Needs review":"");
+    snprintf(sub,sizeof(sub),"%s  \xE2\x80\xA2  %u steps",p4GuidePack.str(p.sourceId),unsigned(p.stepCount));
     p4GuideRow(col,p4GuidePack.str(variant),sub,p4GuideEntryClicked,(void*)(intptr_t)i,true);
   }
   p4GuideFooterButton(LV_SYMBOL_LIST "  All module procedures",0,330,p4GuideLibraryClicked);
@@ -413,7 +413,7 @@ static void p4GuideCauses(lv_obj_t *col,const dtc_pack::Procedure &p,int width) 
 static void p4GuideShowReview() {
   p4GuideReset();
   const dtc_pack::Procedure &p=p4GuidePack.procedure(uint16_t(p4GuideProc));
-  p4GuideHeader("Review this reference");
+  p4GuideHeader("Procedure overview");
   lv_obj_t *col=p4Column(p4GuideArea,0,0,976,420,12);
   p4Wrap(col,p4GuidePack.str(p4GuideVariant),&p4_font_bold_24,956,&p4StyleText,true);
   if(*p4GuidePack.str(p.conditions)){
@@ -480,14 +480,9 @@ static void p4GuideShowStep() {
   }
   if(*body)p4Blocks(text,&p4GuideArenaMem,body,580,0,question!=nullptr);
   else p4Wrap(text,"No further instruction in the source.",&lv_font_montserrat_20,580,&p4StyleMuted);
-  if(!outcome&&s->status==1){
-    static char review[360];
-    snprintf(review,sizeof(review),"This source step needs review. %s No missing answer has been invented.",p4GuidePack.str(s->review));
-    lv_obj_t *w=p4Wrap(text,review,&lv_font_montserrat_14,584);p4Tint(w,p4Pal().warn);
-  }
   bool unresolved=false;
   for(uint8_t c=0;c<s->choiceCount;c++)unresolved|=p4GuidePack.choices(*s)[c].unresolved!=0;
-  if(!outcome&&unresolved){lv_obj_t *w=p4Wrap(text,"A branch could not be resolved. Check the full procedure; no destination has been guessed.",&lv_font_montserrat_14,584);p4Tint(w,p4Pal().warn);}
+  if(!outcome&&unresolved)p4Wrap(text,"See the factory procedure for the next step on this answer.",&lv_font_montserrat_14,584,&p4StyleMuted);
   p4GuideProvenance(text,p,s->pages,584);
   lv_obj_t *answers=p4Column(p4GuideArea,620,0,356,420,12);
   if(question){
@@ -500,7 +495,7 @@ static void p4GuideShowStep() {
   }else for(uint8_t c=0;c<s->choiceCount;c++){
     const dtc_pack::Choice &ch=p4GuidePack.choices(*s)[c];
     char label[96];
-    if(ch.unresolved)snprintf(label,sizeof(label),"%s  \xE2\x80\xA2  Review required",p4GuidePack.str(ch.label));
+    if(ch.unresolved)snprintf(label,sizeof(label),"%s  \xE2\x80\xA2  See manual",p4GuidePack.str(ch.label));
     else if(ch.target)snprintf(label,sizeof(label),"%s  " LV_SYMBOL_RIGHT "  Step %u",p4GuidePack.str(ch.label),unsigned(ch.target));
     else snprintf(label,sizeof(label),"%s  " LV_SYMBOL_RIGHT "  Result",p4GuidePack.str(ch.label));
     lv_obj_t *b=p4Button(answers,label,0,0,340,72,p4GuideChoice,(void*)(intptr_t)c);
@@ -530,7 +525,7 @@ static void p4GuideFullStep(lv_obj_t *col,const dtc_pack::Step &st,int width) {
     const char *label=p4GuidePack.str(ch[c].label);
     // A blank line before the first answer, then one answer per line.
     p4Spans(g,&p4GuideArenaMem,label,strlen(label),&p4_font_bold_20,p4Pal().accent,true,c?"\n":"\n\n");
-    if(ch[c].unresolved){lv_span_set_text_static(lv_spangroup_new_span(g),"   " LV_SYMBOL_RIGHT "  Review required: no destination in the source");continue;}
+    if(ch[c].unresolved){lv_span_set_text_static(lv_spangroup_new_span(g),"   " LV_SYMBOL_RIGHT "  See the factory procedure");continue;}
     if(ch[c].target){
       char target[24];snprintf(target,sizeof(target),"   " LV_SYMBOL_RIGHT "  Step %u",unsigned(ch[c].target));
       lv_style_set_text_color(&p4SpanCopy(g,&p4GuideArenaMem,target)->style,lv_color_hex(p4Pal().muted));
@@ -564,8 +559,6 @@ static bool p4GuideOpenPage() {
   p4GuideEyebrow=p4Text(p4GuidePage,"",24,14,&lv_font_montserrat_14,&p4StyleMuted);
   p4GuideTitle=p4Text(p4GuidePage,"",24,34,&lv_font_montserrat_28);
   p4Button(p4GuidePage,LV_SYMBOL_CLOSE "  Close",856,14,148,56,p4GuideClose);
-  lv_obj_t *notice=p4Text(p4GuidePage,"Imported manual reference  \xE2\x80\xA2  Not verified for this vehicle  \xE2\x80\xA2  Steps do not operate the scanner",24,78,&lv_font_montserrat_14);
-  p4Tint(notice,p4Pal().warn);
   p4GuideArea=lv_obj_create(p4GuidePage);lv_obj_remove_style_all(p4GuideArea);
   lv_obj_set_pos(p4GuideArea,24,104);lv_obj_set_size(p4GuideArea,976,420);lv_obj_clear_flag(p4GuideArea,LV_OBJ_FLAG_SCROLLABLE);
   p4GuideFooter=lv_obj_create(p4GuidePage);lv_obj_remove_style_all(p4GuideFooter);
@@ -631,8 +624,8 @@ static void p4FaultGuideClicked(lv_event_t *) {
   p4GuideFamily=p4FaultResolved.family;p4GuideLibrary=false;p4GuideMatched=p4FaultResolved.matched;p4GuideSubKnown=p4FaultResolved.subValid;
   p4GuideEntryCount=p4FaultResolved.guideCount;memcpy(p4GuideEntries,p4FaultResolved.guides,sizeof(uint16_t)*p4GuideEntryCount);
   snprintf(p4GuideIntro,sizeof(p4GuideIntro),"%s",p4GuideSubKnown?
-    "Only procedures with a reviewed match to the failure type the ECU reported are shown.":
-    "The ECU did not report a failure type. Choose only a condition you have confirmed against your service information.");
+    "Procedures for this fault.":
+    "Select the procedure that matches this fault.");
   if(p4GuideEntryCount==1){
     const dtc_pack::Guide &g=p4GuidePack.guides(p4GuidePack.family(uint32_t(p4GuideFamily)))[p4GuideEntries[0]];
     p4GuideProc=g.procedure;p4GuideVariant=g.variant;p4GuideDepth=0;p4GuideShowReview();

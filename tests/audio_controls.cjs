@@ -49,7 +49,7 @@ const ack=new AudioOperation(episode,'ack',{id:'custom1',generation:'7'},0);ack.
 const acknowledged=clone(episode);acknowledged.response=2;acknowledged.rules[0].acknowledged=true;ack.observe(acknowledged,2);assert.equal(ack.phase,'acknowledged');assert(acknowledged.rules[0].active&&!acknowledged.rules[0].fresh);
 const staleAck=new AudioOperation(episode,'ack',{id:'custom1',generation:'7'},0);staleAck.queued();const changed=clone(episode);changed.rules[0].generation=8;staleAck.observe(changed,1);assert.equal(staleAck.phase,'unconfirmed');
 for(const [message,phase] of [['Test sound requested.','reported'],['Test Sound unavailable: speaker disabled or an alert has priority.','failed']]){
- const preview=new AudioOperation(base,'preview',{},0);preview.queued();preview.observe({...base,response:1,message},1);assert.equal(preview.phase,phase);if(phase==='reported')assert.match(preview.message,/15 seconds.*unverified/);
+ const preview=new AudioOperation(base,'preview',{},0);preview.queued();preview.observe({...base,response:1,message},1);assert.equal(preview.phase,phase);if(phase==='reported')assert.match(preview.message,/15 seconds\./);
 }
 for(const mutate of [v=>v.rules.pop(),v=>v.volume=101,v=>v.rules[0].value='bad',v=>v.sensors[0].max=NaN]){const bad=clone(base);mutate(bad);assert.throws(()=>validateAudioStatus(bad));}
 (async()=>{

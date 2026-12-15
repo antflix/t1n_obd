@@ -76,7 +76,7 @@ function report(proc, code, family, path, notes) {
     lines.push('Step ' + p.step + ': ' + blocks(s?.text).filter(b => b.kind === 'question').map(b => plain(b.text)).join(' ') + (p.answer ? '  ->  ' + p.answer : ''));
   }
   if (notes) lines.push('', 'Notes:', notes);
-  lines.push('', 'Source: ' + proc.sourceFile + (proc.pages ? ' p. ' + proc.pages : ''), 'Imported manual reference; verify against the factory service information.');
+  lines.push('', 'Source: ' + proc.sourceFile + (proc.pages ? ' p. ' + proc.pages : ''));
   return lines.join('\n');
 }
 
@@ -123,7 +123,6 @@ function Runner({pack, family, code, procIndex}) {
           <Button icon="download" onClick={() => saveFile('troubleshooting-' + (code || 'procedure') + '.txt', report(proc, code, family, state.path, notes))}>Report</Button>
         </div>
       </div>
-      <Notice tone="info" icon="book">Factory service-manual procedure (imported). Steps do not operate the scanner. Follow all safety notes, and verify readings against the service information for your exact vehicle.</Notice>
       <div class="guide">
         <div class="stack">
           <Progress value={finished ? 1 : done} label="Progress" />
@@ -132,11 +131,9 @@ function Runner({pack, family, code, procIndex}) {
               <div class="step-head">
                 <span class="step-num">{step.number}</span>
                 <div class="grow"><strong>Step {step.number}</strong><div class="small muted">{state.path.length > 1 ? 'Step ' + state.path.length + ' of your path' : 'Start here'}{step.pages ? ' · manual p. ' + step.pages : ''}</div></div>
-                {step.review && <Badge tone="warn">Check against manual</Badge>}
               </div>
               <div class="step-body"><Blocks text={step.text} /></div>
               <StepHelpers text={step.text} family={family} />
-              {step.review && step.reviewReason && <div class="inline-actions"><Notice tone="warn">{step.reviewReason}</Notice></div>}
               {!state.result && step.choices.length > 0 && (
                 <div class="choices">
                   {step.choices.map(c => {
@@ -188,7 +185,7 @@ function Runner({pack, family, code, procIndex}) {
         </div>
       </div>
       <Modal open={showMap} onClose={() => setShowMap(false)} title="Procedure map" wide>
-        <p class="muted small">Every step in this procedure. Highlighted steps are on your path. Jumping skips the questions in between, so use it to review, not to shortcut a diagnosis.</p>
+        <p class="muted small">Every step in this procedure. Highlighted steps are on your path. Tap a step to jump to it.</p>
         <div class="flow">
           {steps.map(n => {
             const s = proc.steps.get(n);

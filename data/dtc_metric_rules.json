@@ -516,7 +516,7 @@
         ]
       },
       "unavailable": [
-        "Individual injector electrical current/voltage is not exposed as a decoded scanner measurement."
+        "Injector current and voltage are not available from the scanner."
       ],
       "supporting": {}
     },
@@ -534,7 +534,7 @@
         ]
       },
       "unavailable": [
-        "Starter relay contact voltage/current is not exposed as a decoded scanner measurement."
+        "Starter relay voltage and current are not available from the scanner."
       ],
       "supporting": {}
     },
@@ -554,7 +554,7 @@
         ]
       },
       "unavailable": [
-        "Glow-plug channel current/resistance is not exposed as a decoded scanner measurement."
+        "Glow-plug current and resistance are not available from the scanner."
       ],
       "supporting": {}
     },
@@ -572,7 +572,7 @@
         ]
       },
       "unavailable": [
-        "No decoded water-in-fuel level measurement is available. Fuel pressure does not establish water contamination."
+        "Water-in-fuel level is not available from the scanner."
       ],
       "supporting": {}
     },

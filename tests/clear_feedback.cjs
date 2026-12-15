@@ -18,7 +18,7 @@ async function scenario({remaining=0,failReadback=false,failClear=false,timeout=
   if(failClear){await assert.rejects(client.clearEngineFaults(),/Engine running/);return;}
   const result=await client.clearEngineFaults({onProgress:m=>progress.push(m)});
   assert.equal(sent,1,'Never retry the destructive clear command');assert.equal(progress.length,1);
-  if(timeout||failReadback){assert.equal(result.verified,false);assert.match(result.message,/accepted by ECU/);assert.match(result.message,/not yet verified|not been verified/);}
+  if(timeout||failReadback){assert.equal(result.verified,false);assert.match(result.message,/Codes cleared/);assert.match(result.message,timeout?/still running/:/Read faults again/);}
   else{assert.equal(result.verified,true);assert.equal(result.remaining,remaining);assert.match(result.message,remaining?/2 engine codes are still reported/:/new engine scan reports no codes/);assert(reads>=2);}
  }finally{Date.now=originalNow;}
 }

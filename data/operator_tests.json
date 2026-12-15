@@ -24,7 +24,7 @@
       "run": "Tap Run Test once.",
       "watch": "Listen for a click at the compressor or relay. The compressor will not spin with the engine off.",
       "stop": "Returns to normal automatically. Follow the recovery prompt if it appears.",
-      "implication": "A click does not prove the A/C cools. Do not bypass an inhibit.",
+      "implication": "If there is no click, check the A/C fuse, relay and compressor clutch connector. Do not bypass a pressure or temperature inhibit.",
       "enabled": true,
       "reason": "",
       "evidence": "DRB ATC rows 41/42. Engine-off click trial."
@@ -36,7 +36,7 @@
       "kind": "Output test",
       "setup": "Park outside, set the brake, and leave the engine idling for vacuum. A/C off, blower medium, dash vents open, fresh air selected.",
       "run": "Run requests recirculation once, for up to 20 seconds. Stop sooner after observing the flap. The override mask can temporarily affect other HVAC outputs.",
-      "watch": "You may hear the flap move or the blower pitch change. The button light alone does not show movement.",
+      "watch": "You may hear the flap move or the blower pitch change.",
       "stop": "Click Stop Test. Use the dash button to confirm fresh air and recirc both work. Firmware always sends Off followed by return to normal control, including after a lost reply.",
       "implication": "If the request changes but the flap does not, check the vacuum supply, actuator hose and flap.",
       "enabled": true,
@@ -52,7 +52,7 @@
       "run": "Tap Run Test once.",
       "watch": "Listen for the electric coolant pump to hum briefly.",
       "stop": "Returns to normal automatically. Follow the recovery prompt if it appears.",
-      "implication": "A hum does not prove that coolant is flowing.",
+      "implication": "If silent, check the pump fuse, connector and ground.",
       "enabled": true,
       "reason": "",
       "evidence": "DRB ATC rows 45/46."
@@ -66,7 +66,7 @@
       "run": "Tap Run Test once.",
       "watch": "Listen for the coolant valve to click during the test or as it releases.",
       "stop": "Returns to normal automatically. Follow the recovery prompt if it appears.",
-      "implication": "A click does not prove that coolant is flowing.",
+      "implication": "If silent, check the valve connector and its supply.",
       "enabled": true,
       "reason": "",
       "evidence": "DRB ATC rows 47/48."
@@ -80,7 +80,7 @@
       "run": "Tap Run Test once. The test allows five seconds for a response.",
       "watch": "Look or listen for the front electric fan to spin. This is not the cabin blower.",
       "stop": "Returns to normal automatically. Follow the recovery prompt if it appears.",
-      "implication": "No movement is inconclusive: not every HVAC variant supports this command.",
+      "implication": "If the fan does not move, check its fuse, relay and connector. Some HVAC variants do not support this command.",
       "enabled": true,
       "reason": "",
       "evidence": "DRB ATC rows 54/55. HZR leverages fixed Off and separate release."
@@ -90,11 +90,11 @@
       "title": "Guided Tempmatik",
       "module": "HVAC",
       "kind": "Output test",
-      "setup": "Park outside in P, parking brake set, engine running. Blower high, full cold, A/C on. Ambient above 59 \u00b0F, refrigerant 29\u2013348 psi, evaporator above 36.5 \u00b0F, coolant above 158 \u00b0F. Keep clear of belts and fans.",
+      "setup": "Park outside in P, parking brake set, engine running. Blower high, full cold, A/C on. Ambient above 59 °F, refrigerant 29–348 psi, evaporator above 36.5 °F, coolant above 158 °F. Keep clear of belts and fans.",
       "run": "Tap Start once. Observe changes for up to 90 seconds.",
       "watch": "Listen for HVAC cycling and feel for changes in air at the vents.",
       "stop": "The test ends automatically. Confirm normal HVAC operation resumes; follow the recovery prompt if needed.",
-      "implication": "Airflow or sound changes show a response, not that every HVAC component passed.",
+      "implication": "Note which stage did not respond and check that component.",
       "enabled": true,
       "reason": "",
       "evidence": "Factory module 13 function routine. The status reply confirms communication only; internal phase order is unverified."
@@ -136,7 +136,7 @@
       "run": "Click Run Test. Firmware attempts Stop after 20 seconds, or sooner when you press Stop Test.",
       "watch": "Dash warning lamps change. SRS is not included.",
       "stop": "Click Stop Test. Confirm the lamps return to their starting state.",
-      "implication": "Note which lamp didn’t change. A lit lamp does not test the system behind it.",
+      "implication": "Note which lamp did not change and check that lamp’s bulb or LED segment.",
       "enabled": true,
       "reason": "",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
@@ -166,7 +166,7 @@
       "stop": "Click Stop Test. Check the driver’s lock with the normal control.",
       "implication": "If the other locks work, check this door’s linkage and actuator.",
       "enabled": false,
-      "reason": "CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module’s address.",
+      "reason": "Not available yet: the scanner cannot communicate with the door module (CTM).",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
     },
     {
@@ -180,7 +180,7 @@
       "stop": "Click Stop Test. Check each affected lock with the normal control.",
       "implication": "Note which lock failed to move. Check the local actuator or door contacts if the others move.",
       "enabled": false,
-      "reason": "CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module’s address.",
+      "reason": "Not available yet: the scanner cannot communicate with the door module (CTM).",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
     },
     {
@@ -194,7 +194,7 @@
       "stop": "Click Stop Test. Check that the LED returns to its normal indication.",
       "implication": "Compare with the LED during normal locking and check the switch circuit.",
       "enabled": false,
-      "reason": "CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module’s address.",
+      "reason": "Not available yet: the scanner cannot communicate with the door module (CTM).",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
     },
     {
@@ -208,7 +208,7 @@
       "stop": "Click Stop Test. Check that the LED returns to its normal indication.",
       "implication": "Check the passenger indicator and its circuit if the driver-side LED works.",
       "enabled": false,
-      "reason": "CTM has no verified connection/session route in this scanner. Add and verify CTM identification, transport and cleanup first; do not use another module’s address.",
+      "reason": "Not available yet: the scanner cannot communicate with the door module (CTM).",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
     },
     {
@@ -222,7 +222,7 @@
       "stop": "Click Stop Test. Check that normal dimming responds afterward.",
       "implication": "Compare normal dimmer response and verify the radio identity.",
       "enabled": false,
-      "reason": "Identify a fitted original diagnostic radio and verify its session and exit route. Aftermarket radios are not supported.",
+      "reason": "Not available yet: requires a factory diagnostic radio. Aftermarket radios are not supported.",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
     },
     {
@@ -236,7 +236,7 @@
       "stop": "Press Back to end the simulation. Check that the display returns to normal.",
       "implication": "Record the set value and the displayed value. Check RFH and display faults.",
       "enabled": false,
-      "reason": "Identify a fitted factory RFH and distance display, then verify its connection and 30 11 00 release route. This is a display simulation, not a sensor test.",
+      "reason": "Not available yet: requires the factory parking-aid module (RFH) and distance display.",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
     },
     {
@@ -250,7 +250,7 @@
       "stop": "Click Stop Test. Check that ordinary signals and hazards work again.",
       "implication": "Record which lamps responded. If the test timed out, verify ordinary signal operation before driving.",
       "enabled": false,
-      "reason": "A fitted, disarmed SSM and its diagnostic session have not been established. Verify the SSM route and four-byte Off before enabling.",
+      "reason": "Not available yet: the scanner cannot communicate with the alarm module (SSM).",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
     },
     {
@@ -264,7 +264,7 @@
       "stop": "Click Stop Test and check that the switch LED returns to its starting state.",
       "implication": "Confirm the optional SSM replied. Check the switch LED circuit if it did.",
       "enabled": false,
-      "reason": "A fitted, disarmed SSM and towing/intrusion switch LED have not been established. Verify the SSM route and four-byte Off before enabling.",
+      "reason": "Not available yet: the scanner cannot communicate with the alarm module (SSM).",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
     },
     {
@@ -288,7 +288,7 @@
       "kind": "Read only",
       "setup": "Park, leave the selector in Park and switch ignition to RUN with the engine off. Open Actual Values.",
       "run": "Run starts a read-only update for up to 30 seconds. Stop read / Back ends it without an output command.",
-      "watch": "Fresh supply voltage, raw selector value and literal input/output flags. An unknown selector is not called Park. Leave the selector in Park.",
+      "watch": "Fresh supply voltage, raw selector value and literal input/output flags. Leave the selector in Park.",
       "stop": "Click Back after recording the values.",
       "implication": "Check for a fresh reply. Record any mismatch between the displayed position and the lever.",
       "enabled": true,
@@ -306,7 +306,7 @@
       "stop": "Click Back after recording the result.",
       "implication": "Check module identity and communication if the read fails.",
       "enabled": false,
-      "reason": "EGS communication exists, but identity 1A 86 has not been mapped to the DRB variant selector. Verify that mapping and the coding response layout before choosing the newer or legacy read.",
+      "reason": "Not available yet: the transmission coding read is not supported.",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
     },
     {
@@ -320,7 +320,7 @@
       "stop": "On the final prompt, click Back after recording the results.",
       "implication": "Save partial results and note which field failed. Check module identity and communication.",
       "enabled": false,
-      "reason": "EGS communication exists, but the DRB variant selector and complete dataset response layouts are not mapped. Verify both before selecting the newer or older read path.",
+      "reason": "Not available yet: the transmission identification read is not supported.",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
     },
     {
@@ -334,7 +334,7 @@
       "stop": "Click Back after recording the result. Leave the fault memory intact.",
       "implication": "Record a failed read as a communication failure.",
       "enabled": false,
-      "reason": "The shifter A1 response has no verified complete wire-to-record envelope for these two factory views. Map it before reporting codes or No faults; no erase is sent.",
+      "reason": "Not available yet: shifter fault codes are not supported.",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
     },
     {
@@ -348,7 +348,7 @@
       "stop": "Click Back to leave or cancel before continuing at either prompt.",
       "implication": "Record the out-of-range value or failed read. Consult the matched sensor diagnostic procedure.",
       "enabled": false,
-      "reason": "The staged rail-voltage offset is not yet mapped to a validated 61 20 application response. Verify that layout before interpreting the two-step 21 12 / 21 20 read.",
+      "reason": "Not available yet: the rail pressure sensor voltage read is not supported.",
       "evidence": "Factory/source decoded; physical outcome requires your observation."
     },
     {
@@ -360,7 +360,7 @@
       "run": "Tap Start once. The test checks the fitted KM20 controller, stationary wheels and engine off before requesting the output.",
       "watch": "Watch the ABS warning lamp change and return to its usual indication.",
       "stop": "The scanner sends Off automatically. If release is unconfirmed, stay clear and use the recovery prompt.",
-      "implication": "This is an output observation, not a braking performance test.",
+      "implication": "If the lamp does not change, check the cluster connection to the ABS module.",
       "enabled": true,
       "reason": "",
       "evidence": "Pinned DRB module 15 rows 19/20 and shared KM20 recipe."
@@ -374,7 +374,7 @@
       "run": "Tap Start once. The test checks the fitted KM20 controller, stationary wheels and engine off before requesting the output.",
       "watch": "Listen for the ABS pump from a safe spot. Keep hands clear.",
       "stop": "The scanner sends Off automatically. If release is unconfirmed, stay clear and use the recovery prompt.",
-      "implication": "This is an output observation, not a braking performance test.",
+      "implication": "If the pump does not run, check the ABS pump fuse, relay and module connector.",
       "enabled": true,
       "reason": "",
       "evidence": "Pinned DRB module 15 rows 22/23/24 and shared KM20 recipe."
@@ -388,7 +388,7 @@
       "run": "Tap Start once. Observe the fan for about ten seconds. No fuel or glow command is sent.",
       "watch": "Listen for the combustion fan to whir, then stop.",
       "stop": "Fan zero and session exit are automatic. If release is unconfirmed, stay clear and follow the recovery prompt.",
-      "implication": "A fan response does not demonstrate combustion or heater performance.",
+      "implication": "If the fan does not run, check the heater fuse, connector and fan motor.",
       "enabled": true,
       "reason": "",
       "evidence": "Factory module 16 fan-only routine on B0/F3, OBD15. Fixed fan requests, actual zero and dedicated exit."
@@ -402,7 +402,7 @@
       "run": "Tap Start. The scanner alternates two commands over about five seconds, then releases control.",
       "watch": "Watch accessible EGR linkage or listen for changes in idle.",
       "stop": "No final tap is required. Check that normal operation resumes.",
-      "implication": "This is an idle observation only; movement does not verify the position under load.",
+      "implication": "If nothing moves, check the actuator connector, vacuum supply and linkage.",
       "enabled": true,
       "reason": "",
       "evidence": "ECM selector 3 rows 220/221 and common release row 191."
@@ -416,7 +416,7 @@
       "run": "Tap Start. The scanner alternates two commands over about five seconds, then releases control.",
       "watch": "Listen for the solenoid or watch accessible actuator linkage.",
       "stop": "No final tap is required. Check that normal operation resumes.",
-      "implication": "This is an idle observation only; movement does not verify the position under load.",
+      "implication": "If nothing moves, check the solenoid connector, vacuum supply and linkage.",
       "enabled": true,
       "reason": "",
       "evidence": "ECM selector 3 rows 225/226 and common release row 191."

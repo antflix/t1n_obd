@@ -385,7 +385,7 @@ function AudioSettings() {
         })}
         <div class="row">
           <Button type="submit" variant="primary" disabled={locked || conflict || (!view.ready && !!Number(draft.enabled))}>Save settings</Button>
-          <Button icon="speaker" disabled={previewDisabled} title={!view.ready ? 'Speaker unavailable' : !view.volume ? 'Saved volume is zero' : previewing ? 'Wait before requesting another preview' : 'Uses saved settings; audible output is unverified'} onClick={() => send('preview', {})}>Preview · up to 15 s</Button>
+          <Button icon="speaker" disabled={previewDisabled} title={!view.ready ? 'Speaker unavailable' : !view.volume ? 'Saved volume is zero' : previewing ? 'Wait before requesting another preview' : 'Plays the saved tone at the saved volume'} onClick={() => send('preview', {})}>Preview · up to 15 s</Button>
           {(dirty || conflict) && <Button variant="ghost" disabled={locked} onClick={() => { load(view); op.current = null; setNote(null); }}>Discard edits & load current</Button>}
           <Button variant="ghost" icon="refresh" onClick={() => { setNote(null); refresh(); }}>Refresh</Button>
         </div>

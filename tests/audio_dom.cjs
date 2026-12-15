@@ -132,7 +132,7 @@ function fixture(template){
   await f.poll();guard('Native conflict observed; Save locked with draft retained',conflict,true);assert(f.action('Save settings').disabled);assert.equal(f.get('volume').value,'55');
   await f.click('Discard edits & load current');assert.equal(f.get('volume').value,'22');
   f.change('volume',55);await f.click('Preview · up to 15 seconds');assert.equal(f.phase(),'queued');assert.deepEqual(f.queued,{action:'preview'});assert.equal(f.view.volume,22,'Preview uses saved settings');
-  f.view.response++;f.view.message='Test sound requested.';await f.poll();assert.equal(f.phase(),'reported');assert.match(f.message(),/15 seconds.*unverified/);assert(f.action('Preview · up to 15 seconds').disabled);
+  f.view.response++;f.view.message='Test sound requested.';await f.poll();assert.equal(f.phase(),'reported');assert.match(f.message(),/15 seconds\./);assert(f.action('Preview · up to 15 seconds').disabled);
   f.now(100000);await f.poll();assert(!f.action('Preview · up to 15 seconds').disabled);
   f.postCode=501;await f.click('Preview · up to 15 seconds');assert.equal(f.phase(),'failed');assert.match(f.message(),/driver unavailable/);
   for(const [code,message] of [[400,'Invalid settings'],[409,'Controls busy; retry']]){

@@ -364,7 +364,7 @@
       const deadline=Date.now()+30000;
       for(let attempt=0;attempt<15&&Date.now()<deadline;attempt++){
         let data;
-        try{data=await faults();}catch(error){return {...accepted,verified:false,message:'Clear command accepted by ECU, but the follow-up fault check failed: '+error.message+'. Current codes have not been verified.'};}
+        try{data=await faults();}catch(error){return {...accepted,verified:false,message:'Codes cleared, but the follow-up fault read failed: '+error.message+'. Read faults again to check.'};}
         const engine=data.modules.find(m=>m.module===0);
         if(engine?.baseline&&Number.isFinite(engine.lastScanUptimeMs)&&engine.lastScanUptimeMs!==previous.lastScanUptimeMs){
           const count=engine.codes.length;
@@ -372,7 +372,7 @@
         }
         await new Promise(resolve=>setTimeout(resolve,2000));
       }
-      return {...accepted,verified:false,message:'Clear command accepted by ECU. The follow-up scan has not finished, so the displayed codes are not yet verified. The list will refresh automatically.'};
+      return {...accepted,verified:false,message:'Codes cleared. The follow-up scan is still running; the list will refresh automatically.'};
     }
     function history(query) {
       const q = {module:Number(query.module),id:String(query.id),range:String(query.range || '24h')};

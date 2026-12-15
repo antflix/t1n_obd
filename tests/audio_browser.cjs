@@ -314,7 +314,7 @@ async function edgeCases(browser,m){
  await browser.change('#audio-volume','55');await browser.click('.audio-actions button:nth-child(2)');
  await browser.until("document.querySelector('#audio-status').dataset.phase==='queued'");assert.deepEqual(m.queued,{action:'preview'});
  m.view.response++;m.view.message='Test sound requested.';await browser.until("document.querySelector('#audio-status').dataset.phase==='reported'");
- assert.match(await browser.evaluate("document.querySelector('#audio-status').textContent"),/saved volume.*15 seconds.*unverified/);
+ assert.match(await browser.evaluate("document.querySelector('#audio-status').textContent"),/saved volume.*15 seconds\./);
  assert.equal(await browser.evaluate("document.querySelector('#audio-volume').value"),'55');
  assert(await browser.evaluate("document.querySelector('.audio-actions button:nth-child(2)').disabled"));
  await browser.evaluate('window.__clockOffset+=16000');await browser.untilAudio({phase:'reported',previewDisabled:false},'Saved preview reported; cooldown expired');

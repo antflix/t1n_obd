@@ -16,7 +16,7 @@ uint32_t historyNow();
 void monitorPersistedSample(uint8_t module);
 static uint32_t hSuccessfulWrites=0,hWriteErrors=0;
 static uint32_t hClockAnchorEpoch=0,hClockAnchorMs=0,hClockJumps=0;
-static String hClockSource="unverified";
+static String hClockSource="unset";
 String historyPath(const char *name){
   return String("/t1nlogs")+name;
 }
@@ -31,7 +31,7 @@ void historyClockTick(){
   const uint32_t now=historyNow(),ms=millis();
   if(!now)return;
   if(!hClockAnchorEpoch){hClockAnchorEpoch=now;hClockAnchorMs=ms;
-    if(hClockSource=="unverified")hClockSource="system-time (verify sync source)";
+    if(hClockSource=="unset")hClockSource="system-time";
   }else if(ms-hClockAnchorMs>=60000UL){
     int64_t expected=(int64_t)hClockAnchorEpoch+(uint32_t)((ms-hClockAnchorMs)/1000UL);
     if(llabs((int64_t)now-expected)>5)hClockJumps++;

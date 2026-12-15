@@ -179,7 +179,7 @@ String decodeEgsEnvironment(uint16_t code,const uint8_t*p,size_t pn){
     s+="    Extra info: "+bytesHex(p+extraOff,6)+"\n";
   };
   addFrame("First occurrence",snapshot.first,13,25);
-  s+="  History pointer: "+String(p[49])+(snapshot.history==History::FirstOnly?" (only first freeze frame valid)":snapshot.history==History::FirstAndLast?" (first and last freeze frames valid)":" (last occurrence not verified)")+"\n";
+  s+="  History pointer: "+String(p[49])+(snapshot.history==History::FirstOnly?" (only first freeze frame valid)":snapshot.history==History::FirstAndLast?" (first and last freeze frames valid)":" (last occurrence unknown)")+"\n";
   if(snapshot.history==History::FirstAndLast)addFrame("Last occurrence",snapshot.last,31,43);
   return s;
 }
@@ -259,8 +259,8 @@ void dtcDetailTick(){
 }
 bool readDTCs(){
   if(dtcScan.pending)finishDtcScan();
-  if(activeModule==MOD_ABS){dtcText="ABS DTC definitions are loaded, but the ABSBR901 CBF did not expose a verified fault-read request. No unverified command will be sent.";return false;}
-  if(activeModule!=MOD_ENGINE&&activeModule!=MOD_EGS){dtcText="DTC service is not qualified for this module.";return false;}
+  if(activeModule==MOD_ABS){dtcText="Fault code reading is not available for the ABS module yet.";return false;}
+  if(activeModule!=MOD_ENGINE&&activeModule!=MOD_EGS){dtcText="Fault code reading is not available for this module yet.";return false;}
   if(!diagnosticSession){dtcText="Not connected.";return false;}
   // Only the two verified read-only summary requests are allowed here.
   const uint8_t payload[]={0x18,0x02,(uint8_t)(activeModule==MOD_EGS?0xFF:0x00),0x00};

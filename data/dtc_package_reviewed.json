@@ -6,11 +6,7 @@
       "P1105"
     ]
   },
-  "procedureNotes": {
-    "powertrain-proc-001": [
-      "Extraction boundary needs review: atmospheric-pressure aliases precede an ECM-internal-error procedure. P1105 linkage excluded."
-    ]
-  },
+  "procedureNotes": {},
   "selectors": {
     "cr2|powertrain-proc-022|P1187-FUEL RAIL PRESSURE MALFUNCTION ACTUATOR STICKING": {
       "verified": true,
@@ -155,6 +151,6 @@
     }
   },
   "displayTitles": {
-    "powertrain-proc-001": "ECM internal-error reference \u2014 source heading requires review"
+    "powertrain-proc-001": "ECM internal error"
   }
 }

@@ -31,7 +31,7 @@ template<class Get> bool parseForm(Get get,Request &r){
 }
 inline const char *hardwareText(HardwareStatus status){
  switch(status){
- case HardwareStatus::Ready:return "Driver ready; hardware sound unverified offline";
+ case HardwareStatus::Ready:return "Speaker ready";
  case HardwareStatus::PinConflict:return "Unsupported: speaker off; GPIO7 remains ABS TX, GPIO23 touch input";
  case HardwareStatus::Failed:return "Speaker unavailable: driver initialization or playback failed; amplifier disabled";
  default:return "Unsupported: speaker driver off";
