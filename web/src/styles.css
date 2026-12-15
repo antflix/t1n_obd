@@ -46,6 +46,7 @@ code, .mono { font-family: var(--mono); font-size: .9em; }
 .faint { color: var(--text-faint); }
 .small { font-size: 13px; }
 .icon { flex: none; display: block; }
+.icon.inline { display: inline-block; vertical-align: -2px; margin-right: 4px; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
 /* boot */

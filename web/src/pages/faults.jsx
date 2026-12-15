@@ -25,7 +25,7 @@ function FaultCard({f, open, onToggle}) {
         <span class={'code tone-' + (f.state?.tone || 'warn')}>{f.code}</span>
         <div class="fault-title">
           <strong>{f.title || 'Loading description…'}</strong>
-          <span>{f.details[0] || f.subLabel}</span>
+          <span>{f.summary || f.subLabel}</span>
         </div>
         <div class="row" style={{gap: 6}}>
           {f.notificationId ? <Badge tone="info">New</Badge> : null}
@@ -40,6 +40,7 @@ function FaultCard({f, open, onToggle}) {
               <h4>What the computer reported</h4>
               {f.details.length ? <ul style={{margin: 0, paddingLeft: 18}}>{f.details.map(d => <li>{d}</li>)}</ul> : <p class="muted">{f.unmatched ? 'No verified description for the failure type the computer returned.' : f.known ? 'The failure type has not been read yet, so the exact cause is not narrowed down.' : 'This code is not in the reference catalog for ' + f.familyLabel + '.'}</p>}
               {f.conflict && <Notice tone="warn" title="Sources disagree on this failure type">The factory definition and the code guide describe it differently, so no procedure is suggested. Check the notes and the service information.</Notice>}
+              {f.meaning && <><h4 style={{marginTop: 14}}>What this means</h4><p>{f.meaning}</p></>}
               {f.notes.map(n => <p class="muted small" style={{marginTop: 6}}>{n}</p>)}
               {f.state && <p class="small muted" style={{marginTop: 8}}><Icon name="info" size={14} class="inline" /> {f.state.detail}.</p>}
             </div>
@@ -65,6 +66,7 @@ function FaultCard({f, open, onToggle}) {
           <details>
             <summary class="small muted" style={{cursor: 'pointer'}}>Technical details</summary>
             <p class="small muted mono" style={{marginTop: 8}}>{f.subLabel} · raw status 0x{f.rawStatus} · raw code {f.rawCode} · {f.familyLabel}</p>
+            {f.referenceText?.length > 0 && <p class="small muted" style={{marginTop: 6}}>Fault library wording: {f.referenceText.join(' ')}</p>}
           </details>
         </div>
       )}
@@ -102,23 +104,34 @@ function ClearDialog({open, onClose, onDone, clear}) {
   );
 }
 
-function EventsChart({events, pack}) {
+const EVENT_COLOR = p => ({BASELINE: p.accent, NEW: p.bad, STATUS_CHANGED: p.warn, NOT_REPORTED: p.ok, SUBFAULT_CHANGED: '#a77bf3'});
+// Same-moment events of different kinds sit slightly apart so neither hides.
+const EVENT_OFFSET = {BASELINE: 0, NEW: 0, STATUS_CHANGED: -5, NOT_REPORTED: 0, SUBFAULT_CHANGED: 5};
+
+function EventsChart({events}) {
   const p = palette();
+  const narrow = window.innerWidth < 640;
   const codes = [...new Set(events.map(e => MODULE_NAMES[e.module] + ' ' + e.fault.code))];
+  const present = Object.keys(EVENT_LABELS).filter(type => events.some(e => e.type === type && e.epoch));
+  const colors = EVENT_COLOR(p);
   const option = useMemo(() => ({
-    ...baseOption(p), grid: {left: 150, right: 20, top: 10, bottom: 40},
+    ...baseOption(p),
+    // Legend on top (only the kinds that occur); the y labels size the left margin.
+    legend: {top: 0, left: 0, itemWidth: 10, itemHeight: 10, itemGap: 14, icon: 'circle', textStyle: {color: p.muted, fontSize: 12}},
+    grid: {left: 4, right: 14, top: narrow && present.length > 2 ? 50 : 30, bottom: 6, containLabel: true},
     tooltip: {trigger: 'item', backgroundColor: p.surface, borderColor: p.border, textStyle: {color: p.text},
-      formatter: q => `<b>${q.data.code}</b> · ${EVENT_LABELS[q.data.type] || q.data.type}<br>${new Date(q.data.value[0]).toLocaleString()}`},
-    xAxis: {type: 'time', ...axisStyle(p)},
-    yAxis: {type: 'category', data: codes, ...axisStyle(p), splitLine: {show: true, lineStyle: {color: p.grid}}},
+      formatter: q => `<b>${q.data.label}</b><br>${EVENT_LABELS[q.data.type] || q.data.type}<br>${new Date(q.data.value[0]).toLocaleString()}`},
+    xAxis: {type: 'time', ...axisStyle(p), splitNumber: narrow ? 3 : 6,
+      axisLabel: {...axisStyle(p).axisLabel, formatter: {year: '{yyyy}', month: '{MMM} {d}', day: '{MMM} {d}', hour: '{h}:{mm} {A}', minute: '{h}:{mm} {A}'}}},
+    yAxis: {type: 'category', data: codes, ...axisStyle(p), axisLabel: {...axisStyle(p).axisLabel, hideOverlap: false}, splitLine: {show: true, lineStyle: {color: p.grid}}},
     dataZoom: [{type: 'inside'}],
-    series: Object.keys(EVENT_LABELS).map(type => ({
-      name: EVENT_LABELS[type], type: 'scatter', symbolSize: 12, itemStyle: {color: {bad: p.bad, warn: p.warn, ok: p.ok, info: p.accent}[EVENT_TONE[type]]},
-      data: events.filter(e => e.type === type && e.epoch).map(e => ({value: [e.epoch * 1000, MODULE_NAMES[e.module] + ' ' + e.fault.code], code: e.fault.code, type}))
-    })),
-    legend: {bottom: 0, textStyle: {color: p.muted}}
-  }), [events.length, document.documentElement.dataset.theme]);
-  return <Chart option={option} height={Math.max(180, codes.length * 34 + 70)} />;
+    series: present.map(type => ({
+      name: EVENT_LABELS[type], type: 'scatter', symbolSize: 13, symbolOffset: [0, EVENT_OFFSET[type]],
+      itemStyle: {color: colors[type], borderColor: p.bg, borderWidth: 2},
+      data: events.filter(e => e.type === type && e.epoch).map(e => ({value: [e.epoch * 1000, MODULE_NAMES[e.module] + ' ' + e.fault.code], label: MODULE_NAMES[e.module] + ' ' + e.fault.code, type}))
+    }))
+  }), [events.length, narrow, document.documentElement.dataset.theme]);
+  return <Chart option={option} height={Math.max(190, codes.length * 40 + (narrow ? 80 : 60))} />;
 }
 
 export function Faults({focus}) {

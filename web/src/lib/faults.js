@@ -14,13 +14,39 @@ export function faultState(module, rawStatus) {
   return ((status >> 5) & 3) === 3 ? {label: 'Active', tone: 'bad', detail: 'Reported as present during the last scan'} : {label: 'Stored', tone: 'warn', detail: 'Stored in memory, not present during the last scan'};
 }
 
+// Plain-language wording for codes whose reference text needs context to
+// make sense. Built from the reported failure bits, so it doesn't depend on
+// how the fault library words each bit.
+const listNumbers = n => (n.length === 1 ? String(n[0]) : n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1]);
+export function plainExplanation(family, code, sub) {
+  const known = sub && sub.state === 'known' && Number.isInteger(sub.value);
+  if (family === 'cr2' && code === 'P1481' && known && sub.kind === 'cr2-mask') {
+    // Bits 0-4 are glow channels 1-5. The CR2 definition has a sixth channel,
+    // which is not a cylinder on the five-cylinder OM612 (docs/dtc_subtype_research).
+    const channels = [1, 2, 3, 4, 5].filter(n => sub.value & (1 << (n - 1)));
+    if (!channels.length) return null;
+    const which = (channels.length === 1 ? 'channel ' : 'channels ') + listNumbers(channels);
+    return {
+      summary: 'Engine computer flagged glow-plug ' + which,
+      details: ['The engine computer flagged glow-plug ' + which + '.'],
+      meaning: 'The channel number only pins down the exact plug when the glow-plug controller checks each plug separately, and that has not been confirmed for this van. So treat ' + (channels.length === 1 ? 'it' : 'them') +
+        ' as where to start, not as proof: check the resistance of every glow plug and its wiring, beginning with cylinder' + (channels.length === 1 ? ' ' : 's ') + listNumbers(channels) + '.'
+    };
+  }
+  return null;
+}
+
 export function enrichFault(pack, module, fault) {
   const family = MODULE_FAMILY[module];
   const info = pack ? describe(pack, family, fault.code, fault.subFault) : null;
   const guides = pack ? guidesFor(pack, family, fault.code, fault.subFault) : {matched: false, entries: []};
+  const plain = info?.known ? plainExplanation(family, fault.code, fault.subFault) : null;
   return {...fault, module, family, familyLabel: FAMILY_LABELS[family] || family,
     title: info?.known ? info.title : pack ? 'Not in the reference catalog' : '',
-    details: info?.details || [], notes: info?.notes || [], known: !!info?.known, conflict: !!info?.conflict, unmatched: !!info?.unmatched,
+    summary: plain?.summary || info?.details?.[0] || '', meaning: plain?.meaning || '',
+    referenceText: plain ? info.details : [],
+    details: plain ? plain.details : info?.details || [], notes: plain ? [] : info?.notes || [],
+    known: !!info?.known, conflict: !!info?.conflict, unmatched: !!info?.unmatched,
     guides, state: faultState(module, fault.rawStatus), subLabel: D.subFaultLabel({...fault, module})};
 }
 

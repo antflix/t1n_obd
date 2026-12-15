@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {parsePack, describe, guidesFor, blocks} from '../web/src/lib/dtcpack.js';
 import {parseDriveLog, stats, valueAt, parseIndex} from '../web/src/lib/drivelog.js';
+import {plainExplanation} from '../web/src/lib/faults.js';
 
 const buf = fs.readFileSync(process.argv[2]);
 const pack = parsePack(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
@@ -75,4 +76,12 @@ assert.equal(gear.kind, 'category');
 assert.equal(gear.categories[valueAt(gear, 3)], 'D');
 const index = parseIndex('file,started_utc_epoch,duration_s,miles,gallons_ecu,gallons_calibrated,mpg_calibrated,max_mph,rows,events,bytes\ndrive-00007.csv,1796120000,600,5.5,0.2,0.21,26.2,55,100,3,2048\n');
 assert.equal(index[0].miles, 5.5);
+// P1481: one plain explanation from the failure bits; channel 6 is never a cylinder.
+let plain = plainExplanation('cr2', 'P1481', mask(9));
+assert.equal(plain.summary, 'Engine computer flagged glow-plug channels 1 and 4');
+assert.match(plain.meaning, /beginning with cylinders 1 and 4\.$/);
+assert.match(plainExplanation('cr2', 'P1481', mask(4)).meaning, /beginning with cylinder 3\.$/);
+assert.equal(plainExplanation('cr2', 'P1481', mask(32)), null);
+assert.equal(plainExplanation('cr2', 'P1481', {kind: 'cr2-mask', state: 'failed'}), null);
+assert.equal(plainExplanation('cr2', 'P1330', mask(8)), null);
 console.log('AntLink web readers PASS (fault pack rules match firmware; drive log parsing)');
