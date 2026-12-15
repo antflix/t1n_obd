@@ -76,11 +76,11 @@ assert.equal(gear.kind, 'category');
 assert.equal(gear.categories[valueAt(gear, 3)], 'D');
 const index = parseIndex('file,started_utc_epoch,duration_s,miles,gallons_ecu,gallons_calibrated,mpg_calibrated,max_mph,rows,events,bytes\ndrive-00007.csv,1796120000,600,5.5,0.2,0.21,26.2,55,100,3,2048\n');
 assert.equal(index[0].miles, 5.5);
-// P1481: one plain explanation from the failure bits; channel 6 is never a cylinder.
+// P1481: the failure bits name the cylinders; channel 6 is never a cylinder.
 let plain = plainExplanation('cr2', 'P1481', mask(9));
-assert.equal(plain.summary, 'Engine computer flagged glow-plug channels 1 and 4');
-assert.match(plain.meaning, /beginning with cylinders 1 and 4\.$/);
-assert.match(plainExplanation('cr2', 'P1481', mask(4)).meaning, /beginning with cylinder 3\.$/);
+assert.equal(plain.summary, 'Glow plugs on cylinders 1 and 4 reported faulty');
+assert.deepEqual(plain.details, ['Cylinder 1 glow plug (R17)', 'Cylinder 4 glow plug (R14)']);
+assert.equal(plainExplanation('cr2', 'P1481', mask(4)).summary, 'Glow plug on cylinder 3 reported faulty');
 assert.equal(plainExplanation('cr2', 'P1481', mask(32)), null);
 assert.equal(plainExplanation('cr2', 'P1481', {kind: 'cr2-mask', state: 'failed'}), null);
 assert.equal(plainExplanation('cr2', 'P1330', mask(8)), null);

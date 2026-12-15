@@ -133,34 +133,24 @@
       ]
     },
     "cr2|39|P1481|1": {
-      "definitionMeaning": "Glow-plug channel 1 indicated; individual identification requires a controller with individual plug monitoring.",
-      "notes": [
-        "Individual glow-plug monitoring capability has not been qualified on this van."
-      ]
+      "definitionMeaning": "Cylinder 1 glow plug (R17) or its wiring reported faulty.",
+      "notes": []
     },
     "cr2|39|P1481|2": {
-      "definitionMeaning": "Glow-plug channel 2 indicated; individual identification requires a controller with individual plug monitoring.",
-      "notes": [
-        "Individual glow-plug monitoring capability has not been qualified on this van."
-      ]
+      "definitionMeaning": "Cylinder 2 glow plug (R16) or its wiring reported faulty.",
+      "notes": []
     },
     "cr2|39|P1481|4": {
-      "definitionMeaning": "Glow-plug channel 3 indicated; individual identification requires a controller with individual plug monitoring.",
-      "notes": [
-        "Individual glow-plug monitoring capability has not been qualified on this van."
-      ]
+      "definitionMeaning": "Cylinder 3 glow plug (R15) or its wiring reported faulty.",
+      "notes": []
     },
     "cr2|39|P1481|8": {
-      "definitionMeaning": "Glow-plug channel 4 indicated; individual identification requires a controller with individual plug monitoring.",
-      "notes": [
-        "Individual glow-plug monitoring capability has not been qualified on this van."
-      ]
+      "definitionMeaning": "Cylinder 4 glow plug (R14) or its wiring reported faulty.",
+      "notes": []
     },
     "cr2|39|P1481|16": {
-      "definitionMeaning": "Glow-plug channel 5 indicated; individual identification requires a controller with individual plug monitoring.",
-      "notes": [
-        "Individual glow-plug monitoring capability has not been qualified on this van."
-      ]
+      "definitionMeaning": "Cylinder 5 glow plug (R13) or its wiring reported faulty.",
+      "notes": []
     },
     "cr3|68|266.0|P2025|8": {
       "code": "P2625"

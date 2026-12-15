@@ -50,8 +50,8 @@ repair instructions. Additional module steps can use the same importer with
 
 Guide/CBF disagreements for P1482 mask 8 and P1187 mask 64 are explicit and
 block automatic procedure matching. P2009 mask 128 does not prove water
-contamination: it can also describe the sensor signal. P1481 cylinder-specific
-interpretation depends on the installed glow controller's capabilities.
+contamination: it can also describe the sensor signal. P1481 failure bits name
+the cylinder (see dtc_subtype_research_2026-11-01.md).
 
 Raw books, private converted procedures and capture files remain outside git.
 Only import tools and reviewed identity/selector metadata are committed.

@@ -71,9 +71,13 @@ Examples translated from the definitions:
 | P2009 | Water level too high in the fuel filter **or** sensor range fault |
 
 Do not narrow P2009 to confirmed water contamination from the code alone.
-Do not label P1481 as a proven failed individual plug without the controller's
-monitoring capability. The shared definition includes a sixth glow channel;
-that must not become a sixth cylinder on the five-cylinder OM612.
+P1481 bits 1, 2, 4, 8 and 16 name cylinders 1-5 (R17, R16, R15, R14, R13):
+the Sprinter code guide and the factory procedures ("Glow Plug Failure -
+Cylinder #1" to "#5") are cylinder-specific, and a controller that reports
+distinct channels is monitoring each plug. (Revised 2026-12-14; an earlier
+note withheld this because the shared definition also covers controllers
+without per-plug monitoring.) The shared definition includes a sixth glow
+channel; that must not become a sixth cylinder on the five-cylinder OM612.
 
 The snapshot's raw status `20`, `60` or `A0` cannot be used as this mask. For
 example, a status of `20` does not prove failure-type mask `0x20`.

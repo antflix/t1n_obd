@@ -67,14 +67,14 @@ snapshot and the production shared-client matching functions:
 | --- | ---: | --- |
 | P1330 | 8 | Starter relay open circuit |
 | P1482 | 4 | Glow module excess current |
-| P1481 | 9 | Two channel conditions; explicit variant selection remains |
+| P1481 | 9 | Glow plugs on cylinders 1 and 4; both cylinder procedures |
 | P1403 | 8 | EGR open circuit |
 | P1187 | 48 | Leakage detected; shared flow for both indicated conditions |
 | P1630 | 16 | Immobilizer message missing |
 | P2009 | 128 | Manual reference only; bit cannot distinguish water from sensor fault |
 
 These are saved observations, not claims about currently active faults. Existing
-glow-controller qualification notes and guide/CBF disagreements remain visible
+guide/CBF disagreements remain visible
 before following a reference. Reviewed selector metadata establishes a numeric
 condition association, not verification of the complete procedure.
 

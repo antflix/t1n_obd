@@ -38,9 +38,9 @@ function FaultCard({f, open, onToggle}) {
           <div class="grid grid-2" style={{gap: 18}}>
             <div>
               <h4>What the computer reported</h4>
-              {f.details.length ? <ul style={{margin: 0, paddingLeft: 18}}>{f.details.map(d => <li>{d}</li>)}</ul> : <p class="muted">{f.unmatched ? 'No verified description for the failure type the computer returned.' : f.known ? 'The failure type has not been read yet, so the exact cause is not narrowed down.' : 'This code is not in the reference catalog for ' + f.familyLabel + '.'}</p>}
+              {f.details.length ? <ul style={{margin: 0, paddingLeft: 18}}>{f.details.map(d => <li>{d}</li>)}</ul> : <p class="muted">{!f.libraryLoaded ? 'Loading the fault library…' : f.unmatched ? 'No verified description for the failure type the computer returned.' : f.known ? 'The failure type has not been read yet, so the exact cause is not narrowed down.' : 'This code is not in the reference catalog for ' + f.familyLabel + '.'}</p>}
               {f.conflict && <Notice tone="warn" title="Sources disagree on this failure type">The factory definition and the code guide describe it differently, so no procedure is suggested. Check the notes and the service information.</Notice>}
-              {f.meaning && <><h4 style={{marginTop: 14}}>What this means</h4><p>{f.meaning}</p></>}
+              {f.meaning && <><h4 style={{marginTop: 14}}>What it means</h4><p>{f.meaning}</p></>}
               {f.notes.map(n => <p class="muted small" style={{marginTop: 6}}>{n}</p>)}
               {f.state && <p class="small muted" style={{marginTop: 8}}><Icon name="info" size={14} class="inline" /> {f.state.detail}.</p>}
             </div>
@@ -49,7 +49,7 @@ function FaultCard({f, open, onToggle}) {
               <div class="row" style={{gap: 8}}>
                 {guideCount > 0 ? <Button variant="primary" icon="wrench" onClick={() => { location.hash = guideLink(f, guideCount === 1 ? f.guides.entries[0].procedure : undefined); }}>
                   {guideCount === 1 ? 'Start troubleshooting' : 'Troubleshoot (' + guideCount + ' procedures)'}</Button>
-                  : <Badge>{f.conflict ? 'Procedures withheld: definitions disagree' : 'No factory procedure for this failure'}</Badge>}
+                  : !f.libraryLoaded ? <Badge>Loading procedures…</Badge> : <Badge>{f.conflict ? 'Procedures withheld: definitions disagree' : 'No factory procedure for this failure'}</Badge>}
                 <a class="btn btn-secondary" href={searchUrl(f)} target="_blank" rel="noopener noreferrer"><Icon name="search" size={16} /><span>Search the web</span></a>
                 <Button variant="ghost" icon="book" onClick={() => go('/library/' + f.family + '/' + encodeURIComponent(f.code))}>Reference</Button>
               </div>
@@ -66,7 +66,6 @@ function FaultCard({f, open, onToggle}) {
           <details>
             <summary class="small muted" style={{cursor: 'pointer'}}>Technical details</summary>
             <p class="small muted mono" style={{marginTop: 8}}>{f.subLabel} · raw status 0x{f.rawStatus} · raw code {f.rawCode} · {f.familyLabel}</p>
-            {f.referenceText?.length > 0 && <p class="small muted" style={{marginTop: 6}}>Fault library wording: {f.referenceText.join(' ')}</p>}
           </details>
         </div>
       )}
