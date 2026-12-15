@@ -31,11 +31,15 @@ function mockHistory(url, res) {
   const span = {'1h': 3600, '24h': 86400, '7d': 604800, '30d': 2592000, all: 5184000}[range] || 86400;
   const step = span > 86400 ? 900 : 60, n = Math.min(200, Math.floor(span / step));
   const now = Math.floor(Date.now() / 1000), base = {coolant: 88, battery: 14.1, temp: 75, rpm: 900, oilTemp: 95}[id] ?? 50;
+  // Target/actual pairs share one shape so they line up; the actual slowly
+  // falls behind its target, like a developing boost leak.
+  const PAIR = {boostTarget: [1500, 400, 0], boost: [1500, 400, 0.12], railTarget: [700, 250, 0], rail: [700, 250, 0.03],
+    idleTarget: [760, 0, 0], lowFuelMin: [2.2, 0, 0], lowFuel: [3.3, 0.2, 0.05]}[id];
   const points = [];
   for (let i = 0; i < n; i++) {
     const t = now - (n - i) * step;
     const w = Math.sin(i / 9) * base * 0.06 + (Math.random() - 0.5) * base * 0.02;
-    const avg = +(base + w).toFixed(2);
+    const avg = PAIR ? +((PAIR[0] + PAIR[1] * Math.sin(i / 9)) * (1 - PAIR[2] * i / n) + (PAIR[2] ? (Math.random() - 0.5) * PAIR[0] * 0.01 : 0)).toFixed(2) : +(base + w).toFixed(2);
     points.push({t, min: +(avg - base * 0.03).toFixed(2), avg, max: +(avg + base * 0.03).toFixed(2), count: 3 + (i % 7), tier: step === 900 ? 1 : 0});
   }
   send(res, 200, JSON.stringify({ok: true, schemaVersion: 1, storage: 'microSD', module, id, range, recording: {minimumChangeSeconds: 10, heartbeatSeconds: 1800}, count: points.length, truncated: span / step > 200, points}));
@@ -48,6 +52,25 @@ function mockLatest(url, res) {
     2: [['temp', 'Transmission temperature', '°C', 71], ['battery', 'TCM battery voltage', 'V', 14]]}[module] || [];
   const items = cat.map(([id, label, unit, value]) => ({id, label, unit, value, recordedEpoch: now - 600, source: 'microSD'}));
   send(res, 200, JSON.stringify({ok: true, schemaVersion: 1, storage: 'microSD', source: 'persisted-record-cache', module, clockValid: true, now, count: items.length, items, nextOffset: null}));
+}
+
+// --simulate also reports two unread fault notifications: one current code
+// (P1481) and one (P2009) that the latest scan no longer shows. Acks remove them.
+let simInbox = [
+  {id: 7, module: 0, epoch: Math.floor(Date.now() / 1000) - 3600, fault: {rawCode: 8201, code: 'P2009', rawStatus: '20', subFault: {kind: 'cr2-mask', state: 'known', value: 128, nrc: null}}},
+  {id: 8, module: 0, epoch: Math.floor(Date.now() / 1000) - 600, fault: {rawCode: 5249, code: 'P1481', rawStatus: '60', subFault: {kind: 'cr2-mask', state: 'known', value: 9, nrc: null}}}
+];
+
+// --simulate: an engine that accelerates and lifts every ~2 min, with boost
+// lagging and short of its target, so the live charts have something to show.
+function simulate(data) {
+  const s = Date.now() / 1000, up = Math.max(0, Math.sin(s / 20)), lag = Math.max(0, Math.sin((s - 2.5) / 20)), n = () => Math.random() - 0.5;
+  const v = {rpm: 760 + 1500 * up + n() * 15, idleTarget: 760, boostTarget: 1010 + 1000 * up, boost: 1010 + 1000 * lag * 0.86 + n() * 12,
+    railTarget: 280 + 1000 * up, rail: 280 + 1000 * lag * 0.98 + n() * 8, lowFuel: 3.3 - 0.4 * up + n() * 0.05, lowFuelMin: 2.2,
+    speed: 40 + 50 * lag, load: 20 + 70 * up, coolant: 88, battery: 14.1};
+  const UNITS = {rpm: 'rpm', idleTarget: 'rpm', boost: 'hPa', boostTarget: 'hPa', rail: 'bar', railTarget: 'bar', lowFuel: 'bar', lowFuelMin: 'bar', speed: 'km/h', load: '%', coolant: '°C', battery: 'V'};
+  const uptime = Math.round(performance.now());
+  return {...data, uptimeMs: uptime, items: data.items.map(i => (i.id in v ? {...i, value: +v[i.id].toFixed(i.id === 'lowFuel' || i.id === 'lowFuelMin' ? 2 : 0), unit: UNITS[i.id], valid: 1, stale: 0, state: 'ok', ageMs: 40, sampleMs: uptime} : i))};
 }
 
 async function proxy(req, res) {
@@ -66,6 +89,7 @@ http.createServer(async (req, res) => {
     // Never forward writes. Acknowledge harmlessly so flows can be exercised.
     let body = ''; req.on('data', c => (body += c)); await new Promise(r => req.on('end', r));
     console.log('POST (not forwarded)', p, body.slice(0, 200));
+    if (p === '/api/monitor/faults/ack' && args.simulate) { const id = Number(new URLSearchParams(body).get('id')); simInbox = simInbox.filter(n => n.id !== id); return send(res, 200, '{"ok":true}'); }
     if (p === '/api/audio') return send(res, 202, JSON.stringify({queued: true}));
     if (p === '/api/tests/action') return send(res, 409, JSON.stringify({error: 'Dev server: tests are never run from here', state: 'idle', id: 0, job: 0}));
     return send(res, 200, JSON.stringify({ok: true, message: 'Dev server: not sent'}));
@@ -86,6 +110,14 @@ http.createServer(async (req, res) => {
   if (p === '/operator-tests.json') return send(res, 200, fs.readFileSync(path.join(root, 'firmware/sdcard/operator-tests.json')));
   if (p === '/api/activity-log' || p === '/log') return send(res, 200, `[00:00:01] Scanner started\n[00:00:04] Wi-Fi connected 192.168.8.233\n[00:00:09] Engine / CR2: no StartCommunication response, retrying\n`, 'text/plain');
   if (p === '/api/wifi/scan') return send(res, 200, JSON.stringify({networks: [{ssid: 'AntNet', rssi: -41, channel: 6}, {ssid: 'Neighbor', rssi: -78, channel: 11}]}));
+  if (p === '/api/monitor/faults' && args.simulate) {
+    const d = JSON.parse(fs.readFileSync(path.join(fixtures, FIXTURE[p])));
+    const ids = new Map(simInbox.map(n => [n.module + ':' + n.fault.code, n.id]));
+    d.modules = (d.modules || []).map(m => ({...m, codes: m.codes.map(c => ({...c, notificationId: ids.get(m.module + ':' + c.code) || 0}))}));
+    return send(res, 200, JSON.stringify({...d, notifications: simInbox}));
+  }
+  if (p === '/api/sensors' && args.simulate) return send(res, 200, JSON.stringify(simulate(JSON.parse(fs.readFileSync(path.join(fixtures, FIXTURE[p]))))));
+  if (p === '/api/status' && args.simulate) return send(res, 200, JSON.stringify({...JSON.parse(fs.readFileSync(path.join(fixtures, FIXTURE[p]))), connected: true, polling: true, moduleId: 0, module: 'Engine / CR2'}));
   if (FIXTURE[p]) return send(res, 200, fs.readFileSync(path.join(fixtures, FIXTURE[p])));
   if (isApi) return send(res, 404, '{"error":"No fixture"}');
   let file = path.join(dist, p === '/' ? 'index.html' : p);

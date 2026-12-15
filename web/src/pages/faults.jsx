@@ -38,8 +38,7 @@ function FaultCard({f, open, onToggle}) {
           <div class="grid grid-2" style={{gap: 18}}>
             <div>
               <h4>What the computer reported</h4>
-              {f.details.length ? <ul style={{margin: 0, paddingLeft: 18}}>{f.details.map(d => <li>{d}</li>)}</ul> : <p class="muted">{!f.libraryLoaded ? 'Loading the fault library…' : f.unmatched ? 'No verified description for the failure type the computer returned.' : f.known ? 'The failure type has not been read yet, so the exact cause is not narrowed down.' : 'This code is not in the reference catalog for ' + f.familyLabel + '.'}</p>}
-              {f.conflict && <Notice tone="warn" title="Sources disagree on this failure type">The factory definition and the code guide describe it differently, so no procedure is suggested. Check the notes and the service information.</Notice>}
+              {f.details.length ? <ul style={{margin: 0, paddingLeft: 18}}>{f.details.map(d => <li>{d}</li>)}</ul> : <p class="muted">{!f.libraryLoaded ? 'Loading the fault library…' : f.unmatched ? 'The fault library has no description for this failure type.' : f.known ? 'The failure type has not been read yet, so the exact cause is not narrowed down.' : 'This code is not in the reference catalog for ' + f.familyLabel + '.'}</p>}
               {f.meaning && <><h4 style={{marginTop: 14}}>What it means</h4><p>{f.meaning}</p></>}
               {f.notes.map(n => <p class="muted small" style={{marginTop: 6}}>{n}</p>)}
               {f.state && <p class="small muted" style={{marginTop: 8}}><Icon name="info" size={14} class="inline" /> {f.state.detail}.</p>}
@@ -49,7 +48,7 @@ function FaultCard({f, open, onToggle}) {
               <div class="row" style={{gap: 8}}>
                 {guideCount > 0 ? <Button variant="primary" icon="wrench" onClick={() => { location.hash = guideLink(f, guideCount === 1 ? f.guides.entries[0].procedure : undefined); }}>
                   {guideCount === 1 ? 'Start troubleshooting' : 'Troubleshoot (' + guideCount + ' procedures)'}</Button>
-                  : !f.libraryLoaded ? <Badge>Loading procedures…</Badge> : <Badge>{f.conflict ? 'Procedures withheld: definitions disagree' : 'No factory procedure for this failure'}</Badge>}
+                  : !f.libraryLoaded ? <Badge>Loading procedures…</Badge> : <Badge>No factory procedure for this failure</Badge>}
                 <a class="btn btn-secondary" href={searchUrl(f)} target="_blank" rel="noopener noreferrer"><Icon name="search" size={16} /><span>Search the web</span></a>
                 <Button variant="ghost" icon="book" onClick={() => go('/library/' + f.family + '/' + encodeURIComponent(f.code))}>Reference</Button>
               </div>
@@ -145,6 +144,12 @@ export function Faults({focus}) {
   useEffect(() => {
     if (focus) setTimeout(() => document.getElementById('fault-' + focus.module + '-' + focus.code)?.scrollIntoView({behavior: 'smooth', block: 'center'}), 200);
   }, [focus?.code, !!data]);
+  // Arriving from a "new fault" link opens that code, which marks it read.
+  useEffect(() => {
+    if (!focus || !data) return;
+    const n = (data.notifications || []).find(x => x.module === focus.module && x.fault.code === focus.code);
+    if (n) client.acknowledgeFault(n.id).then(() => faults.refresh()).catch(() => {});
+  }, [focus?.module, focus?.code, !!data]);
   const toggle = (f) => {
     const key = f.module + ':' + f.code, next = new Set(open);
     if (next.has(key)) next.delete(key); else {
@@ -157,6 +162,16 @@ export function Faults({focus}) {
   const modules = data?.modules || [];
   const events = (data?.events || []).slice().sort((a, b) => b.epoch - a.epoch);
   const total = modules.reduce((n, m) => n + m.codes.length, 0);
+  const unread = data?.notifications || [];
+  const current = new Set(modules.flatMap(m => m.codes.map(c => m.module + ':' + c.code)));
+  const gone = unread.filter(n => !current.has(n.module + ':' + n.fault.code));
+  const [marking, setMarking] = useState(false);
+  const markAll = async () => {
+    setMarking(true);
+    try { for (const n of unread) await client.acknowledgeFault(n.id); toast('Marked ' + unread.length + ' new code' + (unread.length === 1 ? '' : 's') + ' as read', 'ok'); }
+    catch (e) { toast('Could not mark as read: ' + e.message, 'bad'); }
+    finally { setMarking(false); faults.refresh(); }
+  };
   const exportCodes = () => {
     const lines = ['module,code,description,failure_type,status,last_scan_utc'];
     for (const m of modules) for (const c of m.codes) {
@@ -174,6 +189,7 @@ export function Faults({focus}) {
           <p>The scanner reads fault memory automatically whenever it connects. Open a code for what it means and how to fix it.</p>
         </div>
         <div class="page-actions">
+          {unread.length > 0 && <Button icon="check" onClick={markAll} disabled={marking}>{marking ? 'Marking…' : 'Mark ' + unread.length + ' as read'}</Button>}
           <Button icon="download" onClick={exportCodes} disabled={!total}>Export</Button>
           <Button icon="refresh" onClick={() => faults.refresh()}>Refresh</Button>
           <Button variant="danger" icon="trash" onClick={() => setClearOpen(true)} disabled={!modules.some(m => m.module === 0)}>Clear engine codes</Button>
@@ -191,6 +207,14 @@ export function Faults({focus}) {
                 <span class="stat-foot">{m.dtcLastEpoch ? 'Scanned ' + fmtDate(new Date(m.dtcLastEpoch * 1000)) : m.dtcBaseline ? 'Scanned' : 'Not scanned yet'}</span></div>
             ))}
           </div>
+          {gone.length > 0 && (
+            <Card title="New since you last looked" icon="bell" subtitle="Found by the scanner, then gone by the latest scan: an intermittent fault worth checking even though it is not stored now.">
+              <div class="stack" style={{gap: 10}}>
+                {gone.map(n => { const f = {...enrichFault(pack, n.module, {...n.fault, notificationId: n.id}), module: n.module, state: {tone: 'neutral', label: 'Not in latest scan', detail: 'The latest scan of this module did not report this code'}};
+                  return <FaultCard f={f} open={open.has(n.module + ':' + n.fault.code)} onToggle={() => toggle(f)} />; })}
+              </div>
+            </Card>
+          )}
           {!total ? <Card><Empty icon="check" title="No fault codes stored">The most recent scans of every supported module came back clean.</Empty></Card> :
             modules.filter(m => m.codes.length).map(m => (
               <Card title={MODULE_NAMES[m.module] + ' · ' + MODULE_DETAIL[m.module]} icon="chip" subtitle={'Last scan ' + (m.lastScanEpoch ? fmtDate(new Date(m.lastScanEpoch * 1000)) + ' (' + fmtAgo(Date.now() - m.lastScanEpoch * 1000) + ')' : 'time unknown')}>

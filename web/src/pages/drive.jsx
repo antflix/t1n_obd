@@ -4,6 +4,7 @@ import {Chart, baseOption, axisStyle, palette} from '../charts/chart.jsx';
 import {download, getJson} from '../lib/api.js';
 import {idb, pref, setPref} from '../lib/idb.js';
 import {parseDriveLog, valueAt, PRESETS, SOURCE_LABELS, stats} from '../lib/drivelog.js';
+import {LOG_TARGETS} from '../lib/pairs.js';
 import {convert, unitLabel, fmtDuration, fmtDate, fmtNumber, fmtBytes, fmtClock, digitsFor, saveFile} from '../lib/format.js';
 
 const MAX_LANES = 10;
@@ -42,43 +43,86 @@ function timeLabel(log, t, clock) {
   return fmtClock(t);
 }
 
-function laneHeight(ch) { return ch.kind === 'numeric' ? 118 : ch.kind === 'category' ? Math.min(96, 26 + ch.categories.length * 11) : 42; }
+function laneHeight(ch, merged) { return ch.kind === 'numeric' ? (merged ? 140 : 118) : ch.kind === 'category' ? Math.min(merged ? 120 : 96, 26 + ch.categories.length * 11) : 42; }
 
-function seriesData(ch) {
+// Gear names in driving order, so a merged gear lane reads bottom (R) to top (5).
+const GEAR_ORDER = ['R2', 'R1', 'R', 'P', 'N', '1', '2', '3', '4', '5'];
+const gearSort = (a, b) => (GEAR_ORDER.indexOf(a) + 1 || 99) - (GEAR_ORDER.indexOf(b) + 1 || 99) || String(a).localeCompare(String(b));
+
+// A reading and its target share one lane when both are selected: the target
+// dashed, the actual solid, and the gap between them shaded.
+export function buildLanes(log, selected) {
+  const absorbed = new Set();
+  for (const id of selected) {
+    const link = LOG_TARGETS.get(id), ch = log.channels.get(id), tch = link && log.channels.get(link.target);
+    if (ch && tch && selected.includes(link.target) && ch.kind === tch.kind && ch.kind !== 'state') absorbed.add(link.target);
+  }
+  const lanes = [];
+  for (const id of selected) {
+    const ch = log.channels.get(id);
+    if (!ch || absorbed.has(id)) continue;
+    const link = LOG_TARGETS.get(id);
+    const target = link && absorbed.has(link.target) ? log.channels.get(link.target) : null;
+    lanes.push({ch, target, pair: target ? link.pair : null,
+      categories: ch.kind === 'category' ? (target ? [...new Set([...ch.categories, ...target.categories])].sort(gearSort) : ch.categories) : null});
+  }
+  return lanes;
+}
+
+function seriesData(ch, cats) {
   const out = new Array(ch.t.length);
-  const num = ch.kind === 'numeric';
-  for (let i = 0; i < ch.t.length; i++) { const v = ch.v[i]; out[i] = [ch.t[i], Number.isFinite(v) ? (num ? convert(v, ch.unit) : v) : null]; }
+  const num = ch.kind === 'numeric', remap = ch.kind === 'category' && cats && cats !== ch.categories;
+  for (let i = 0; i < ch.t.length; i++) {
+    const v = ch.v[i];
+    out[i] = [ch.t[i], Number.isFinite(v) ? (num ? convert(v, ch.unit) : remap ? cats.indexOf(ch.categories[v]) : v) : null];
+  }
   return out;
 }
 
 function StackedChart({log, selected, colors, clock, showEvents, zoom, onZoom, onCursor}) {
   const p = palette();
-  const lanes = selected.map(id => log.channels.get(id)).filter(Boolean);
+  const lanes = useMemo(() => buildLanes(log, selected), [log, selected.join()]);
   const option = useMemo(() => {
     const top0 = 8, gap = 22, left = 64, right = 18;
     let top = top0;
     const grids = [], xAxes = [], yAxes = [], series = [], titles = [];
-    lanes.forEach((ch, i) => {
-      const h = laneHeight(ch);
+    lanes.forEach((lane, i) => {
+      const ch = lane.ch, tch = lane.target, cats = lane.categories;
+      const h = laneHeight(ch, !!tch);
       grids.push({left, right, top: top + 16, height: h - 16});
-      titles.push({text: ch.label + (ch.unit && ch.kind === 'numeric' ? '  ·  ' + unitLabel(ch.unit) : ''), left: left + 2, top: top, textStyle: {fontSize: 11.5, fontWeight: 600, color: colors[ch.id] || p.text}});
+      titles.push({text: ch.label + (tch ? '  vs.  ' + (lane.pair.targetLabel || 'target').toLowerCase() + ' (dashed)' : '') + (ch.unit && ch.kind === 'numeric' ? '  ·  ' + unitLabel(ch.unit) : ''), left: left + 2, top: top, textStyle: {fontSize: 11.5, fontWeight: 600, color: colors[ch.id] || p.text}});
       const last = i === lanes.length - 1;
       xAxes.push({type: 'value', gridIndex: i, min: 0, max: Math.ceil(log.duration), ...axisStyle(p), splitLine: {show: true, lineStyle: {color: p.grid}},
         axisLabel: {...axisStyle(p).axisLabel, show: last, formatter: v => timeLabel(log, v, clock)}, axisPointer: {label: {show: last, formatter: q => timeLabel(log, q.value, clock)}}});
       const y = {type: 'value', gridIndex: i, ...axisStyle(p), splitNumber: 3};
       if (ch.kind === 'numeric') Object.assign(y, {scale: true, axisLabel: {...y.axisLabel, formatter: v => fmtNumber(v, Math.abs(v) < 10 ? 1 : 0)}});
       else if (ch.kind === 'state') Object.assign(y, {min: -0.15, max: 1.15, interval: 1, axisLabel: {...y.axisLabel, formatter: v => (v === 1 ? 'On' : v === 0 ? 'Off' : '')}});
-      else Object.assign(y, {min: -0.5, max: ch.categories.length - 0.5, interval: 1, axisLabel: {...y.axisLabel, formatter: v => ch.categories[Math.round(v)] ?? ''}});
+      else Object.assign(y, {min: -0.5, max: cats.length - 0.5, interval: 1, axisLabel: {...y.axisLabel, formatter: v => cats[Math.round(v)] ?? ''}});
       yAxes.push(y);
       const color = colors[ch.id] || p.series[i % p.series.length];
       series.push({
-        name: ch.label, type: 'line', xAxisIndex: i, yAxisIndex: i, data: seriesData(ch), showSymbol: false, step: ch.kind === 'numeric' ? false : 'end',
+        name: ch.label, type: 'line', xAxisIndex: i, yAxisIndex: i, data: seriesData(ch, cats), showSymbol: false, step: ch.kind === 'numeric' ? false : 'end',
         sampling: ch.kind === 'numeric' && ch.t.length > 2000 ? 'lttb' : undefined, connectNulls: false, lineStyle: {width: 1.6, color}, itemStyle: {color},
         areaStyle: ch.kind === 'state' ? {color, opacity: 0.22} : ch.kind === 'numeric' ? {color, opacity: 0.06} : undefined, large: true,
         markLine: showEvents && i === 0 && log.events.length ? {symbol: 'none', silent: false, animation: false, label: {show: false},
           lineStyle: {color: p.muted, type: 'dotted', width: 1, opacity: 0.7}, emphasis: {label: {show: true, formatter: q => q.data.text.slice(0, 60), color: p.text, backgroundColor: p.surface, padding: 4}},
           data: log.events.map(e => ({xAxis: e.t, text: e.text}))} : undefined
       });
+      if (tch) {
+        const tcolor = p.text;
+        series.push({name: tch.label, type: 'line', xAxisIndex: i, yAxisIndex: i, data: seriesData(tch, cats), showSymbol: false, step: ch.kind === 'numeric' ? false : 'end',
+          sampling: tch.t.length > 2000 ? 'lttb' : undefined, connectNulls: false, lineStyle: {width: 1.5, type: [5, 4], color: tcolor, opacity: 0.8}, itemStyle: {color: tcolor}, z: 3});
+        if (ch.kind === 'numeric') {
+          const low = [], band = [];
+          for (let k = 0; k < ch.t.length; k++) {
+            const a = convert(ch.v[k], ch.unit), b = convert(valueAt(tch, ch.t[k]), tch.unit), ok = Number.isFinite(a) && Number.isFinite(b);
+            low.push([ch.t[k], ok ? Math.min(a, b) : null]); band.push([ch.t[k], ok ? Math.abs(a - b) : null]);
+          }
+          series.push({type: 'line', xAxisIndex: i, yAxisIndex: i, data: low, stack: 'gap' + i, symbol: 'none', lineStyle: {opacity: 0}, silent: true, connectNulls: false, sampling: low.length > 2000 ? 'lttb' : undefined});
+          series.push({type: 'line', xAxisIndex: i, yAxisIndex: i, data: band, stack: 'gap' + i, symbol: 'none', lineStyle: {opacity: 0}, silent: true, connectNulls: false,
+            sampling: band.length > 2000 ? 'lttb' : undefined, areaStyle: {color: p.warn, opacity: 0.2}});
+        }
+      }
       top += h + gap;
     });
     const all = lanes.map((_, i) => i);

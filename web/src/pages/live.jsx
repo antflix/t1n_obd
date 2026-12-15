@@ -6,6 +6,8 @@ import {client, D} from '../lib/api.js';
 import {convert, unitLabel, fmtValue, fmtAgo, fmtDate, convertText, saveFile} from '../lib/format.js';
 import {pref, setPref} from '../lib/idb.js';
 import {MODULE_NAMES} from '../lib/faults.js';
+import {pairsFor, pairStatus, alignPair, PAIRS} from '../lib/pairs.js';
+import {PairChart, PairHistory} from '../charts/pairchart.jsx';
 
 const CATEGORY_ORDER = ['Engine & driving', 'Temperatures', 'Air & boost', 'Fuel & injection', 'Transmission', 'Wheels & brakes', 'Electrical', 'Climate', 'Controls & status', 'Other readings', 'Raw readings'];
 
@@ -40,24 +42,45 @@ function SensorTile({item, module, live, pinned, onPin, onOpen, samples}) {
   );
 }
 
-function PairCard({spec, actual, target, received}) {
-  const delta = D.pairDelta(actual, target, {receivedMs: received});
+const STATUS_LABEL = {ok: 'On target', warn: 'Close', bad: 'Off target'};
+
+function bufPoints(buf) { return buf ? buf.t.map((t, i) => [t, buf.v[i]]) : []; }
+
+function PairPanel({pair, actual, target, received, live, samples, sampleModule, onHistory}) {
   const a = fmtValue(actual?.value, actual?.unit), t = fmtValue(target?.value, target?.unit);
-  const av = convert(actual?.value, actual?.unit), tv = convert(target?.value, target?.unit);
-  const max = Math.max(av || 0, tv || 0) * 1.25 || 1;
+  const fresh = live && D.sensorFresh(actual, received, Date.now()) && D.sensorFresh(target, received, Date.now());
+  const numeric = pair.mode !== 'gear';
+  const an = numeric ? Number(actual?.value) : String(actual?.value ?? '').trim(), tn = numeric ? Number(target?.value) : String(target?.value ?? '').trim();
+  const status = fresh ? pairStatus(pair, an, tn) : null;
+  const delta = numeric && live ? D.pairDelta(actual, target, {receivedMs: received}) : {valid: false};
   const d = delta.valid ? fmtValue(delta.value, delta.unit, {delta: true}) : null;
-  const pct = delta.valid && tv ? (av - tv) / Math.abs(tv) * 100 : null;
-  const tone = pct === null ? '' : Math.abs(pct) > 20 ? 'bad' : Math.abs(pct) > 10 ? 'warn' : 'ok';
+  const ba = live && numeric ? samples(sampleModule, pair.actual) : null, bt = live && numeric ? samples(sampleModule, pair.target) : null;
+  const key = (ba?.t.length || 0) + ':' + (ba?.t[ba.t.length - 1] || 0) + ':' + (bt?.t[bt.t.length - 1] || 0);
+  const rows = useMemo(() => (ba && bt ? alignPair(pair, bufPoints(ba), bufPoints(bt), 5000) : []), [key, pair.key]);
+  const idleOff = fresh && numeric && pair.applies && !pair.applies(an, tn);
   return (
-    <div class="pair">
-      <div class="row-between"><strong>{spec.title}</strong>{d && <Badge tone={tone}>{d.value > 0 ? '+' : ''}{d.value} {d.unit}</Badge>}</div>
-      <div class="pair-bar">
-        {Number.isFinite(av) && <div class="fill" style={{left: 0, width: Math.min(100, av / max * 100) + '%', background: tone ? 'var(--' + tone + ')' : undefined}} />}
-        {Number.isFinite(tv) && <div class="target" style={{left: Math.min(100, tv / max * 100) + '%'}} title="Target" />}
+    <div class={'pair' + (status ? ' pair-' + status : '')}>
+      <div class="row-between">
+        <strong>{pair.title}</strong>
+        {status ? <Badge tone={status} dot>{STATUS_LABEL[status]}</Badge> : idleOff ? <Badge tone="neutral">Not idling</Badge> : null}
       </div>
-      <div class="row-between small"><span>Actual <b class="tnum">{a.value} {a.unit}</b></span><span class="muted">{spec.targetLabel || 'Target'} <b class="tnum">{t.value} {t.unit}</b></span></div>
-      {!delta.valid && <div class="faint small">{delta.reason}</div>}
+      <div class="pair-values">
+        <div><span class="pair-k">Actual</span><span class="pair-v tnum">{a.value}<small>{a.unit}</small></span></div>
+        <div><span class="pair-k">{pair.targetLabel || 'Target'}</span><span class="pair-v pair-v-target tnum">{t.value}<small>{t.unit}</small></span></div>
+        {d && <div><span class="pair-k">Difference</span><span class={'pair-v tnum' + (status ? ' text-' + status : '')}>{delta.value > 0 ? '+' : ''}{d.value}<small>{d.unit}</small></span></div>}
+      </div>
+      {numeric && live && (rows.length > 1 ? <PairChart rows={rows} pair={pair} unit={actual?.unit} height={190} compact /> :
+        <p class="faint small pair-wait">Collecting readings for the trend…</p>)}
+      {numeric && <div class="pair-foot"><Button size="sm" variant="ghost" icon="history" onClick={() => onHistory(pair)}>Saved history</Button></div>}
     </div>
+  );
+}
+
+function PairModal({pair, module, unit, onClose}) {
+  return (
+    <Modal open title={pair.title + ': actual vs. ' + (pair.targetLabel || 'target').toLowerCase()} onClose={onClose} wide>
+      <PairHistory module={module} pair={pair} unit={unit} height={320} />
+    </Modal>
   );
 }
 
@@ -147,6 +170,7 @@ function SensorModal({item, module, moduleId, live, samples, onClose}) {
     series: [{type: 'line', showSymbol: false, data: buf.t.map((t, i) => [t, convert(buf.v[i], item.unit)]), areaStyle: {opacity: 0.12}, lineStyle: {width: 2}}]
   } : null;
   const numeric = Number.isFinite(Number(item.value)) || item.recordedEpoch;
+  const pair = PAIRS.find(pr => pr.module === moduleId && pr.mode !== 'gear' && (pr.actual === item.id || pr.target === item.id));
   return (
     <Modal open title={item.label} onClose={onClose} wide>
       <div class="row" style={{alignItems: 'baseline', gap: 14, marginBottom: 6}}>
@@ -155,7 +179,8 @@ function SensorModal({item, module, moduleId, live, samples, onClose}) {
       </div>
       {item.expected && <Notice icon="info" title="What's normal">{convertText(item.expected)}</Notice>}
       {live && <><h3 class="mt" style={{fontSize: 14, marginBottom: 6}}>This session</h3>{option ? <Chart option={option} height={180} /> : <p class="muted small">Collecting readings… keep this page open.</p>}</>}
-      {numeric && <><h3 class="mt" style={{fontSize: 14, marginBottom: 6}}>Saved history</h3><HistoryChart module={moduleId} id={item.id} label={item.label} unit={item.unit} /></>}
+      {numeric && (pair ? <><h3 class="mt" style={{fontSize: 14, marginBottom: 6}}>Saved history with {pair.actual === item.id ? (pair.targetLabel || 'target').toLowerCase() : 'actual'}</h3><PairHistory module={moduleId} pair={pair} unit={item.unit} /></> :
+        <><h3 class="mt" style={{fontSize: 14, marginBottom: 6}}>Saved history</h3><HistoryChart module={moduleId} id={item.id} label={item.label} unit={item.unit} /></>)}
       <p class="faint small mt">Sensor ID <code>{item.id}</code>{item.sampleMs ? ' · sampled ' + fmtAgo(item.ageMs) : ''}</p>
     </Modal>
   );
@@ -192,7 +217,8 @@ export function Live({module: moduleParam}) {
     groups.get(cat).push(item);
   }
   const ordered = [...groups].sort((a, b) => CATEGORY_ORDER.indexOf(a[0]) - CATEGORY_ORDER.indexOf(b[0]));
-  const pairs = live ? Object.entries(D.pairSpecs).filter(([a, s]) => byId.has(a) && byId.has(s.target)) : [];
+  const pairs = pairsFor(module).filter(pr => byId.has(pr.actual) && byId.has(pr.target));
+  const [pairOpen, setPairOpen] = useState(null);
   const c = connectionState(status);
   const modList = modules.data?.modules || MODULE_NAMES.map((n, id) => ({id, name: n}));
   const streaming = live && items.some(i => D.sensorFresh(i, i._received, Date.now()));
@@ -216,8 +242,9 @@ export function Live({module: moduleParam}) {
       {!live && module === activeId && sensors.error && <Notice tone="warn" title="Live readings unavailable">{sensors.error.message}</Notice>}
       {pins.length > 0 && live && <LiveChart pins={pins} module={sensors.data.module} samples={samples} onClear={() => { setPins([]); setPref('pins.' + module, []); }} />}
       {pairs.length > 0 && (
-        <Card title="Actual vs. target" icon="gauge" subtitle="What the computer asks for compared with what it gets">
-          <div class="pairs">{pairs.map(([a, s]) => <PairCard spec={s} actual={byId.get(a)} target={byId.get(s.target)} received={sensors.data.received} />)}</div>
+        <Card title="Actual vs. target" icon="gauge" subtitle="Dashed: what the computer asks for. Solid: what it gets. The strip underneath is the difference: green on target, amber close, red off.">
+          <div class="pairs">{pairs.map(pr => <PairPanel pair={pr} actual={byId.get(pr.actual)} target={byId.get(pr.target)} received={sensors.data?.received} live={live}
+            samples={samples} sampleModule={live ? sensors.data.module : module} onHistory={setPairOpen} />)}</div>
         </Card>
       )}
       {(live ? false : saved.loading) ? <Spinner label="Loading saved values…" /> :
@@ -230,6 +257,7 @@ export function Live({module: moduleParam}) {
               </div>
             </section>
           ))}
+      {pairOpen && <PairModal pair={pairOpen} module={module} unit={byId.get(pairOpen.actual)?.unit} onClose={() => setPairOpen(null)} />}
       {open && <SensorModal item={byId.get(open.id) || open} module={live ? sensors.data.module : module} moduleId={module} live={live} samples={samples} onClose={() => setOpen(null)} />}
     </div>
   );

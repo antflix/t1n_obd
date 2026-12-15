@@ -38,7 +38,7 @@ export function fmtNumber(value, digits = 1) {
 
 export function fmtValue(value, unit, opts = {}) {
   const n = Number(value);
-  if (value === null || value === undefined || String(value).trim() === '' || !Number.isFinite(n)) return {value: String(value ?? '—').trim() || '—', unit: unitLabel(unit), numeric: false};
+  if (value === null || value === undefined || String(value).trim() === '' || !Number.isFinite(n)) return {value: (typeof value === 'number' ? '' : String(value ?? '').trim()) || '—', unit: unitLabel(unit), numeric: false};
   const v = convert(n, unit, opts);
   return {value: fmtNumber(v, opts.digits ?? digitsFor(unit, v)), unit: unitLabel(unit), numeric: true, raw: v};
 }

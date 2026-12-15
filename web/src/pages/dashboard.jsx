@@ -106,7 +106,7 @@ function FaultsCard() {
               {codes.slice(0, 6).map(f => (
                 <a class="list-item" href={'#/faults/' + f.module + '/' + f.code}>
                   <span class={'code tone-' + (f.state?.tone || 'warn')}>{f.code}</span>
-                  <span class="grow"><span class="title">{f.title || 'Loading description…'}</span><span class="sub">{MODULE_NAMES[f.module]}{f.state ? ' · ' + f.state.label : ''}{f.details[0] ? ' · ' + f.details[0] : ''}</span></span>
+                  <span class="grow"><span class="title">{f.title || 'Loading description…'}</span><span class="sub">{MODULE_NAMES[f.module]}{f.state ? ' · ' + f.state.label : ''}{(f.summary || f.details[0]) ? ' · ' + (f.summary || f.details[0]) : ''}</span></span>
                   <Icon name="right" />
                 </a>
               ))}
