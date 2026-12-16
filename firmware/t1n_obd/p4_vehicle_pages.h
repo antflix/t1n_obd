@@ -140,10 +140,12 @@ static void p4StartupRefresh() {
   p4SetText(lv_obj_get_child(p4StartupClose,0),s.finished?"Close":"Hide");
 }
 
+#include "p4_tpms_page.h"
 // ---------------------------------------------------------------------------
 // Wheels tab on the Sensors page: an overhead view of the van, each wheel
-// coloured by how far its speed is from the others.
-static lv_obj_t *p4WheelPanel,*p4WheelTyre[4],*p4WheelSpeed[4],*p4WheelShare[4],*p4WheelTitle,*p4WheelExplain,*p4WheelAvg[4],*p4WheelAvgNote,*p4WheelSource;
+// coloured by how far its speed is from the others, with each tire's
+// pressure once its Bluetooth sensor is assigned.
+static lv_obj_t *p4WheelPress[4],*p4WheelPanel,*p4WheelTyre[4],*p4WheelSpeed[4],*p4WheelShare[4],*p4WheelTitle,*p4WheelExplain,*p4WheelAvg[4],*p4WheelAvgNote,*p4WheelSource;
 static void p4BuildWheels(lv_obj_t *page) {
   p4WheelPanel=p4Card(page,0,64,992,384);
   // Van body seen from above, front at the top.
@@ -158,21 +160,22 @@ static void p4BuildWheels(lv_obj_t *page) {
     lv_obj_t *n=p4Text(p4WheelPanel,name[w],x,y,&lv_font_montserrat_14,&p4StyleMuted);
     p4WheelSpeed[w]=p4Text(p4WheelPanel,"--",x,y+20,&lv_font_montserrat_28);
     p4WheelShare[w]=p4Text(p4WheelPanel,"",x,y+56,&lv_font_montserrat_20);
-    if(left){lv_obj_set_width(n,132);lv_obj_set_width(p4WheelSpeed[w],132);lv_obj_set_width(p4WheelShare[w],132);
-      lv_obj_set_style_text_align(n,LV_TEXT_ALIGN_RIGHT,0);lv_obj_set_style_text_align(p4WheelSpeed[w],LV_TEXT_ALIGN_RIGHT,0);lv_obj_set_style_text_align(p4WheelShare[w],LV_TEXT_ALIGN_RIGHT,0);}
+    p4WheelPress[w]=p4Text(p4WheelPanel,"",x,y+84,&lv_font_montserrat_20);
+    if(left)for(lv_obj_t *o:{n,p4WheelSpeed[w],p4WheelShare[w],p4WheelPress[w]}){lv_obj_set_width(o,132);lv_obj_set_style_text_align(o,LV_TEXT_ALIGN_RIGHT,0);}
   }
   p4WheelTitle=p4Text(p4WheelPanel,"",500,20,&lv_font_montserrat_28); lv_obj_set_width(p4WheelTitle,470);
   lv_label_set_long_mode(p4WheelTitle,LV_LABEL_LONG_WRAP);
   p4WheelExplain=p4Text(p4WheelPanel,"",500,96,&lv_font_montserrat_20,&p4StyleMuted); lv_obj_set_width(p4WheelExplain,470);
   lv_label_set_long_mode(p4WheelExplain,LV_LABEL_LONG_WRAP);
-  p4Text(p4WheelPanel,"THIS DRIVE, AVERAGE DIFFERENCE",500,232,&lv_font_montserrat_14,&p4StyleMuted);
+  p4Text(p4WheelPanel,"THIS DRIVE, AVERAGE DIFFERENCE",500,200,&lv_font_montserrat_14,&p4StyleMuted);
   static const char *const shortName[4]={"FL","FR","RL","RR"};
   for(int w=0;w<4;w++){
-    p4Text(p4WheelPanel,shortName[w],500+w*118,256,&lv_font_montserrat_14,&p4StyleMuted);
-    p4WheelAvg[w]=p4Text(p4WheelPanel,"--",500+w*118,276,&lv_font_montserrat_24);
+    p4Text(p4WheelPanel,shortName[w],500+w*118,222,&lv_font_montserrat_14,&p4StyleMuted);
+    p4WheelAvg[w]=p4Text(p4WheelPanel,"--",500+w*118,242,&lv_font_montserrat_24);
   }
-  p4WheelAvgNote=p4Text(p4WheelPanel,"",500,312,&lv_font_montserrat_14,&p4StyleMuted);
-  p4WheelSource=p4Text(p4WheelPanel,"",500,344,&lv_font_montserrat_14,&p4StyleMuted);
+  p4WheelAvgNote=p4Text(p4WheelPanel,"",500,276,&lv_font_montserrat_14,&p4StyleMuted);
+  p4WheelSource=p4Text(p4WheelPanel,"",500,296,&lv_font_montserrat_14,&p4StyleMuted);
+  p4Button(p4WheelPanel,LV_SYMBOL_BLUETOOTH "  Tire sensors",500,322,470,48,p4TpmsOpen);
   lv_obj_add_flag(p4WheelPanel,LV_OBJ_FLAG_HIDDEN);
 }
 static uint32_t p4WheelColor(wheels::Level l) {
@@ -182,6 +185,15 @@ static uint32_t p4WheelColor(wheels::Level l) {
 static void p4WheelsRefresh() {
   const P4VehicleView v=p4ReadVehicle();const P4WheelView &w=v.wheels;
   static const char *const names[4]={"Front left","Front right","Rear left","Rear right"};
+  for(int i=0;i<4;i++){
+    const P4TpmsWheel &t=v.tpms.wheel[i];
+    char text[24]="";
+    if(t.heard&&!t.pressure)snprintf(text,sizeof(text),"0 psi");
+    else if(t.heard)snprintf(text,sizeof(text),"%.1f psi",t.psi);
+    else if(t.sensor[0])snprintf(text,sizeof(text),"-- psi");
+    p4SetText(p4WheelPress[i],text);
+    p4Tint(p4WheelPress[i],t.heard&&t.ageMs>P4_TPMS_OLD_MS?p4Pal().dim:p4TpmsColor(t.level));
+  }
   const bool live=w.source&&w.fresh;
   int worst=-1;wheels::Level top=wheels::Unknown;
   for(int i=0;i<4;i++){

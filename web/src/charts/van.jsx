@@ -4,19 +4,20 @@
 import {useMemo, useState} from 'preact/hooks';
 import {Card, Badge, Icon, Empty, Spinner, Button} from '../ui.jsx';
 import {Chart, baseOption, axisStyle, palette} from './chart.jsx';
-import {useWheels, useStartupCheck} from '../lib/store.js';
+import {useWheels, useStartupCheck, useTpms} from '../lib/store.js';
+import {fmtPsi, tireHeadline} from '../lib/tpms.js';
 import {WHEELS, WHEEL_NAMES, evaluateWheels, wheelSession, levelOf} from '../lib/wheels.js';
 import {valueAt} from '../lib/drivelog.js';
 import {fmtValue, fmtAgo, fmtDate} from '../lib/format.js';
 
 const TONE = {ok: 'ok', watch: 'warn', off: 'bad', unknown: 'neutral'};
-const COLOR = {ok: 'var(--ok)', watch: 'var(--warn)', off: 'var(--bad)', unknown: 'var(--border-strong)'};
+const COLOR = {ok: 'var(--ok)', watch: 'var(--warn)', off: 'var(--bad)', low: 'var(--bad)', unknown: 'var(--border-strong)'};
 export const pct = v => { const t = Math.abs(v * 100).toFixed(1); return (t === '0.0' ? '±' : v > 0 ? '+' : '−') + t + '%'; };
 
 // Wheel boxes in the drawing: [x, y] of the tyre's top-left corner.
 const SPOT = {FL: [78, 78], FR: [220, 78], RL: [78, 286], RR: [220, 286]};
 
-// wheels: [{id, label, sub, level, share, extra, extraLevel}] in FL, FR, RL, RR order.
+// wheels: [{id, label, sub, level, share, extra, extraLevel, tire, tireLevel}] in FL, FR, RL, RR order.
 export function VanWheels({wheels, height = 360}) {
   return (
     <svg class="van" viewBox="0 0 320 420" style={{maxHeight: height}} role="img"
@@ -46,6 +47,7 @@ export function VanWheels({wheels, height = 360}) {
             <text class="van-speed" x={lx} y={y + 36} text-anchor={left ? 'end' : 'start'}>{w.label}<tspan class="van-unit">{w.unit ? ' ' + w.unit : ''}</tspan></text>
             {w.sub && <text class="van-share" x={lx} y={y + 54} text-anchor={left ? 'end' : 'start'} style={{fill: flagged ? COLOR[w.level] : null}}>{w.sub}</text>}
             {w.extra && <text class="van-avg" x={lx} y={y + 70} text-anchor={left ? 'end' : 'start'} style={{fill: w.extraLevel && w.extraLevel !== 'ok' ? COLOR[w.extraLevel] : null}}>{w.extra}</text>}
+            {w.tire && <text class="van-tire" x={lx} y={y + 90} text-anchor={left ? 'end' : 'start'} style={{fill: w.tireLevel && w.tireLevel !== 'unknown' ? COLOR[w.tireLevel] : null}}>{w.tire}</text>}
           </g>
         );
       })}
@@ -68,9 +70,10 @@ export function wheelHeadline({source = 'transmission', fresh = true, moving, tu
     tone: TONE[level[worst]], worst};
 }
 
-// Live wheel speeds from /api/wheels.
+// Live wheel speeds from /api/wheels, with tire pressures once sensors are set.
 export function WheelsCard({compact = false}) {
   const feed = useWheels(true);
+  const tpms = useTpms(true).data;
   const d = feed.data;
   if (!d) return (
     <Card title="Wheel speeds" icon="wheel">{feed.error ? <Empty icon="wheel" title="Wheel speeds unavailable">{feed.error.message}</Empty> : <Spinner label="Reading wheel speeds…" />}</Card>
@@ -83,8 +86,11 @@ export function WheelsCard({compact = false}) {
     const f = hasKmh ? fmtValue(w.kmh, 'km/h', {digits: 0}) : fmtValue(w.value, d.unit === 'km/h' ? 'km/h' : 'rpm', {digits: 0});
     return {id: w.id, label: d.source === 'none' ? '—' : f.value, unit: d.source === 'none' ? '' : f.unit,
       level: live ? w.level : 'unknown', sub: live ? pct(w.share) : '',
-      extra: d.averageReady ? 'drive avg ' + pct(w.average) : '', extraLevel: d.averageReady ? levelOf(w.average) : null};
+      extra: d.averageReady ? 'drive avg ' + pct(w.average) : '', extraLevel: d.averageReady ? levelOf(w.average) : null,
+      ...tireLine(tpms, w.id)};
   });
+  const tireHead = tireHeadline(tpms);
+  const tiresSet = tpms?.wheels?.some(w => w.sensor);
   return (
     <Card title="Wheel speeds" icon="wheel" subtitle={d.source === 'none' ? null : 'From the ' + (d.source === 'abs' ? 'ABS module' : 'transmission') + (Number.isFinite(d.ageMs) ? ', updated ' + fmtAgo(d.ageMs) : '')}
       actions={<Badge tone={live ? TONE[d.overall] || 'neutral' : 'neutral'} dot>{live ? (d.overall === 'ok' ? 'Matched' : d.overall === 'watch' ? 'Watch' : 'Out of line') : d.fresh ? 'Stopped' : 'Paused'}</Badge>}>
@@ -94,10 +100,21 @@ export function WheelsCard({compact = false}) {
           <strong class={'text-' + head.tone}>{head.title}</strong>
           <p class="muted small">{head.explain}</p>
           <p class="faint small">{d.averageReady ? 'Drive average: ' + d.samples + ' moving readings since the engine started.' : 'The drive average builds up after about a minute of driving.'}</p>
+          {tireHead && <p class={'small text-' + tireHead.tone} style={{fontWeight: 600}}>{tireHead.text}</p>}
+          {tpms && (tiresSet ? <p class="faint small">Tire pressures from the Bluetooth sensors. <a href="#/system?tab=tires">Tire sensors</a></p> :
+            <p class="faint small"><a href="#/system?tab=tires">Set up tire sensors</a> to show each tire's pressure here.</p>)}
         </div>
       </div>
     </Card>
   );
+}
+
+// Pressure line for one wheel; dimmed when the sensor has been quiet a while.
+const TIRE_OLD_MS = 15 * 60 * 1000;
+function tireLine(tpms, id) {
+  const t = tpms?.wheels?.find(w => w.id === id);
+  if (!t?.sensor) return {};
+  return {tire: t.heard ? fmtPsi(t) : '— psi', tireLevel: t.heard && t.ageMs <= TIRE_OLD_MS ? t.level : 'unknown'};
 }
 
 // ---- drive-log replay ------------------------------------------------------

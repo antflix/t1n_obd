@@ -263,6 +263,8 @@ web.on("/api/display/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-stor
 web.on("/api/sensors",HTTP_GET,[]{sensorsSend();});
 web.on("/api/startup-check",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",startupCheckJson());});
 web.on("/api/wheels",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",wheelsJson());});
+web.on("/api/tpms",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",tpmsJson());});
+web.on("/api/tpms/config",HTTP_POST,tpmsConfigureRoute);
 web.on("/api/history/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",historyStatusJson());});
 web.on("/api/history/data",HTTP_GET,[]{
   web.sendHeader("Cache-Control","no-store");
@@ -347,7 +349,7 @@ web.handleClient();
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
 sessionCsvTick();
 #endif
-driveSendTick();webAppSendTick();driveLogTick();
+driveSendTick();webAppSendTick();driveLogTick();tpmsTick();
 #ifdef T1N_ABS_OFF_QUALIFICATION
 if(absQualificationOwnsUart()){
  absQualificationTick();if(!absQualificationHolding()){criticalAlertsTick();historyQueryTick();}

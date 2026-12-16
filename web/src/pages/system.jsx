@@ -1,7 +1,8 @@
 import {useEffect, useMemo, useRef, useState} from 'preact/hooks';
 import {Card, Badge, Icon, Notice, Empty, Spinner, Button, Segmented, Toggle, KeyValue, Tabs, Progress, Modal, useToast} from '../ui.jsx';
 import {api, getJson, getText, uploadFirmware} from '../lib/api.js';
-import {usePoll, useStatus, useMonitor, useAlerts} from '../lib/store.js';
+import {usePoll, useStatus, useMonitor, useAlerts, useTpms} from '../lib/store.js';
+import {TIRE_WHEELS, TIRE_TONE, parseSensorId, formatSensorId, sameSensor, checkSensorIds, fmtPsi, fmtF} from '../lib/tpms.js';
 import {fmtBytes, fmtDuration, fmtAgo, fmtValue, fmtNumber, saveFile} from '../lib/format.js';
 import {pref, setPref, idb} from '../lib/idb.js';
 import {audioSettings, audioSaveFields, requestAudio, AudioOperation} from '../../../firmware/sdcard/audible-alerts.js';
@@ -9,6 +10,7 @@ import {audioSettings, audioSaveFields, requestAudio, AudioOperation} from '../.
 const TABS = [
   {value: 'overview', label: 'Overview', icon: 'chip'},
   {value: 'network', label: 'Wi-Fi', icon: 'wifi'},
+  {value: 'tires', label: 'Tire sensors', icon: 'wheel'},
   {value: 'storage', label: 'Storage', icon: 'layers'},
   {value: 'alerts', label: 'Alerts & sound', icon: 'bell'},
   {value: 'logs', label: 'Scanner logs', icon: 'logs'},
@@ -132,6 +134,95 @@ function Network() {
             <tbody>{scan.map(n => <tr><td>{n.ssid || <span class="faint">hidden</span>}</td><td><span class="signal" data-bars={bars(n.rssi)}><i /><i /><i /><i /></span> {n.rssi} dBm</td><td class="r">{n.channel}</td><td>{n.ssid && <Button size="sm" variant="ghost" onClick={() => setSsid(n.ssid)}>Use</Button>}</td></tr>)}</tbody>
           </table></div>
         ) : <p class="muted" style={{marginTop: 12}}>Scan completed: no networks found.</p>)}
+      </Card>
+    </div>
+  );
+}
+
+// Bluetooth tire sensors: the ID the tire app shows for each wheel, typed in
+// or taken from the sensors the scanner hears nearby.
+const TIRE_NAMES = {FL: 'Front left', FR: 'Front right', RL: 'Rear left', RR: 'Rear right'};
+const LEVEL_LABEL = {ok: 'OK', watch: 'Check', low: 'Low', unknown: '—'};
+function TireSensors() {
+  const toast = useToast();
+  const feed = useTpms();
+  const [edits, setEdits] = useState({});
+  const [saving, setSaving] = useState(false);
+  const d = feed.data;
+  if (!d) return feed.error ? <Notice tone="bad">{feed.error.message}</Notice> : <Spinner label="Reading tire sensors…" />;
+  const wheels = Object.fromEntries((d.wheels || []).map(w => [w.id, w]));
+  const value = w => edits[w] ?? wheels[w]?.sensor ?? '';
+  const draft = Object.fromEntries(TIRE_WHEELS.map(w => [w, value(w)]));
+  const error = checkSensorIds(draft, TIRE_NAMES);
+  const dirty = TIRE_WHEELS.some(w => edits[w] !== undefined && edits[w] !== (wheels[w]?.sensor ?? ''));
+  // A sensor already on another wheel moves to the chosen one.
+  const assign = (wheel, id) => {
+    const bytes = parseSensorId(id), next = {...edits, [wheel]: id};
+    for (const w of TIRE_WHEELS) { const other = parseSensorId(value(w)); if (w !== wheel && other && sameSensor(bytes, other)) next[w] = ''; }
+    setEdits(next);
+  };
+  const save = async e => {
+    e.preventDefault();
+    if (error) return;
+    setSaving(true);
+    try {
+      const tidy = Object.fromEntries(TIRE_WHEELS.map(w => { const b = parseSensorId(draft[w]); return [w, b && b.length ? formatSensorId(b) : '']; }));
+      await api.saveTireSensors(tidy); setEdits({}); feed.refresh(); toast('Tire sensors saved', 'ok');
+    } catch (err) { toast(err.message, 'bad'); }
+    finally { setSaving(false); }
+  };
+  const status = !d.radio ? ['neutral', 'No Bluetooth radio'] : d.failed ? ['bad', 'Bluetooth did not start'] : d.started ? ['ok', 'Listening'] : ['neutral', 'Starting'];
+  const nearby = d.nearby || [];
+  return (
+    <div class="stack">
+      <Card title="Tire sensors" icon="wheel" subtitle="Enter the ID your tire app shows for each wheel, for example AA:75:00, or assign a sensor heard nearby."
+        actions={<Badge tone={status[0]} dot>{status[1]}</Badge>}>
+        <form class="stack" style={{gap: 12}} onSubmit={save}>
+          <div class="table-wrap"><table class="table">
+            <thead><tr><th>Wheel</th><th>Sensor ID</th><th class="r">Pressure</th><th class="r">At 68 °F</th><th class="r">Temperature</th><th class="r">Battery</th><th>Heard</th><th /></tr></thead>
+            <tbody>{TIRE_WHEELS.map(w => {
+              const x = wheels[w] || {}, bad = !parseSensorId(draft[w]);
+              return (
+                <tr>
+                  <td>{TIRE_NAMES[w]}</td>
+                  <td><input class="input" style={{width: 150, fontFamily: 'var(--mono)', borderColor: bad ? 'var(--bad)' : null}} value={draft[w]} placeholder="Not set"
+                    aria-label={TIRE_NAMES[w] + ' sensor ID'} maxLength={17} autocomplete="off" spellcheck={false} onInput={e => setEdits({...edits, [w]: e.currentTarget.value})} /></td>
+                  <td class="r">{x.sensor ? fmtPsi(x) : ''}</td>
+                  <td class="r muted">{x.heard && x.pressure ? x.adjustedPsi.toFixed(1) + ' psi' : ''}</td>
+                  <td class="r muted">{x.heard ? fmtF(x.tempC) : ''}</td>
+                  <td class="r muted">{x.heard ? x.volts.toFixed(2) + ' V' : ''}</td>
+                  <td class="muted">{x.heard ? fmtAgo(x.ageMs) : x.sensor ? 'Not yet' : ''}</td>
+                  <td>{x.heard && <Badge tone={TIRE_TONE[x.level]}>{LEVEL_LABEL[x.level]}</Badge>}</td>
+                </tr>
+              );
+            })}</tbody>
+          </table></div>
+          {error && <p class="small text-bad" style={{margin: 0}}>{error}</p>}
+          <div class="row">
+            <Button type="submit" variant="primary" disabled={saving || !dirty || !!error}>{saving ? 'Saving…' : 'Save sensor IDs'}</Button>
+            {dirty && <Button variant="ghost" onClick={() => setEdits({})}>Undo changes</Button>}
+          </div>
+        </form>
+        <p class="faint small" style={{marginTop: 12}}>A tire is marked Check at 3 psi and Low at 6 psi below the tire across its axle, both corrected to 68 °F. A sensor reading 0 psi is marked Low.</p>
+      </Card>
+      <Card title="Heard nearby" icon="search" subtitle={'Newest first. ' + d.packets + ' broadcasts received since the scanner started.'}>
+        {nearby.length ? (
+          <div class="table-wrap"><table class="table">
+            <thead><tr><th>Sensor ID</th><th class="r">Pressure</th><th>Heard</th><th class="r">Signal</th><th>Assigned to</th><th>Assign to</th></tr></thead>
+            <tbody>{nearby.map(n => (
+              <tr>
+                <td style={{fontFamily: 'var(--mono)'}}>{n.id}</td>
+                <td class="r">{n.pressure ? n.psi.toFixed(1) + ' psi' : '0 psi'}</td>
+                <td class="muted">{fmtAgo(n.ageMs)}</td>
+                <td class="r muted">{n.rssi} dBm</td>
+                <td>{n.wheel ? TIRE_NAMES[n.wheel] : <span class="faint">—</span>}</td>
+                <td><div class="row" style={{gap: 4, flexWrap: 'nowrap'}}>{TIRE_WHEELS.map(w => (
+                  <Button size="sm" variant={sameSensor(parseSensorId(n.id), parseSensorId(draft[w]) || []) ? 'primary' : 'ghost'} onClick={() => assign(w, n.id)}>{w}</Button>
+                ))}</div></td>
+              </tr>
+            ))}</tbody>
+          </table></div>
+        ) : <Empty icon="wheel" title="No sensors heard yet">A sensor broadcasts when its wheel turns or its pressure changes. Drive a short way, or let a little air out of a tire to wake its sensor.</Empty>}
       </Card>
     </div>
   );
@@ -534,10 +625,11 @@ export function System() {
   useEffect(() => setPref('system.tab', tab), [tab]);
   return (
     <div class="stack">
-      <div class="page-head"><div><h2>System</h2><p>Scanner health, network, storage, alert sounds, logs and updates.</p></div></div>
+      <div class="page-head"><div><h2>System</h2><p>Scanner health, network, tire sensors, storage, alert sounds, logs and updates.</p></div></div>
       <Tabs tabs={TABS} value={tab} onChange={setTab} />
       {tab === 'overview' && <Overview />}
       {tab === 'network' && <Network />}
+      {tab === 'tires' && <TireSensors />}
       {tab === 'storage' && <><Storage /><ClockCard /></>}
       {tab === 'alerts' && <div class="stack"><SafetyAlerts /><AudioSettings /></div>}
       {tab === 'logs' && <div class="stack">

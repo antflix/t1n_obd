@@ -113,6 +113,7 @@ void vehicleChecksView(P4VehicleView &v){
   w.moving=wheelResult.moving;w.turning=wheelResult.turning;w.hasKmh=wheelHasKmh;
   w.samples=wheelSession.samples;w.averageReady=wheelSession.ready();
   for(int i=0;i<4;i++){w.value[i]=wheelValue[i];w.kmh[i]=wheelKmh[i];w.share[i]=wheelResult.share[i];w.level[i]=wheelResult.level[i];w.average[i]=wheelSession.average(i);}
+  tpmsView(v.tpms);
 }
 
 static String vcNum(float v,int decimals){return isfinite(v)?String(v,decimals):String("null");}

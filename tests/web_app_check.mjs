@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import {parsePack, describe, guidesFor, blocks} from '../web/src/lib/dtcpack.js';
 import {parseDriveLog, stats, valueAt, parseIndex} from '../web/src/lib/drivelog.js';
 import {plainExplanation} from '../web/src/lib/faults.js';
+import {parseSensorId, formatSensorId, checkSensorIds, tireHeadline} from '../web/src/lib/tpms.js';
 
 const buf = fs.readFileSync(process.argv[2]);
 const pack = parsePack(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
@@ -84,4 +85,19 @@ assert.equal(plainExplanation('cr2', 'P1481', mask(4)).summary, 'Glow plug on cy
 assert.equal(plainExplanation('cr2', 'P1481', mask(32)), null);
 assert.equal(plainExplanation('cr2', 'P1481', {kind: 'cr2-mask', state: 'failed'}), null);
 assert.equal(plainExplanation('cr2', 'P1330', mask(8)), null);
-console.log('AntLink web readers PASS (fault pack rules match firmware; drive log parsing)');
+// Tire sensor IDs parse like tpms.h: hex pairs with optional separators.
+assert.deepEqual(parseSensorId('AA:75:00'), [0xaa, 0x75, 0]);
+assert.deepEqual(parseSensorId('fb-7b-00'), [0xfb, 0x7b, 0]);
+assert.deepEqual(parseSensorId(' f07900 '), [0xf0, 0x79, 0]);
+assert.deepEqual(parseSensorId(''), []);
+for (const bad of ['AA:7', 'A:A75', 'GG:00:00', 'AA:75:00:02:FF:B2:01']) assert.equal(parseSensorId(bad), null, bad);
+assert.equal(formatSensorId([0xaa, 0x75, 0]), 'AA:75:00');
+const names = {FL: 'Front left', FR: 'Front right', RL: 'Rear left', RR: 'Rear right'};
+assert.equal(checkSensorIds({FL: '96:79:00', FR: 'FB:7B:00', RL: '', RR: 'AA:75:00'}, names), '');
+assert.equal(checkSensorIds({FL: '96:79:00', FR: '96:79', RL: '', RR: ''}, names), 'Front left and Front right have the same sensor');
+assert.match(checkSensorIds({FL: 'x', FR: '', RL: '', RR: ''}, names), /^Front left: enter the sensor ID/);
+const tire = (id, name, level, adjustedPsi, pressure = true) => ({id, name, level, adjustedPsi, pressure, heard: true});
+assert.equal(tireHeadline({wheels: [tire('FL', 'Front left', 'ok', 43.5), tire('FR', 'Front right', 'low', 36.2)]}).text, 'Front right tire is 7.3 psi below front left (corrected to 68 °F)');
+assert.equal(tireHeadline({wheels: [tire('RL', 'Rear left', 'low', 0, false), tire('RR', 'Rear right', 'ok', 42)]}).text, 'Rear left tire reads 0 psi');
+assert.equal(tireHeadline({wheels: [tire('FL', 'Front left', 'ok', 40)]}), null);
+console.log('AntLink web readers PASS (fault pack rules match firmware; drive log parsing; tire sensor IDs)');

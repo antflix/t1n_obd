@@ -1070,7 +1070,7 @@ static void p4MoreRefresh(const audible::View &sound,uint32_t now) {
 // ---------------------------------------------------------------------------
 // Navigation.
 static bool p4ModalOpen() {
-  return p4Picker||p4ChartOverlay||p4SoundOverlay||p4SavedPage||p4WifiOverlay||p4DriveLogsPage||p4GuidePage||
+  return p4Picker||p4ChartOverlay||p4SoundOverlay||p4SavedPage||p4WifiOverlay||p4TpmsOverlay||p4DriveLogsPage||p4GuidePage||
     (p4CsvPage&&!lv_obj_has_flag(p4CsvPage,LV_OBJ_FLAG_HIDDEN))||(p4Takeover&&!lv_obj_has_flag(p4Takeover,LV_OBJ_FLAG_HIDDEN))||p4StartupOpen();
 }
 static void p4ChromeRefresh() {
@@ -1149,7 +1149,7 @@ static void p4UpdateUi() {
   perfShown=alerts.perf.active;
   p4TakeoverRefresh(alerts);
   p4StartupRefresh();
-  p4WifiRefresh();p4DriveLogsRefresh();
+  p4WifiRefresh();p4TpmsRefresh();p4DriveLogsRefresh();
   if(p4ToastUntil&&int32_t(now-p4ToastUntil)>=0){p4ToastUntil=0;p4Show(p4Toast,false);}
 }
 static void p4BuildChrome(lv_obj_t *screen) {

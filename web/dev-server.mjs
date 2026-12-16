@@ -71,6 +71,27 @@ function mockWheels() {
   return {source: 'transmission', unit: 'rpm', fresh: true, ageMs: 600, moving: true, turning: false, overall: 'off', samples: 240, averageReady: true,
     wheels: ['FL', 'FR', 'RL', 'RR'].map((id, i) => ({id, value: +(rpm * f[i]).toFixed(1), kmh: +(kmh * f[i] / rear).toFixed(1), share: share[i], level: level[i], dead: false, average: i === 3 ? 0.061 : 0.001 * i}))};
 }
+// Tire sensors: the front right one 7 psi down, the rear left not heard,
+// and one stranger's sensor nearby. Saved IDs are kept for the session.
+let mockTireIds = {FL: '96:79:00', FR: 'FB:7B:00', RL: 'F0:79:00', RR: ''};
+function mockTpms() {
+  const s = Date.now() / 1000;
+  const heard = {'96:79:00': [43.8, 18, 2.88, 4000], 'FB:7B:00': [36.4, 19, 2.89, 21000], 'AA:75:00': [42.9 + Math.sin(s / 30) * 0.2, 20, 2.95, 9000], 'C1:22:00': [33.1, 16, 3.01, 64000]};
+  const adjusted = (psi, t) => (psi + 14.7) * 293.15 / (t + 273.15) - 14.7;
+  const wheels = ['FL', 'FR', 'RL', 'RR'].map((id, i) => {
+    const sensor = mockTireIds[id], h = sensor && heard[sensor];
+    const base = {id, name: ['Front left', 'Front right', 'Rear left', 'Rear right'][i], sensor, heard: !!h};
+    return h ? {...base, ageMs: h[3], rssi: -71, pressure: true, psi: +h[0].toFixed(1), adjustedPsi: +adjusted(h[0], h[1]).toFixed(1), tempC: h[1], volts: h[2]} : base;
+  });
+  for (const w of wheels) {
+    const o = wheels.find(x => x.id === w.id[0] + (w.id[1] === 'L' ? 'R' : 'L'));
+    const below = w.heard && o.heard ? o.adjustedPsi - w.adjustedPsi : 0;
+    w.level = !w.heard ? 'unknown' : below >= 6 ? 'low' : below >= 3 ? 'watch' : 'ok';
+  }
+  const nearby = Object.entries(heard).sort((a, b) => a[1][3] - b[1][3])
+    .map(([id, h]) => ({id, wheel: Object.keys(mockTireIds).find(w => mockTireIds[w] === id) || null, pressure: true, psi: +h[0].toFixed(1), ageMs: h[3], rssi: -70 - h[3] % 17}));
+  return {started: true, failed: false, radio: true, packets: 412, wheels, nearby};
+}
 function mockStartup() {
   const age = Date.now() - mockStart, done = Math.min(9, Math.floor(age / 1500));
   const checks = [['idle', 'Idle speed', 'pass', 772, 760], ['rail', 'Rail pressure', 'pass', 281, 280], ['boostSensor', 'Boost sensor', 'pass', 1012, 1009],
@@ -110,6 +131,11 @@ http.createServer(async (req, res) => {
     console.log('POST (not forwarded)', p, body.slice(0, 200));
     if (p === '/api/monitor/faults/ack' && args.simulate) { const id = Number(new URLSearchParams(body).get('id')); simInbox = simInbox.filter(n => n.id !== id); return send(res, 200, '{"ok":true}'); }
     if (p === '/api/audio') return send(res, 202, JSON.stringify({queued: true}));
+    if (p === '/api/tpms/config' && !scanner) {
+      const f = new URLSearchParams(body);
+      mockTireIds = {FL: f.get('fl') || '', FR: f.get('fr') || '', RL: f.get('rl') || '', RR: f.get('rr') || ''};
+      return send(res, 200, JSON.stringify(mockTpms()));
+    }
     if (p === '/api/tests/action') return send(res, 409, JSON.stringify({error: 'Dev server: tests are never run from here', state: 'idle', id: 0, job: 0}));
     return send(res, 200, JSON.stringify({ok: true, message: 'Dev server: not sent'}));
   }
@@ -139,6 +165,7 @@ http.createServer(async (req, res) => {
   if (p === '/api/status' && args.simulate) return send(res, 200, JSON.stringify({...JSON.parse(fs.readFileSync(path.join(fixtures, FIXTURE[p]))), connected: true, polling: true, moduleId: 0, module: 'Engine / CR2'}));
   if (p === '/api/wheels') return send(res, 200, JSON.stringify(mockWheels()));
   if (p === '/api/startup-check') return send(res, 200, JSON.stringify(mockStartup()));
+  if (p === '/api/tpms') return send(res, 200, JSON.stringify(mockTpms()));
   if (FIXTURE[p]) return send(res, 200, fs.readFileSync(path.join(fixtures, FIXTURE[p])));
   if (isApi) return send(res, 404, '{"error":"No fixture"}');
   let file = path.join(dist, p === '/' ? 'index.html' : p);

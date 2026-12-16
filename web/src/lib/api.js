@@ -132,6 +132,7 @@ export const api = {
   sdTest: () => postForm('/api/sd/test'),
   clearActivity: () => postForm('/api/activity-log/clear'),
   saveWifi: (ssid, password) => postForm('/wifi/save', {ssid, password}),
+  saveTireSensors: ids => postForm('/api/tpms/config', {fl: ids.FL, fr: ids.FR, rl: ids.RL, rr: ids.RR}),
   testAction: fields => postForm('/api/tests/action', fields, 9000)
 };
 

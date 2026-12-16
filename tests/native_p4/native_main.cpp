@@ -1044,16 +1044,66 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   w={};w.source=1;w.fresh=true;w.moving=true;w.hasKmh=true;w.ageMs=800;w.samples=140;w.averageReady=true;
   const float kmh[4]={56.2f,56.3f,56.1f,59.6f},share[4]={0.001f,0.002f,0,0.062f},avg[4]={0.0f,0.001f,-0.001f,0.058f};
   for(int i=0;i<4;i++){w.kmh[i]=kmh[i];w.value[i]=kmh[i]*7.5f;w.share[i]=share[i];w.average[i]=avg[i];w.level[i]=wheels::levelOf(share[i]);}
+  // Tire sensors: three assigned and heard, the rear left assigned but quiet.
+  P4TpmsView &tp=p4VehicleShared.tpms;
+  tp={};tp.started=true;
+  static const char *const sensor[4]={"96:79:00","FB:7B:00","F0:79:00","AA:75:00"};
+  const float psi[4]={43.8f,36.0f,NAN,42.9f};
+  float adj[4];bool flat[4]={};
+  for(int i=0;i<4;i++){
+    P4TpmsWheel &x=tp.wheel[i];snprintf(x.sensor,sizeof(x.sensor),"%s",sensor[i]);
+    x.heard=isfinite(psi[i]);x.pressure=x.heard;x.psi=psi[i];x.tempC=18;x.volts=2.9f;x.ageMs=40000u*i;
+    adj[i]=x.heard?tpms::adjusted(x.psi,x.tempC):NAN;
+  }
+  tpms::Level lv[4];tpms::levels(adj,flat,lv);for(int i=0;i<4;i++)tp.wheel[i].level=lv[i];
+  static const char *const near[5]={"AA:75:00","96:79:00","C1:22:00","FB:7B:00","F0:79:00"};
+  const int8_t nearWheel[5]={3,0,-1,1,2};
+  for(int i=0;i<5;i++){P4TpmsNearby &n=tp.nearby[i];snprintf(n.id,sizeof(n.id),"%s",near[i]);n.pressure=true;n.psi=40;n.ageMs=5000u*i;n.wheel=nearWheel[i];}
+  tp.nearbyCount=5;
   lv_event_send(p4Nav[P4_SENSORS],LV_EVENT_CLICKED,nullptr);
   lv_event_send(p4SensorTabs[P4_WHEELS_TAB],LV_EVENT_CLICKED,nullptr);
   assert(!strcmp(text(p4WheelTitle),"Rear right is 6% fast")&&!strcmp(text(p4WheelSpeed[3]),"37 mph")&&!strcmp(text(p4WheelShare[3]),"+6.2%"));
   assert(lv_obj_get_style_bg_color(p4WheelTyre[3],0).full==hex(p4Pal().bad)&&lv_obj_get_style_bg_color(p4WheelTyre[0],0).full==hex(p4Pal().ok));
+  assert(!strcmp(text(p4WheelPress[0]),"43.8 psi")&&!strcmp(text(p4WheelPress[2]),"-- psi")&&lv[1]==tpms::Low);
+  assert(lv_obj_get_style_text_color(p4WheelPress[1],0).full==hex(p4Pal().bad));
   render("/tmp/p4-test-wheels.ppm");
+  {
+    // Setup: pick a wheel, tap a sensor heard nearby or type its ID.
+    char got[24];
+    p4TpmsOpen(nullptr);assert(p4TpmsOverlay&&p4ModalOpen());
+    assert(!strcmp(text(p4TpmsRowId[2]),"F0:79:00")&&!strcmp(text(p4TpmsRowInfo[2]),"Not heard yet")&&!strcmp(text(p4TpmsRowPsi[1]),"36.0 psi"));
+    assert(!hidden(p4TpmsNear[4])&&hidden(p4TpmsNear[5])&&hidden(p4TpmsEmpty)&&strstr(text(p4TpmsNearInfo[0]),"RR"));
+    lv_event_send(p4TpmsRow[2],LV_EVENT_CLICKED,nullptr);assert(p4TpmsSelected==2);
+    p4UpdateUi();assert(lv_obj_has_state(p4TpmsRow[2],LV_STATE_CHECKED)&&lv_obj_has_state(p4TpmsNear[4],LV_STATE_CHECKED));
+    render("/tmp/p4-test-tpms.ppm");
+    lv_event_send(p4TpmsNear[2],LV_EVENT_CLICKED,nullptr);
+    assert(p4TpmsTake(2,got,sizeof(got))&&!strcmp(got,"C1:22:00")&&!p4TpmsTake(2,got,sizeof(got)));
+    assert(strstr(text(p4TpmsHint),"Rear left: C1:22:00 saved"));
+    // Typed: too short is refused on screen, a valid ID is queued as typed.
+    lv_event_send(p4TpmsType,LV_EVENT_CLICKED,nullptr);assert(p4TpmsEntry&&p4TpmsField);
+    lv_textarea_set_text(p4TpmsField,"F0:7");p4TpmsSubmit();
+    assert(p4TpmsEntry&&strstr(text(p4TpmsEntryHint),"three pairs")&&!p4TpmsTake(2,got,sizeof(got)));
+    lv_textarea_set_text(p4TpmsField,"f0 79 00");
+    render("/tmp/p4-test-tpms-type.ppm");
+    p4TpmsSubmit();lv_timer_handler();
+    assert(!p4TpmsEntry&&p4TpmsTake(2,got,sizeof(got))&&!strcmp(got,"f0 79 00")&&strstr(text(p4TpmsHint),"F0:79:00 saved"));
+    lv_event_send(p4TpmsClear,LV_EVENT_CLICKED,nullptr);assert(p4TpmsTake(2,got,sizeof(got))&&!got[0]);
+    // Moving: viewing stays, changes are locked.
+    p4MovingUntil=now+10000;p4UpdateUi();
+    assert(p4TpmsOverlay&&!hidden(p4TpmsLock)&&lv_obj_has_state(p4TpmsType,LV_STATE_DISABLED));
+    lv_event_send(p4TpmsType,LV_EVENT_CLICKED,nullptr);assert(!p4TpmsEntry);
+    p4MovingUntil=0;
+    // Nothing heard yet.
+    tp.nearbyCount=0;tp.started=false;p4UpdateUi();
+    assert(!hidden(p4TpmsEmpty)&&hidden(p4TpmsNear[0])&&!strcmp(text(p4TpmsStatus),"Bluetooth starting..."));
+    render("/tmp/p4-test-tpms-empty.ppm");
+    p4TpmsClose(nullptr);assert(!p4TpmsOverlay&&!p4ModalOpen());
+  }
   w.moving=false;for(auto &k:w.kmh)k=0;p4UpdateUi();
   assert(!strcmp(text(p4WheelTitle),"Drive to compare wheels"));
   lv_event_send(p4SensorTabs[0],LV_EVENT_CLICKED,nullptr);assert(hidden(p4WheelPanel)&&!hidden(p4Sensor[0].card));
   p4VehicleShared={};lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
-  puts("LVGL start-up check (progressive, countdown, failure holds, driving closes, More reopens) and Wheels tab PASS");
+  puts("LVGL start-up check (progressive, countdown, failure holds, driving closes, More reopens) and Wheels tab with tire sensors PASS");
 }
 
 lv_mem_monitor_t memory;lv_mem_monitor(&memory);printf("LVGL native: %u runnable Tests options, no browse commands, one-shot and recovery UI PASS; arena %zu / %zu bytes (max %zu)\n",p4TestCount,memory.total_size-memory.free_size,memory.total_size,memory.max_used);assert(memory.free_size>16000);

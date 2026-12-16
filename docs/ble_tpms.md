@@ -60,3 +60,21 @@ adjusted = (psi + 14.7) * 293.15 / (temperature_C + 273.15) - 14.7
 ```
 
 This reproduces the app exactly (40.6 psi at 19 °C -> 40.8; 35.1 -> 35.3).
+
+## In the scanner
+
+`39_tpms.ino` starts listening 20 s after boot: passive scans in 30 s rounds,
+window 30 ms of every 100 ms so Wi-Fi keeps most of the shared radio. Every
+sensor in this format is kept (newest 8), and a wheel takes readings from the
+sensor whose ID matches the one saved for it (Preferences namespace `tpms`,
+keys `FL` `FR` `RL` `RR`). An ID is any 1 to 6 leading bytes of the address,
+so the app's three-byte ID is enough.
+
+- Scanner screen: Sensors > Wheels > Tire sensors. Pick a wheel, then tap a
+  sensor heard nearby or type the ID. A sensor already on another wheel moves.
+  Changes are locked while moving.
+- Web app: System > Tire sensors. `GET /api/tpms` returns the wheels and the
+  sensors heard nearby; `POST /api/tpms/config` with `fl` `fr` `rl` `rr`
+  saves all four (empty clears one).
+- Each tire is compared with the one across its axle after the 20 °C
+  correction: 3 psi below is Check, 6 psi below or 0 psi is Low.

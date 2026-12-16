@@ -67,6 +67,7 @@ export const fetchers = {
   drives: () => getJson('/api/drives', 8000),
   wheels: () => getJson('/api/wheels', 8000),
   startupCheck: () => getJson('/api/startup-check', 8000),
+  tpms: () => getJson('/api/tpms', 8000),
   sensors: async () => {
     const data = await getJson('/api/sensors', 8000);
     const received = Date.now();
@@ -85,6 +86,7 @@ export const useFaults = () => usePoll('faults', fetchers.faults, 20000);
 export const useDrives = () => usePoll('drives', fetchers.drives, 15000);
 export const useWheels = (enabled = true) => usePoll('wheels', fetchers.wheels, 2000, {enabled});
 export const useStartupCheck = () => usePoll('startupCheck', fetchers.startupCheck, 5000);
+export const useTpms = (enabled = true) => usePoll('tpms', fetchers.tpms, 5000, {enabled});
 export const useSensors = (enabled = true) => usePoll('sensors', fetchers.sensors, 2000, {enabled});
 
 // ---- session sample buffer -------------------------------------------------
