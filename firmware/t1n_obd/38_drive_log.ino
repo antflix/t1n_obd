@@ -8,6 +8,7 @@
 // a few seconds. The oldest drives are deleted past DRIVE_LOG_CAP_BYTES or when
 // the card gets low on space. Main task only.
 void driveLogEvent(const String &line);
+void tpmsLogSample(uint32_t now);  // 39_tpms.ino: tire pressures, source TPMS
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
 #include <FS.h>
 #include <lwip/sockets.h>
@@ -248,6 +249,7 @@ static void driveLogSample(uint32_t now){
       idx++;
     },DRIVE_MODULES[m]);
   }
+  tpmsLogSample(now);
 }
 void driveLogBegin(){
   driveLogTask=xTaskGetCurrentTaskHandle();

@@ -74,6 +74,7 @@ function mockWheels() {
 // Tire sensors: the front right one 7 psi down, the rear left not heard,
 // and one stranger's sensor nearby. Saved IDs are kept for the session.
 let mockTireIds = {FL: '96:79:00', FR: 'FB:7B:00', RL: 'F0:79:00', RR: ''};
+let mockTireAlert = {enabled: true, sound: true, frontMin: 0, rearMin: 0, diff: 6};
 function mockTpms() {
   const s = Date.now() / 1000;
   const heard = {'96:79:00': [43.8, 18, 2.88, 4000], 'FB:7B:00': [36.4, 19, 2.89, 21000], 'AA:75:00': [42.9 + Math.sin(s / 30) * 0.2, 20, 2.95, 9000], 'C1:22:00': [33.1, 16, 3.01, 64000]};
@@ -86,11 +87,14 @@ function mockTpms() {
   for (const w of wheels) {
     const o = wheels.find(x => x.id === w.id[0] + (w.id[1] === 'L' ? 'R' : 'L'));
     const below = w.heard && o.heard ? o.adjustedPsi - w.adjustedPsi : 0;
-    w.level = !w.heard ? 'unknown' : below >= 6 ? 'low' : below >= 3 ? 'watch' : 'ok';
+    const min = w.id[0] === 'F' ? mockTireAlert.frontMin : mockTireAlert.rearMin;
+    w.level = !w.heard ? 'unknown' : below >= mockTireAlert.diff || (min > 0 && w.adjustedPsi < min) ? 'low' : below >= mockTireAlert.diff / 2 ? 'watch' : 'ok';
   }
+  const low = wheels.filter(w => w.level === 'low');
   const nearby = Object.entries(heard).sort((a, b) => a[1][3] - b[1][3])
-    .map(([id, h]) => ({id, wheel: Object.keys(mockTireIds).find(w => mockTireIds[w] === id) || null, pressure: true, psi: +h[0].toFixed(1), ageMs: h[3], rssi: -70 - h[3] % 17}));
-  return {started: true, failed: false, radio: true, packets: 412, adverts: 9630, rounds: 31, wheels, nearby};
+    .map(([id, h]) => ({id, wheel: Object.keys(mockTireIds).find(w => mockTireIds[w] === id) || null, pressure: true, psi: +h[0].toFixed(1), ageMs: h[3], rssi: -70 - h[3] % 17, trend: id === 'C1:22:00' ? 'falling' : 'steady'}));
+  return {started: true, failed: false, radio: true, packets: 412, adverts: 9630, rounds: 31, wheels, nearby, alert: mockTireAlert,
+    low: {active: mockTireAlert.enabled && low.length > 0, generation: low.length ? 1 : 0, wheels: low.map(w => w.id), text: low.length ? low[0].name + ' tire ' + low[0].adjustedPsi + ' psi' : ''}};
 }
 function mockStartup() {
   const age = Date.now() - mockStart, done = Math.min(9, Math.floor(age / 1500));
@@ -131,6 +135,11 @@ http.createServer(async (req, res) => {
     console.log('POST (not forwarded)', p, body.slice(0, 200));
     if (p === '/api/monitor/faults/ack' && args.simulate) { const id = Number(new URLSearchParams(body).get('id')); simInbox = simInbox.filter(n => n.id !== id); return send(res, 200, '{"ok":true}'); }
     if (p === '/api/audio') return send(res, 202, JSON.stringify({queued: true}));
+    if (p === '/api/tpms/alert' && !scanner) {
+      const f = new URLSearchParams(body);
+      mockTireAlert = {enabled: f.get('enabled') === '1', sound: f.get('sound') === '1', frontMin: Number(f.get('frontMin')), rearMin: Number(f.get('rearMin')), diff: Number(f.get('diff'))};
+      return send(res, 200, JSON.stringify(mockTpms()));
+    }
     if (p === '/api/tpms/config' && !scanner) {
       const f = new URLSearchParams(body);
       mockTireIds = {FL: f.get('fl') || '', FR: f.get('fr') || '', RL: f.get('rl') || '', RR: f.get('rr') || ''};

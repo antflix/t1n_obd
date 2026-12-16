@@ -133,6 +133,7 @@ export const api = {
   clearActivity: () => postForm('/api/activity-log/clear'),
   saveWifi: (ssid, password) => postForm('/wifi/save', {ssid, password}),
   saveTireSensors: ids => postForm('/api/tpms/config', {fl: ids.FL, fr: ids.FR, rl: ids.RL, rr: ids.RR}),
+  saveTireAlert: a => postForm('/api/tpms/alert', {enabled: a.enabled ? '1' : '0', sound: a.sound ? '1' : '0', frontMin: String(a.frontMin), rearMin: String(a.rearMin), diff: String(a.diff)}),
   testAction: fields => postForm('/api/tests/action', fields, 9000)
 };
 

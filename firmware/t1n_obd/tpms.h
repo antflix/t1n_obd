@@ -86,20 +86,54 @@ inline void formatId(const uint8_t *b, uint8_t n, char *out, size_t size) {
   for (uint8_t i = 0; i < n && o + 3 < size; i++) o += snprintf(out + o, size - o, i ? ":%02X" : "%02X", b[i]);
 }
 
-// A tire is compared with the one across its axle (same load, same target).
+// Pressure trend from the status byte, meaningful while the packet is recent.
+enum Trend : uint8_t { Steady, Falling, Rising };
+inline Trend trendOf(uint8_t status) { return status == 1 ? Falling : status == 2 ? Rising : Steady; }
+inline const char *trendName(Trend t) { return t == Falling ? "falling" : t == Rising ? "rising" : "steady"; }
+
+// Low-tire alert. Pressures are compared after the 68 F correction, so a tire
+// warming up on the road does not hide a slow leak. A minimum of 0 is off.
+struct AlertSettings {
+  bool enabled = true, sound = true;
+  float frontMin = 0, rearMin = 0;  // psi
+  float diff = 6;                   // psi below the tire across the axle
+};
+constexpr float MaxPsi = 150, MinDiff = 2, MaxDiff = 30, ClearMarginPsi = 1;
+inline bool validSettings(const AlertSettings &a) {
+  return isfinite(a.frontMin) && isfinite(a.rearMin) && isfinite(a.diff) && a.frontMin >= 0 && a.frontMin <= MaxPsi &&
+         a.rearMin >= 0 && a.rearMin <= MaxPsi && a.diff >= MinDiff && a.diff <= MaxDiff;
+}
+inline float minimumFor(const AlertSettings &a, uint8_t w) { return w < 2 ? a.frontMin : a.rearMin; }
+
+// A tire is compared with the one across its axle (same load, same target) and
+// with its axle's minimum. Watch at half the difference, Low at the difference,
+// below the minimum, or reading 0 psi.
 enum Level : uint8_t { Unknown, Ok, Watch, Low };
-constexpr float WatchPsi = 3.0f, LowPsi = 6.0f;
 inline const char *levelName(Level l) { return l == Ok ? "ok" : l == Watch ? "watch" : l == Low ? "low" : "unknown"; }
-// adjusted[w] NAN when unknown; flat[w] when the sensor reads no pressure.
-inline void levels(const float adj[Wheels], const bool flat[Wheels], Level out[Wheels]) {
+// adjusted[w] NAN when unknown or stale; flat[w] when the sensor reads 0 psi.
+// wasLow[w] keeps a low tire low until it is ClearMarginPsi past the limits.
+inline void levels(const float adj[Wheels], const bool flat[Wheels], const AlertSettings &a, const bool wasLow[Wheels], Level out[Wheels]) {
   for (uint8_t w = 0; w < Wheels; w++) {
     if (flat[w]) { out[w] = Low; continue; }
     if (!isfinite(adj[w])) { out[w] = Unknown; continue; }
+    const float margin = wasLow && wasLow[w] ? ClearMarginPsi : 0;
+    const float min = minimumFor(a, w);
     const uint8_t o = w ^ 1;
-    if (flat[o] || !isfinite(adj[o])) { out[w] = Ok; continue; }
-    const float below = adj[o] - adj[w];
-    out[w] = below >= LowPsi ? Low : below >= WatchPsi ? Watch : Ok;
+    const float below = !flat[o] && isfinite(adj[o]) ? adj[o] - adj[w] : NAN;
+    if ((min > 0 && adj[w] < min + margin) || (isfinite(below) && below > a.diff - margin - 0.05f)) out[w] = Low;
+    else out[w] = isfinite(below) && below > a.diff / 2 - 0.05f ? Watch : Ok;
   }
+}
+// One line naming why a tire is low, e.g. "Front right 36.4 psi, 7.3 below front left".
+inline void lowReason(uint8_t w, const float adj[Wheels], const bool flat[Wheels], const AlertSettings &a, char *out, size_t n) {
+  if (flat[w]) { snprintf(out, n, "%s tire reads 0 psi", wheelName(w)); return; }
+  const uint8_t o = w ^ 1;
+  const float min = minimumFor(a, w);
+  if (!flat[o] && isfinite(adj[o]) && adj[o] - adj[w] > a.diff - ClearMarginPsi - 0.05f) {
+    char other[16]; snprintf(other, sizeof(other), "%s", wheelName(o)); other[0] = char(tolower((unsigned char)other[0]));
+    snprintf(out, n, "%s tire %.1f psi, %.1f below %s", wheelName(w), adj[w], adj[o] - adj[w], other);
+  } else if (min > 0) snprintf(out, n, "%s tire %.1f psi, under the %.0f psi minimum", wheelName(w), adj[w], min);
+  else snprintf(out, n, "%s tire %.1f psi", wheelName(w), adj[w]);
 }
 
 }  // namespace tpms

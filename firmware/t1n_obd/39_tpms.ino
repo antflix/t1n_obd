@@ -18,6 +18,15 @@ static TpmsHeard tpmsHeard[TPMS_HEARD];
 static uint32_t tpmsPackets=0, tpmsAdverts=0, tpmsRounds=0;  // tire packets, all Bluetooth advertisements, scan rounds
 static uint8_t tpmsId[tpms::Wheels][6], tpmsIdLen[tpms::Wheels];
 static bool tpmsLoaded=false, tpmsStarted=false, tpmsFailed=false;
+// Low-tire alert: settings, each wheel's level, the tires low now and a
+// generation that advances when a tire newly goes low. Main loop only.
+static constexpr uint32_t TPMS_STALE_MS=15UL*60UL*1000UL, TPMS_TREND_MS=120000UL, TPMS_EVAL_MS=1000;
+static tpms::AlertSettings tpmsAlert;
+static tpms::Level tpmsLevel[tpms::Wheels];
+static uint8_t tpmsLowMask=0;
+static uint32_t tpmsLowGeneration=0, tpmsEvalMs=0;
+static char tpmsLowText[80]="";
+static uint32_t tpmsLoggedAt[tpms::Wheels];
 static volatile bool tpmsScanning=false;
 
 static int8_t tpmsWheelFor(const uint8_t addr[6]){
@@ -59,7 +68,22 @@ static void tpmsLoad(){
     const String text=pref.getString(tpms::wheelId(w),"");
     tpmsIdLen[w]=tpms::parseId(text.c_str(),tpmsId[w]);
   }
+  tpms::AlertSettings a;
+  a.enabled=pref.getBool("aOn",a.enabled);a.sound=pref.getBool("aSnd",a.sound);
+  a.frontMin=pref.getFloat("aFront",a.frontMin);a.rearMin=pref.getFloat("aRear",a.rearMin);a.diff=pref.getFloat("aDiff",a.diff);
+  if(tpms::validSettings(a))tpmsAlert=a;
   pref.end();
+}
+bool tpmsSetAlert(const tpms::AlertSettings &a,String &error){
+  if(!tpms::validSettings(a)){error="Minimums must be 0 to 150 psi (0 is off) and the difference 2 to 30 psi";return false;}
+  tpmsAlert=a;tpmsEvalMs=0;
+  Preferences pref;
+  if(pref.begin("tpms",false)){
+    pref.putBool("aOn",a.enabled);pref.putBool("aSnd",a.sound);
+    pref.putFloat("aFront",a.frontMin);pref.putFloat("aRear",a.rearMin);pref.putFloat("aDiff",a.diff);
+    pref.end();
+  }
+  return true;
 }
 static void tpmsSave(){
   Preferences pref;
@@ -111,9 +135,76 @@ static void tpmsTakeScreenRequests(){
   }
 }
 
+// Current reading per wheel: the 68 F pressure, or NAN when unassigned,
+// unheard or older than TPMS_STALE_MS; flat when the sensor reads 0 psi.
+static void tpmsReadings(const TpmsHeard heard[TPMS_HEARD],uint32_t now,float adj[tpms::Wheels],bool flat[tpms::Wheels],int8_t slot[tpms::Wheels]){
+  for(uint8_t w=0;w<tpms::Wheels;w++){
+    adj[w]=NAN;flat[w]=false;slot[w]=-1;
+    if(!tpmsIdLen[w])continue;
+    for(int i=0;i<TPMS_HEARD;i++){
+      if(!heard[i].used||!tpms::matches(tpmsId[w],tpmsIdLen[w],heard[i].r.addr))continue;
+      slot[w]=int8_t(i);
+      if(uint32_t(now-heard[i].at)>TPMS_STALE_MS)break;
+      flat[w]=!heard[i].r.pressure;adj[w]=heard[i].r.pressure?tpms::adjusted(heard[i].r.psi,heard[i].r.tempC):NAN;
+      break;
+    }
+  }
+}
+static void tpmsEvaluate(uint32_t now){
+  TpmsHeard heard[TPMS_HEARD];
+  portENTER_CRITICAL(&tpmsLock);memcpy(heard,tpmsHeard,sizeof(heard));portEXIT_CRITICAL(&tpmsLock);
+  float adj[tpms::Wheels];bool flat[tpms::Wheels],was[tpms::Wheels];int8_t slot[tpms::Wheels];
+  tpmsReadings(heard,now,adj,flat,slot);
+  for(uint8_t w=0;w<tpms::Wheels;w++)was[w]=tpmsLowMask>>w&1;
+  tpms::levels(adj,flat,tpmsAlert,was,tpmsLevel);
+  uint8_t mask=0;
+  if(tpmsAlert.enabled)for(uint8_t w=0;w<tpms::Wheels;w++)if(tpmsLevel[w]==tpms::Low)mask|=1<<w;
+  if(mask&~tpmsLowMask){
+    tpmsLowGeneration++;
+    for(uint8_t w=0;w<tpms::Wheels;w++)if(mask&~tpmsLowMask&1<<w){tpms::lowReason(w,adj,flat,tpmsAlert,tpmsLowText,sizeof(tpmsLowText));break;}
+    activity(String("Low tire: ")+tpmsLowText);
+  } else if(mask&&mask!=tpmsLowMask){
+    for(uint8_t w=0;w<tpms::Wheels;w++)if(mask&1<<w){tpms::lowReason(w,adj,flat,tpmsAlert,tpmsLowText,sizeof(tpmsLowText));break;}
+  } else if(!mask&&tpmsLowMask){tpmsLowText[0]=0;activity("Tire pressures back within the alert limits");}
+  tpmsLowMask=mask;
+}
+// Sound for the low-tire alert (39_speaker_alerts.ino): active while a tire
+// is low; each new generation plays once.
+bool tpmsSoundEpisode(uint32_t &generation){
+  generation=tpmsLowGeneration;
+  return tpmsLowMask&&tpmsAlert.enabled&&tpmsAlert.sound;
+}
+// Drive log rows (38_drive_log.ino): each new reading from an assigned sensor.
+void tpmsLogSample(uint32_t now){
+#if defined(CONFIG_IDF_TARGET_ESP32P4)
+  TpmsHeard heard[TPMS_HEARD];
+  portENTER_CRITICAL(&tpmsLock);memcpy(heard,tpmsHeard,sizeof(heard));portEXIT_CRITICAL(&tpmsLock);
+  static const char *const pressureKey[tpms::Wheels]={"pressureFL","pressureFR","pressureRL","pressureRR"};
+  static const char *const tempKey[tpms::Wheels]={"tempFL","tempFR","tempRL","tempRR"};
+  for(uint8_t w=0;w<tpms::Wheels;w++){
+    if(!tpmsIdLen[w])continue;
+    for(int i=0;i<TPMS_HEARD;i++){
+      if(!heard[i].used||!tpms::matches(tpmsId[w],tpmsIdLen[w],heard[i].r.addr))continue;
+      if(heard[i].at!=tpmsLoggedAt[w]&&uint32_t(now-heard[i].at)<TPMS_STALE_MS){
+        tpmsLoggedAt[w]=heard[i].at;
+        char v[16];
+        snprintf(v,sizeof(v),"%.1f",heard[i].r.psi);driveLogRow(now,"TPMS",pressureKey[w],v,"psi");
+        snprintf(v,sizeof(v),"%.0f",heard[i].r.tempC);driveLogRow(now,"TPMS",tempKey[w],v,"\xC2\xB0" "C");
+      }
+      break;
+    }
+  }
+#else
+  (void)now;
+#endif
+}
+
 void tpmsTick(){
   if(!tpmsLoaded)tpmsLoad();
   tpmsTakeScreenRequests();
+  {tpms::AlertSettings a;String error;if(p4TpmsTakeAlert(a)){if(tpmsSetAlert(a,error))activity("Low-tire alert settings saved");else activity("Low-tire alert not saved: "+error);}}
+  const uint32_t now=millis();
+  if(!tpmsEvalMs||uint32_t(now-tpmsEvalMs)>=TPMS_EVAL_MS){tpmsEvalMs=now?now:1;tpmsEvaluate(now);}
 #ifdef T1N_TPMS_RADIO
   if(tpmsFailed)return;
   if(!tpmsStarted){
@@ -142,23 +233,20 @@ void tpmsView(P4TpmsView &v){
   v.started=tpmsStarted&&!tpmsFailed;v.failed=tpmsFailed;
   TpmsHeard heard[TPMS_HEARD];
   portENTER_CRITICAL(&tpmsLock);memcpy(heard,tpmsHeard,sizeof(heard));portEXIT_CRITICAL(&tpmsLock);
-  float adj[tpms::Wheels];bool flat[tpms::Wheels];
   for(uint8_t w=0;w<tpms::Wheels;w++){
     P4TpmsWheel &x=v.wheel[w];
     tpmsIdText(w,x.sensor,sizeof(x.sensor));
-    x.psi=x.adjusted=x.tempC=x.volts=NAN;adj[w]=NAN;flat[w]=false;
+    x.psi=x.adjusted=x.tempC=x.volts=NAN;x.level=tpmsLevel[w];
     if(!tpmsIdLen[w])continue;
     for(int i=0;i<TPMS_HEARD;i++){
       if(!heard[i].used||!tpms::matches(tpmsId[w],tpmsIdLen[w],heard[i].r.addr))continue;
       const tpms::Reading &r=heard[i].r;
       x.heard=true;x.pressure=r.pressure;x.psi=r.psi;x.tempC=r.tempC;x.volts=r.volts;
       x.adjusted=tpms::adjusted(r.psi,r.tempC);x.ageMs=now-heard[i].at;x.rssi=heard[i].rssi;
-      adj[w]=r.pressure?x.adjusted:NAN;flat[w]=!r.pressure;
       break;
     }
   }
-  tpms::Level levels[tpms::Wheels];tpms::levels(adj,flat,levels);
-  for(uint8_t w=0;w<tpms::Wheels;w++)v.wheel[w].level=levels[w];
+  v.alert=tpmsAlert;v.lowMask=tpmsLowMask;v.lowGeneration=tpmsLowGeneration;snprintf(v.lowText,sizeof(v.lowText),"%s",tpmsLowText);
   // Nearby: newest first.
   for(int i=0;i<TPMS_HEARD;i++){
     if(!heard[i].used)continue;
@@ -166,6 +254,7 @@ void tpmsView(P4TpmsView &v){
     tpms::formatId(heard[i].r.addr,3,n.id,sizeof(n.id));
     n.pressure=heard[i].r.pressure;n.psi=heard[i].r.psi;n.ageMs=now-heard[i].at;n.rssi=heard[i].rssi;
     n.wheel=tpmsWheelFor(heard[i].r.addr);
+    n.trend=n.ageMs<TPMS_TREND_MS?tpms::trendOf(heard[i].r.status):tpms::Steady;
     uint8_t pos=v.nearbyCount;
     while(pos>0&&v.nearby[pos-1].ageMs>n.ageMs){v.nearby[pos]=v.nearby[pos-1];pos--;}
     v.nearby[pos]=n;v.nearbyCount++;
@@ -198,9 +287,25 @@ String tpmsJson(){
     const P4TpmsNearby &n=v.nearby[i];
     if(i)s+=",";
     s+="{\"id\":\""+String(n.id)+"\",\"wheel\":"+(n.wheel>=0?"\""+String(tpms::wheelId(n.wheel))+"\"":String("null"));
-    s+=",\"pressure\":"+String(n.pressure?"true":"false")+",\"psi\":"+tpmsNum(n.psi,1)+",\"ageMs\":"+String(n.ageMs)+",\"rssi\":"+String(n.rssi)+"}";
+    s+=",\"pressure\":"+String(n.pressure?"true":"false")+",\"psi\":"+tpmsNum(n.psi,1)+",\"ageMs\":"+String(n.ageMs)+",\"rssi\":"+String(n.rssi)+",\"trend\":\""+tpms::trendName(n.trend)+"\"}";
   }
-  return s+"]}";
+  s+="],\"alert\":{\"enabled\":"+String(v.alert.enabled?"true":"false")+",\"sound\":"+String(v.alert.sound?"true":"false");
+  s+=",\"frontMin\":"+tpmsNum(v.alert.frontMin,1)+",\"rearMin\":"+tpmsNum(v.alert.rearMin,1)+",\"diff\":"+tpmsNum(v.alert.diff,1)+"}";
+  s+=",\"low\":{\"active\":"+String(v.lowMask?"true":"false")+",\"generation\":"+String(v.lowGeneration)+",\"wheels\":[";
+  bool first=true;
+  for(uint8_t w=0;w<tpms::Wheels;w++)if(v.lowMask>>w&1){s+=String(first?"":",")+"\""+tpms::wheelId(w)+"\"";first=false;}
+  return s+"],\"text\":\""+jsonEscape(v.lowText)+"\"}}";
+}
+void tpmsAlertRoute(){
+  tpms::AlertSettings a;
+  a.enabled=web.arg("enabled")=="1";a.sound=web.arg("sound")=="1";
+  a.frontMin=web.arg("frontMin").toFloat();a.rearMin=web.arg("rearMin").toFloat();a.diff=web.arg("diff").toFloat();
+  if(!web.hasArg("diff"))a.diff=NAN;
+  String error;
+  if(!tpmsSetAlert(a,error)){web.send(400,"application/json","{\"error\":\""+jsonEscape(error)+"\"}");return;}
+  activity("Low-tire alert settings saved from the web app");
+  tpmsEvaluate(millis());
+  web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",tpmsJson());
 }
 void tpmsConfigureRoute(){
   String ids[tpms::Wheels];
@@ -208,5 +313,6 @@ void tpmsConfigureRoute(){
   String error;
   if(!tpmsConfigure(ids,error)){web.send(400,"application/json","{\"error\":\""+jsonEscape(error)+"\"}");return;}
   activity("Tire sensor IDs saved from the web app");
+  tpmsEvaluate(millis());
   web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",tpmsJson());
 }

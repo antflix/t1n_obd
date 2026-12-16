@@ -57,7 +57,7 @@ render("/tmp/p4-test-drive-offline.ppm");
   p4UpdateUi();assert(strstr(text(p4Drive[3].detail),"TARGET"));
   live(0,92);live(1,104);live(2,14.1f);live(16,1850);live(17,88);live(8,35);
   p4UpdateUi();
-  assert(p4Running&&!strcmp(text(p4EngineState),"ENGINE RUNNING"));
+  assert(p4Running&&!strcmp(text(p4EngineState),"ENGINE ON"));
   assert(!strcmp(text(p4Drive[0].value),"198")&&!strcmp(text(p4Drive[0].unit),"F"));
   assert(!hidden(p4Drive[0].zoneWarn)&&!hidden(p4Drive[0].zoneBad)&&hidden(p4Drive[2].marker)==false);
   assert(lv_arc_get_value(p4Drive[0].arc)==p4ScalePos(0,197.6f));
@@ -1055,7 +1055,7 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
     x.heard=isfinite(psi[i]);x.pressure=x.heard;x.psi=psi[i];x.tempC=18;x.volts=2.9f;x.ageMs=40000u*i;
     adj[i]=x.heard?tpms::adjusted(x.psi,x.tempC):NAN;
   }
-  tpms::Level lv[4];tpms::levels(adj,flat,lv);for(int i=0;i<4;i++)tp.wheel[i].level=lv[i];
+  tpms::Level lv[4];tpms::levels(adj,flat,tp.alert,nullptr,lv);for(int i=0;i<4;i++)tp.wheel[i].level=lv[i];
   static const char *const near[5]={"AA:75:00","96:79:00","C1:22:00","FB:7B:00","F0:79:00"};
   const int8_t nearWheel[5]={3,0,-1,1,2};
   for(int i=0;i<5;i++){P4TpmsNearby &n=tp.nearby[i];snprintf(n.id,sizeof(n.id),"%s",near[i]);n.pressure=true;n.psi=40;n.ageMs=5000u*i;n.wheel=nearWheel[i];}
@@ -1068,36 +1068,71 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   assert(lv_obj_get_style_text_color(p4WheelPress[1],0).full==hex(p4Pal().bad));
   render("/tmp/p4-test-wheels.ppm");
   {
-    // Setup: pick a wheel, tap a sensor heard nearby or type its ID.
-    char got[24];
-    p4TpmsOpen(nullptr);assert(p4TpmsOverlay&&p4ModalOpen());
-    assert(!strcmp(text(p4TpmsRowId[2]),"F0:79:00")&&!strcmp(text(p4TpmsRowInfo[2]),"Not heard yet")&&!strcmp(text(p4TpmsRowPsi[1]),"36.0 psi"));
-    assert(!hidden(p4TpmsNear[4])&&hidden(p4TpmsNear[5])&&hidden(p4TpmsEmpty)&&strstr(text(p4TpmsNearInfo[0]),"RR"));
-    lv_event_send(p4TpmsRow[2],LV_EVENT_CLICKED,nullptr);assert(p4TpmsSelected==2);
-    p4UpdateUi();assert(lv_obj_has_state(p4TpmsRow[2],LV_STATE_CHECKED)&&lv_obj_has_state(p4TpmsNear[4],LV_STATE_CHECKED));
+    // Overview: the four tires; tapping one opens its own sensor screen.
+    char got[24];tpms::AlertSettings asked;
+    p4TpmsOpen(nullptr);assert(p4TpmsOverlay&&p4ModalOpen()&&!p4TpmsPick);
+    assert(!strcmp(text(p4TpmsCardId[2]),"Sensor F0:79:00   " LV_SYMBOL_RIGHT)&&!strcmp(text(p4TpmsCardInfo[2]),"Not heard yet"));
+    assert(!strcmp(text(p4TpmsCardPsi[1]),"36.0")&&!strcmp(text(p4TpmsCardLevel[1]),"LOW")&&!strcmp(text(p4TpmsAlertValue[0]),"Off")&&!strcmp(text(p4TpmsAlertValue[2]),"6 psi"));
     render("/tmp/p4-test-tpms.ppm");
-    lv_event_send(p4TpmsNear[2],LV_EVENT_CLICKED,nullptr);
-    assert(p4TpmsTake(2,got,sizeof(got))&&!strcmp(got,"C1:22:00")&&!p4TpmsTake(2,got,sizeof(got)));
-    assert(strstr(text(p4TpmsHint),"Rear left: C1:22:00 saved"));
+    // Alert settings: + from Off jumps to 20 psi; each change is queued.
+    lv_event_send(p4TpmsAlertPlus[0],LV_EVENT_CLICKED,nullptr);
+    assert(p4TpmsTakeAlert(asked)&&asked.frontMin==20&&asked.enabled&&!strcmp(text(p4TpmsAlertValue[0]),"20 psi"));
+    lv_event_send(p4TpmsAlertMinus[2],LV_EVENT_CLICKED,nullptr);assert(p4TpmsTakeAlert(asked)&&asked.diff==5&&asked.frontMin==20);
+    lv_event_send(p4TpmsAlertMinus[0],LV_EVENT_CLICKED,nullptr);assert(p4TpmsTakeAlert(asked)&&asked.frontMin==0);
+    lv_event_send(p4TpmsAlertSound,LV_EVENT_CLICKED,nullptr);assert(p4TpmsTakeAlert(asked)&&!asked.sound);
+    // Sensor screen for the rear left: choosing a row saves nothing.
+    lv_event_send(p4TpmsCard[2],LV_EVENT_CLICKED,nullptr);assert(p4TpmsPick&&p4TpmsWheel==2);
+    assert(!hidden(p4TpmsRow[4])&&hidden(p4TpmsRow[5])&&hidden(p4TpmsPickEmpty)&&lv_obj_has_state(p4TpmsPickSave,LV_STATE_DISABLED));
+    assert(!strcmp(text(p4TpmsRowTag[0]),"On rear right")&&!strcmp(text(p4TpmsRowTag[4]),LV_SYMBOL_OK " This tire"));
+    lv_event_send(p4TpmsRow[2],LV_EVENT_CLICKED,nullptr);
+    assert(!p4TpmsTake(2,got,sizeof(got))&&!strcmp(p4TpmsChosen,"C1:22:00")&&lv_obj_has_state(p4TpmsRow[2],LV_STATE_CHECKED));
+    assert(!strcmp(text(lv_obj_get_child(p4TpmsPickSave,0)),LV_SYMBOL_OK "  Save to rear left")&&!lv_obj_has_state(p4TpmsPickSave,LV_STATE_DISABLED));
+    // A sensor on another wheel: Save says it moves.
+    lv_event_send(p4TpmsRow[0],LV_EVENT_CLICKED,nullptr);
+    assert(!strcmp(text(lv_obj_get_child(p4TpmsPickSave,0)),LV_SYMBOL_OK "  Move to rear left")&&strstr(text(p4TpmsPickSummary),"on the rear right tire now"));
+    // The list keeps its order when a sensor reports again; a falling one is flagged.
+    tp.nearby[2].trend=tpms::Falling;
+    {P4TpmsNearby first=tp.nearby[2];for(int i=2;i>0;i--)tp.nearby[i]=tp.nearby[i-1];tp.nearby[0]=first;}
+    p4UpdateUi();
+    assert(!strcmp(text(p4TpmsRowId[2]),"C1:22:00")&&!strcmp(text(p4TpmsRowTag[2]),LV_SYMBOL_DOWN " Falling")&&!strcmp(text(p4TpmsRowId[0]),"AA:75:00"));
+    lv_event_send(p4TpmsRow[2],LV_EVENT_CLICKED,nullptr);
+    render("/tmp/p4-test-tpms-pick.ppm");
+    lv_event_send(p4TpmsPickSave,LV_EVENT_CLICKED,nullptr);lv_timer_handler();
+    assert(!p4TpmsPick&&p4TpmsTake(2,got,sizeof(got))&&!strcmp(got,"C1:22:00")&&!p4TpmsTake(2,got,sizeof(got)));
+    assert(strstr(text(p4TpmsHint),"Rear left: sensor C1:22:00 saved"));
+    // Cancel keeps everything.
+    lv_event_send(p4TpmsCard[0],LV_EVENT_CLICKED,nullptr);lv_event_send(p4TpmsRow[3],LV_EVENT_CLICKED,nullptr);
+    lv_event_send(lv_obj_get_child(p4TpmsPick,1),LV_EVENT_CLICKED,nullptr);lv_timer_handler();
+    assert(!p4TpmsPick&&!p4TpmsTake(0,got,sizeof(got)));
     // Typed: too short is refused on screen, a valid ID is queued as typed.
-    lv_event_send(p4TpmsType,LV_EVENT_CLICKED,nullptr);assert(p4TpmsEntry&&p4TpmsField);
+    lv_event_send(p4TpmsCard[2],LV_EVENT_CLICKED,nullptr);
+    lv_event_send(p4TpmsPickType,LV_EVENT_CLICKED,nullptr);assert(p4TpmsEntry&&p4TpmsField);
     lv_textarea_set_text(p4TpmsField,"F0:7");p4TpmsSubmit();
     assert(p4TpmsEntry&&strstr(text(p4TpmsEntryHint),"three pairs")&&!p4TpmsTake(2,got,sizeof(got)));
     lv_textarea_set_text(p4TpmsField,"f0 79 00");
     render("/tmp/p4-test-tpms-type.ppm");
     p4TpmsSubmit();lv_timer_handler();
-    assert(!p4TpmsEntry&&p4TpmsTake(2,got,sizeof(got))&&!strcmp(got,"f0 79 00")&&strstr(text(p4TpmsHint),"F0:79:00 saved"));
-    lv_event_send(p4TpmsClear,LV_EVENT_CLICKED,nullptr);assert(p4TpmsTake(2,got,sizeof(got))&&!got[0]);
+    assert(!p4TpmsEntry&&!p4TpmsPick&&p4TpmsTake(2,got,sizeof(got))&&!strcmp(got,"f0 79 00")&&strstr(text(p4TpmsHint),"F0:79:00 saved"));
+    // Remove takes two taps.
+    lv_event_send(p4TpmsCard[2],LV_EVENT_CLICKED,nullptr);
+    lv_event_send(p4TpmsPickClear,LV_EVENT_CLICKED,nullptr);assert(!p4TpmsTake(2,got,sizeof(got))&&!strcmp(text(lv_obj_get_child(p4TpmsPickClear,0)),"Tap again to remove"));
+    lv_event_send(p4TpmsPickClear,LV_EVENT_CLICKED,nullptr);lv_timer_handler();assert(!p4TpmsPick&&p4TpmsTake(2,got,sizeof(got))&&!got[0]);
     // Moving: viewing stays, changes are locked.
     p4MovingUntil=now+10000;p4UpdateUi();
-    assert(p4TpmsOverlay&&!hidden(p4TpmsLock)&&lv_obj_has_state(p4TpmsType,LV_STATE_DISABLED));
-    lv_event_send(p4TpmsType,LV_EVENT_CLICKED,nullptr);assert(!p4TpmsEntry);
+    assert(p4TpmsOverlay&&!hidden(p4TpmsLock)&&lv_obj_has_state(p4TpmsCard[0],LV_STATE_DISABLED));
+    lv_event_send(p4TpmsCard[0],LV_EVENT_CLICKED,nullptr);assert(!p4TpmsPick);
     p4MovingUntil=0;
     // Nothing heard yet.
     tp.nearbyCount=0;tp.started=false;p4UpdateUi();
-    assert(!hidden(p4TpmsEmpty)&&hidden(p4TpmsNear[0])&&!strcmp(text(p4TpmsStatus),"Bluetooth starting..."));
+    lv_event_send(p4TpmsCard[1],LV_EVENT_CLICKED,nullptr);
+    assert(!hidden(p4TpmsPickEmpty)&&hidden(p4TpmsRow[0])&&!strcmp(text(p4TpmsStatus),"Bluetooth starting..."));
     render("/tmp/p4-test-tpms-empty.ppm");
     p4TpmsClose(nullptr);assert(!p4TpmsOverlay&&!p4ModalOpen());
+    // A low tire puts a chip in the header that opens Tire sensors.
+    tp.lowMask=2;tp.lowGeneration=1;snprintf(tp.lowText,sizeof(tp.lowText),"Front right tire 33.0 psi, 7.0 below front left");
+    p4UpdateUi();assert(!hidden(p4AlertChip)&&!strcmp(text(p4AlertChipText),LV_SYMBOL_WARNING " LOW TIRE")&&hidden(p4AlertNavBadge));
+    lv_event_send(p4AlertChip,LV_EVENT_CLICKED,nullptr);assert(p4TpmsOverlay&&strstr(text(p4TpmsHint),"7.0 below"));
+    p4TpmsClose(nullptr);tp.lowMask=0;p4UpdateUi();assert(hidden(p4AlertChip));
   }
   w.moving=false;for(auto &k:w.kmh)k=0;p4UpdateUi();
   assert(!strcmp(text(p4WheelTitle),"Drive to compare wheels"));

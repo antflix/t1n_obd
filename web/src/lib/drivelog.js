@@ -7,9 +7,14 @@ const GEAR_KEYS = new Set(['gear', 'targetGear', 'recognizedGear', 'selector']);
 const GEAR_ORDER = ['P', 'R', 'N', 'D', '1', '2', '3', '4', '5', 'Calculating', 'Implausible', 'Inactive'];
 const TRUE_WORDS = new Set(['on', 'active', 'yes', 'closed', 'slipping', 'locked']);
 const FALSE_WORDS = new Set(['off', 'inactive', 'no', 'open']);
-export const SOURCE_LABELS = {ECU: 'Engine', TCM: 'Transmission', HVAC: 'Climate', ABS: 'ABS', KI: 'Cluster', EWM: 'Shift lever', trip: 'Trip', calc: 'Calculated'};
+export const SOURCE_LABELS = {ECU: 'Engine', TCM: 'Transmission', HVAC: 'Climate', ABS: 'ABS', KI: 'Cluster', EWM: 'Shift lever', TPMS: 'Tires', trip: 'Trip', calc: 'Calculated'};
+// Tire sensor rows (39_tpms.ino): pressureFL, tempRR, ...
+const TIRE_KEY = /^(pressure|temp)(FL|FR|RL|RR)$/;
+const TIRE_NAME = {FL: 'Front left', FR: 'Front right', RL: 'Rear left', RR: 'Rear right'};
 
 export function humanize(key) {
+  const tire = TIRE_KEY.exec(key);
+  if (tire) return TIRE_NAME[tire[2]] + ' tire ' + (tire[1] === 'pressure' ? 'pressure' : 'temperature');
   return labels[key] || key.replace(/([a-z])([A-Z0-9])/g, '$1 $2').replace(/^./, c => c.toUpperCase());
 }
 

@@ -22,6 +22,7 @@ using std::isfinite;
 #include "health_limits.h"
 #include "p4_trip.h"
 #include "p4_fuel_cal.h"
+#include "p4_boot_logo.h"
 #include <map>
 #include <string>
 #include <vector>

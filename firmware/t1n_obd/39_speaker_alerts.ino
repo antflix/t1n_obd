@@ -11,6 +11,7 @@
 static audible::Settings audibleSettings;
 static audible::CustomStates audibleCustom;
 static audible::Scheduler audibleScheduler;
+bool tpmsSoundEpisode(uint32_t &generation);  // 39_tpms.ino
 static audible::Episode audibleEpisodes[audible::EpisodeCount]{};
 #if T1N_REWIRED_AUDIO
 static audible::Es8311Adapter audibleOutput;
@@ -122,6 +123,7 @@ static void audibleTick(){
  for(uint8_t i=0;i<audible::CustomCount;i++){
   const auto&s=audibleCustom.states[i];audibleEpisodes[i+3]={audible::CustomIds[i],s.generation,s.active,s.acknowledged,s.fresh};
  }
+ {uint32_t generation;const bool low=tpmsSoundEpisode(generation);audibleEpisodes[audible::TireEpisode]={"tire",generation,low,false,true};}
  const bool available=audibleGetStatus()==audible::HardwareStatus::Ready;
  audibleScheduler.tick(audibleEpisodes,audibleSettings,now,available);
  audible::Request request;bool pending;

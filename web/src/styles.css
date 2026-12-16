@@ -437,6 +437,29 @@ button.list-item { width: 100%; border: 0; border-top: 1px solid var(--border); 
 .state-big { font-size: 20px; font-weight: 800; text-transform: capitalize; }
 
 /* ---- responsive ---- */
+/* Tire sensors: four tires laid out like the van, each opening its own picker. */
+.tire-front { text-align: center; margin: -2px 0 8px; letter-spacing: .04em; }
+.tire-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; max-width: 640px; margin: 0 auto; }
+.tire-card { display: flex; flex-direction: column; gap: 6px; text-align: left; padding: 14px 16px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong);
+  background: var(--surface-2); color: var(--text); font: inherit; cursor: pointer; min-height: 150px; transition: border-color .15s, background .15s; }
+.tire-card:hover:not(:disabled) { border-color: var(--accent); background: var(--hover); }
+.tire-card:disabled { opacity: .55; cursor: default; }
+.tire-card-head { display: flex; justify-content: space-between; align-items: center; color: var(--text-muted); font-weight: 600; font-size: 13px; text-transform: uppercase; letter-spacing: .03em; }
+.tire-card-psi { font-size: 34px; font-weight: 700; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.tire-card-psi small { font-size: 15px; font-weight: 500; color: var(--text-muted); }
+.tire-card.tone-ok .tire-card-psi { color: var(--ok); } .tire-card.tone-warn .tire-card-psi { color: var(--warn); } .tire-card.tone-bad .tire-card-psi { color: var(--bad); }
+.tire-card-id { margin-top: auto; display: flex; align-items: center; gap: 4px; color: var(--text-muted); font-size: 14px; }
+.tire-card-id.accent { color: var(--accent); font-weight: 600; }
+.tire-pick { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 20px; }
+.tire-options { display: flex; flex-direction: column; gap: 6px; }
+.tire-option { display: grid; grid-template-columns: auto 92px 1fr auto; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border);
+  border-radius: var(--radius-xs); background: var(--surface-2); cursor: pointer; }
+.tire-option:hover { border-color: var(--border-strong); background: var(--hover); }
+.tire-option.on { border-color: var(--accent); background: var(--accent-soft); }
+.tire-option input { margin: 0; accent-color: var(--accent); }
+.tire-help { padding: 12px 14px; border-radius: var(--radius-sm); background: var(--surface-2); border: 1px solid var(--border); }
+.text-accent { color: var(--accent); }
+@media (max-width: 700px) { .tire-pick { grid-template-columns: 1fr; } .tire-option { grid-template-columns: auto 84px 1fr; } .tire-option .r { grid-column: 2 / -1; } }
 @media (max-width: 1280px) { .grid-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } .guide { grid-template-columns: minmax(0, 1fr) 300px; } }
 @media (max-width: 1100px) {
   .grid-main, .hero, .guide, .analyzer { grid-template-columns: minmax(0, 1fr); }

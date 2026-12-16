@@ -6,6 +6,7 @@
 #include "gsl1680.h"
 #include "gsl_panel_firmware.h"
 #include "release_profile.h"
+#include "p4_boot_logo.h"
 
 static constexpr int LCD_DATA[8] = {24,48,47,46,33,32,27,26}; // display pins 15-22
 static constexpr int LCD_RD=31, LCD_WR=29, LCD_CS=50, LCD_RS=5, LCD_RESET=3;
@@ -122,11 +123,22 @@ static void p4TouchRetryTick() {
   p4TouchStart();
 }
 
+// Boot screen until the dashboard starts: the AntLink logo, white on the
+// dashboard's navy, from hardware rectangle fills (p4_boot_logo.h).
+static void p4DrawBootLogo() {
+  constexpr uint16_t navy=(0x08>>3)<<11|(0x13>>2)<<5|(0x1e>>3), white=(0xf0>>3)<<11|(0xf6>>2)<<5|(0xfb>>3);
+  rectangle(0,0,1023,599,navy);
+  const uint16_t x0=(1024-P4_BOOT_LOGO_W)/2, y0=(600-P4_BOOT_LOGO_H)/2;
+  for(uint16_t i=0;i<P4_BOOT_LOGO_RECTS;i++){
+    const uint16_t *r=P4_BOOT_LOGO[i];
+    rectangle(x0+r[0],y0+r[1],x0+r[0]+r[2]-1,y0+r[1]+r[3]-1,white);
+  }
+}
 static void p4DisplayTestBegin() {
   lcdReady=lcdBegin();
   if(lcdReady) {
-    Serial.println("LT7381 register check passed; drawing color bars");
-    rectangle(0,0,340,599,0xf800); rectangle(341,0,681,599,0x07e0); rectangle(682,0,1023,599,0x001f);
+    Serial.println("LT7381 register check passed; drawing the AntLink logo");
+    p4DrawBootLogo();
   } else Serial.println("LT7381 not detected; display may be disconnected");
   // Rewired scanner polls touch and reserves GPIO23 for ABS TX.
 #if !T1N_REWIRED_AUDIO

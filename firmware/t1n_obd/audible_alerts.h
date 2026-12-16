@@ -7,7 +7,8 @@
 #include <errno.h>
 
 namespace audible {
-constexpr uint8_t CustomCount=4, CriticalCount=3, EpisodeCount=7;
+// Episodes: 3 critical, 4 custom rules, then the low-tire alert (custom priority).
+constexpr uint8_t CustomCount=4, CriticalCount=3, TireEpisode=7, EpisodeCount=8;
 constexpr uint32_t FreshMs=24000, AlertMs=15000;
 constexpr uint8_t MaxVolume=100;
 enum class Sensor:uint8_t {Coolant,Oil,Battery,Rail,Map,LowFuel,Intake,Rpm,Speed,Count};

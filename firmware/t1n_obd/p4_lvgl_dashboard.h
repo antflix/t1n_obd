@@ -11,6 +11,7 @@
 #include "session_csv.h"
 #include "health_limits.h"
 #include "p4_trip.h"
+#include "p4_boot_logo.h"
 #include "p4_fuel_cal.h"
 
 // The diagnostic loop publishes plain numeric values; LVGL owns all its objects
@@ -41,7 +42,7 @@ static esp_lcd_panel_io_handle_t p4Io;
 static SemaphoreHandle_t p4TransferDone;
 static lv_disp_drv_t p4DisplayDriver;
 static lv_indev_drv_t p4InputDriver;
-static lv_obj_t *p4Status,*p4StatusDot,*p4EngineState,*p4SessionClock,*p4AlertChip,*p4AlertChipText,*p4DriveLock;
+static lv_obj_t *p4Status,*p4StatusDot,*p4EngineState,*p4SessionClock,*p4AlertChip,*p4AlertChipText,*p4DriveLock,*p4Logo;
 static lv_obj_t *p4MuteButton,*p4MuteText,*p4NightButton,*p4NightText,*p4Footer,*p4Picker,*p4Toast,*p4TestLock;
 static constexpr int P4_PAGES=7;
 enum : int { P4_DRIVE=0,P4_SENSORS=1,P4_TESTS=2,P4_ALERTS=3,P4_TRIP=4,P4_MORE=5,P4_FAULTS=6 };
@@ -744,6 +745,9 @@ static void p4TileRefresh(P4Tile &t,int i,const P4Snapshot &s,uint32_t now) {
 static lv_obj_t *p4TripValue[6],*p4TripFuelNote[2],*p4TripPeak[9],*p4TripReset,*p4TripFill,*p4TripCalNote,*p4BrightValue,*p4BrightLabel,*p4VolumeValue,*p4NightMode,*p4ToolLock,*p4LayoutReset,*p4SoundRules,*p4WifiButton;
 static constexpr uint8_t p4TripPeakMetric[9]={0,1,4,3,10,8,2,16,17};
 static void p4GoTo(int page);
+// The header chip shows a low tire when nothing else is (39_tpms.ino); a tap
+// then opens Tire sensors instead of the Alerts page.
+static bool p4AlertChipTire;
 static void p4AlertNavRefresh(const P4AlertsSnapshot &alerts,const audible::View &sound) {
   const P4Palette &p=p4Pal();
   unsigned critical=0,custom=0;
@@ -751,9 +755,20 @@ static void p4AlertNavRefresh(const P4AlertsSnapshot &alerts,const audible::View
   for(const auto &state:sound.custom)custom+=state.active&&!state.acknowledged;
   const unsigned count=critical+custom;
   const bool perf=alerts.perf.active&&alerts.perf.chip;
+  const P4VehicleView vehicle=p4ReadVehicle();
+  const bool tire=vehicle.tpms.lowMask&&vehicle.tpms.alert.enabled;
+  static uint32_t tireToast=0;
+  if(tire&&vehicle.tpms.lowGeneration!=tireToast&&vehicle.tpms.lowText[0]){
+    char t[96];snprintf(t,sizeof(t),LV_SYMBOL_WARNING "  %s",vehicle.tpms.lowText);p4ShowToast(t);
+  }
+  tireToast=tire?vehicle.tpms.lowGeneration:0;
   const bool visible=count!=0||perf;
-  p4Show(p4AlertNavBadge,visible); p4Show(p4AlertChip,visible);
-  if(!count&&perf){
+  p4AlertChipTire=!visible&&tire;
+  p4Show(p4AlertNavBadge,visible); p4Show(p4AlertChip,visible||tire);
+  if(p4AlertChipTire){
+    p4SetText(p4AlertChipText,LV_SYMBOL_WARNING " LOW TIRE");
+    p4Fill(p4AlertChip,p.bad); p4Tint(p4AlertChipText,p.screen);
+  } else if(!count&&perf){
     // A boost / rail warning: amber chip naming it, no count of critical alerts.
     char label[48];snprintf(label,sizeof(label),LV_SYMBOL_WARNING "  %s",alerts.perf.chip);
     p4SetText(p4AlertChipText,label);p4SetText(p4AlertNavCount,"!");
@@ -777,7 +792,7 @@ static void p4StatusRefresh(const P4Snapshot &s,uint32_t now,const audible::View
   p4Tint(p4Status,s.connected?p.text:p.muted);
   p4Fill(p4StatusDot,!s.connected?p.dim:visiting?p.warn:p.ok);
   const bool rpmLive=s.connected&&p4Current(s.metric[16],now);
-  p4SetText(p4EngineState,visiting?"DATA PAUSED":p4Running?"ENGINE RUNNING":rpmLive?"ENGINE OFF":"ENGINE --");
+  p4SetText(p4EngineState,visiting?"DATA PAUSED":p4Running?"ENGINE ON":rpmLive?"ENGINE OFF":"ENGINE --");
   p4Tint(p4EngineState,p4Running?p.ok:p.muted);
   char clock[40];
   if(s.connected&&p4SessionStarted){
@@ -789,6 +804,7 @@ static void p4StatusRefresh(const P4Snapshot &s,uint32_t now,const audible::View
   p4SetText(p4MuteText,sound.settings.customMute?LV_SYMBOL_MUTE:LV_SYMBOL_VOLUME_MAX);
   p4Tint(p4MuteText,sound.settings.customMute?p.warn:sound.settings.enabled?p.text:p.muted);
   p4SetText(p4NightText,p4Night?"DAY":"NIGHT");
+  if(lv_obj_get_style_img_recolor(p4Logo,0).full!=lv_color_hex(p.text).full)lv_obj_set_style_img_recolor(p4Logo,lv_color_hex(p.text),0);
 }
 // ---------------------------------------------------------------------------
 // Critical-alert takeover on the top layer: the one thing the driver must see.
@@ -1093,7 +1109,7 @@ static void p4ChangePage(lv_event_t *event) {
   if(p4Swiping())return;
   p4GoTo((int)(intptr_t)lv_event_get_user_data(event));
 }
-static void p4AlertChipClicked(lv_event_t *) { if(!p4Swiping())p4GoTo(P4_ALERTS); }
+static void p4AlertChipClicked(lv_event_t *) { if(p4Swiping())return; if(p4AlertChipTire)p4TpmsOpen(nullptr); else p4GoTo(P4_ALERTS); }
 static void p4Gesture(lv_event_t *) {
   lv_indev_t *indev=lv_indev_get_act(); if(!indev)return;
   const lv_dir_t dir=lv_indev_get_gesture_dir(indev);
@@ -1155,16 +1171,22 @@ static void p4UpdateUi() {
 static void p4BuildChrome(lv_obj_t *screen) {
   lv_obj_t *bar=p4Card(screen,0,0,1024,56); lv_obj_add_flag(bar,LV_OBJ_FLAG_CLICKABLE);
   lv_obj_set_style_radius(bar,0,0); lv_obj_set_style_border_side(bar,LV_BORDER_SIDE_BOTTOM,0);
-  p4StatusDot=p4Card(bar,18,21,14,14); lv_obj_set_style_radius(p4StatusDot,LV_RADIUS_CIRCLE,0); lv_obj_set_style_border_width(p4StatusDot,0,0);
-  p4Status=p4Text(bar,"NO ECU LINK",42,16,&lv_font_montserrat_20);
-  p4EngineState=p4Text(bar,"ENGINE --",214,16,&lv_font_montserrat_20,&p4StyleMuted);
-  p4SessionClock=p4Text(bar,"NO SESSION",420,16,&lv_font_montserrat_20,&p4StyleMuted);
-  p4AlertChip=p4Card(bar,612,8,158,40); lv_obj_set_style_border_width(p4AlertChip,0,0);
+  // AntLink van mark (p4_boot_logo.h), tinted with the text color so it
+  // follows night mode.
+  static const lv_img_dsc_t logo={{LV_IMG_CF_ALPHA_8BIT,0,0,P4_LOGO_MARK_W,P4_LOGO_MARK_H},uint32_t(P4_LOGO_MARK_W)*P4_LOGO_MARK_H,P4_LOGO_MARK_ALPHA};
+  p4Logo=lv_img_create(bar); lv_img_set_src(p4Logo,&logo); lv_obj_set_pos(p4Logo,14,(56-P4_LOGO_MARK_H)/2);
+  lv_obj_set_style_img_recolor(p4Logo,lv_color_hex(p4Pal().text),0); lv_obj_set_style_img_recolor_opa(p4Logo,LV_OPA_COVER,0);
+  const int x=14+P4_LOGO_MARK_W+16;
+  p4StatusDot=p4Card(bar,x,21,14,14); lv_obj_set_style_radius(p4StatusDot,LV_RADIUS_CIRCLE,0); lv_obj_set_style_border_width(p4StatusDot,0,0);
+  p4Status=p4Text(bar,"NO ECU LINK",x+22,16,&lv_font_montserrat_20);
+  p4EngineState=p4Text(bar,"ENGINE --",x+208,16,&lv_font_montserrat_20,&p4StyleMuted);
+  p4SessionClock=p4Text(bar,"NO SESSION",x+368,16,&lv_font_montserrat_20,&p4StyleMuted);
+  p4AlertChip=p4Card(bar,650,8,148,40); lv_obj_set_style_border_width(p4AlertChip,0,0);
   lv_obj_add_flag(p4AlertChip,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(p4AlertChip);
   lv_obj_add_event_cb(p4AlertChip,p4AlertChipClicked,LV_EVENT_CLICKED,nullptr);
   p4AlertChipText=p4Text(p4AlertChip,"",0,0,&lv_font_montserrat_20); lv_obj_center(p4AlertChipText);
   lv_obj_add_flag(p4AlertChip,LV_OBJ_FLAG_HIDDEN);
-  p4DriveLock=p4Card(bar,778,8,100,40,&p4StyleRaised);
+  p4DriveLock=p4Card(bar,804,8,78,40,&p4StyleRaised);
   lv_obj_center(p4Text(p4DriveLock,"DRIVING",0,0,&lv_font_montserrat_14)); lv_obj_add_flag(p4DriveLock,LV_OBJ_FLAG_HIDDEN);
   p4MuteButton=p4Button(bar,LV_SYMBOL_VOLUME_MAX,888,8,56,40,p4ToggleMute); p4MuteText=lv_obj_get_child(p4MuteButton,0);
   p4NightButton=p4Button(bar,"NIGHT",952,8,62,40,p4ToggleNight,nullptr,&lv_font_montserrat_14); p4NightText=lv_obj_get_child(p4NightButton,0);

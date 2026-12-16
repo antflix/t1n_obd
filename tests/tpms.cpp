@@ -70,15 +70,37 @@ int main() {
     char text[20]; formatId(addr, 3, text, sizeof(text)); assert(!strcmp(text, "AA:75:00"));
     formatId(addr, 6, text, sizeof(text)); assert(!strcmp(text, "AA:75:00:02:FF:B2"));
   }
-  {  // Axle comparison
+  {  // Axle comparison with the default 6 psi difference
+    AlertSettings a;
     const float adj[4] = {40.0f, 36.5f, 40.0f, NAN};
     const bool flat[4] = {false, false, false, false};
-    Level l[4]; levels(adj, flat, l);
+    Level l[4]; levels(adj, flat, a, nullptr, l);
     assert(l[0] == Ok && l[1] == Watch && l[2] == Ok && l[3] == Unknown);
     const float adj2[4] = {40.0f, 33.0f, 0.0f, 40.0f};
     const bool flat2[4] = {false, false, true, false};
-    levels(adj2, flat2, l);
+    levels(adj2, flat2, a, nullptr, l);
     assert(l[1] == Low && l[2] == Low && l[3] == Ok);
+    char why[80];
+    lowReason(1, adj2, flat2, a, why, sizeof(why)); assert(!strcmp(why, "Front right tire 33.0 psi, 7.0 below front left"));
+    lowReason(2, adj2, flat2, a, why, sizeof(why)); assert(!strcmp(why, "Rear left tire reads 0 psi"));
   }
-  puts("BLE tire sensors: decoding, IDs and axle comparison PASS");
+  {  // Minimums per axle, a tighter difference, and hysteresis on the way back up
+    AlertSettings a; a.frontMin = 40; a.rearMin = 50; a.diff = 4;
+    assert(validSettings(a));
+    const float adj[4] = {41.0f, 41.5f, 49.5f, 52.0f};
+    const bool flat[4] = {};
+    Level l[4]; levels(adj, flat, a, nullptr, l);
+    assert(l[0] == Ok && l[1] == Ok && l[2] == Low && l[3] == Ok);
+    char why[80]; lowReason(2, adj, flat, a, why, sizeof(why)); assert(!strcmp(why, "Rear left tire 49.5 psi, under the 50 psi minimum"));
+    const bool was[4] = {false, false, true, false};
+    const float up[4] = {41.0f, 41.5f, 50.5f, 52.0f};
+    levels(up, flat, a, was, l); assert(l[2] == Low);   // within 1 psi of the minimum: still low
+    const float upMore[4] = {41.0f, 41.5f, 51.2f, 52.0f};
+    levels(upMore, flat, a, was, l); assert(l[2] == Ok);
+    const float gap[4] = {44.0f, 40.0f, 51.2f, 52.0f};  // exactly the 4 psi difference
+    levels(gap, flat, a, nullptr, l); assert(l[1] == Low);
+    a.diff = 1; assert(!validSettings(a)); a.diff = 6; a.rearMin = -1; assert(!validSettings(a));
+    assert(trendOf(1) == Falling && trendOf(2) == Rising && trendOf(0) == Steady);
+  }
+  puts("BLE tire sensors: decoding, IDs, axle comparison, minimums and alert hysteresis PASS");
 }
