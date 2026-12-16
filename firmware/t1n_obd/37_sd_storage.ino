@@ -10,8 +10,34 @@
 #include <FFat.h>
 #include <Preferences.h>
 
+#include "ff.h"
+
 static const uint8_t SD_CS_PIN=22, SD_CLK_PIN=18, SD_MISO_PIN=19, SD_MOSI_PIN=17;
 static bool sdReady=false;
+
+// SD.totalBytes()/usedBytes() always ask FAT drive "0:", which is the internal
+// flash here (it mounts first), so they report the 22 MB flash, not the card.
+// Find the card's own volume instead: the largest mounted one that fits within
+// the card's real size (read from the card itself).
+bool sdVolumeBytes(uint64_t &total,uint64_t &used){
+  total=used=0;
+  if(!sdReady)return false;
+  const uint64_t card=SD.cardSize();
+  for(int v=0;v<FF_VOLUMES;v++){
+    const char drv[3]={char('0'+v),':',0};
+    FATFS *fs=nullptr;DWORD freeClusters=0;
+    if(f_getfree(drv,&freeClusters,&fs)!=FR_OK||!fs)continue;
+#if FF_MAX_SS != FF_MIN_SS
+    const uint64_t cluster=uint64_t(fs->csize)*fs->ssize;
+#else
+    const uint64_t cluster=uint64_t(fs->csize)*FF_MAX_SS;
+#endif
+    const uint64_t size=cluster*(fs->n_fatent-2);
+    if(card&&size>card)continue;
+    if(size>total){total=size;used=size-cluster*freeClusters;}
+  }
+  return total>0;
+}
 // Accessor used by the history and monitor modules without exposing internals.
 bool sdCardReady(){return sdReady;}
 static bool flashReady=false;
@@ -176,9 +202,11 @@ String sdStatusJson() {
     +",\"error\":\""+jsonEscape(sdLastError)+"\"";
   out+=",\"storage\":"+storeStatusJson();
   if(sdReady){
+    uint64_t total=0,used=0;sdVolumeBytes(total,used);
     out+=",\"cardType\":"+String((int)SD.cardType())
-      +",\"capacityMiB\":"+String((unsigned long)(SD.totalBytes()/1048576ULL))
-      +",\"usedMiB\":"+String((unsigned long)(SD.usedBytes()/1048576ULL));
+      +",\"cardMiB\":"+String((unsigned long)(SD.cardSize()/1048576ULL))
+      +",\"capacityMiB\":"+String((unsigned long)(total/1048576ULL))
+      +",\"usedMiB\":"+String((unsigned long)(used/1048576ULL));
   }
   return out+"}";
 }

@@ -28,7 +28,12 @@ static bool driveFsReady(){return sdCardReady()||flashStoreReady();}
 static fs::FS &driveFs(){return driveOnCard()?(fs::FS&)SD:(fs::FS&)FFat;}
 static uint64_t driveCap(){return driveOnCard()?DRIVE_LOG_CAP_BYTES:DRIVE_FLASH_CAP_BYTES;}
 static uint64_t driveFree(){
-  if(driveOnCard())return SD.totalBytes()>SD.usedBytes()?SD.totalBytes()-SD.usedBytes():0;
+  if(driveOnCard()){
+    uint64_t total=0,used=0;
+    // Unknown card volume: report enough room so only the size cap trims drives.
+    if(!sdVolumeBytes(total,used))return DRIVE_LOG_MIN_FREE;
+    return total>used?total-used:0;
+  }
   return FFat.freeBytes();
 }
 static constexpr uint32_t DRIVE_FILE_MAX=64UL*1048576UL;
