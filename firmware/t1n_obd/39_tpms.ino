@@ -15,7 +15,7 @@ static constexpr uint8_t TPMS_HEARD=P4_TPMS_NEARBY;
 static constexpr uint32_t TPMS_START_AFTER_MS=20000, TPMS_ROUND_S=30;
 static portMUX_TYPE tpmsLock=portMUX_INITIALIZER_UNLOCKED;
 static TpmsHeard tpmsHeard[TPMS_HEARD];
-static uint32_t tpmsPackets=0;
+static uint32_t tpmsPackets=0, tpmsAdverts=0, tpmsRounds=0;  // tire packets, all Bluetooth advertisements, scan rounds
 static uint8_t tpmsId[tpms::Wheels][6], tpmsIdLen[tpms::Wheels];
 static bool tpmsLoaded=false, tpmsStarted=false, tpmsFailed=false;
 static volatile bool tpmsScanning=false;
@@ -44,6 +44,7 @@ class TpmsListener : public BLEAdvertisedDeviceCallbacks {
   void onResult(BLEAdvertisedDevice d) override {
     tpms::Reading r;
     if(tpms::parse(d.getPayload(),d.getPayloadLength(),r))tpmsStore(r,d.getRSSI(),millis());
+    else{portENTER_CRITICAL(&tpmsLock);tpmsAdverts++;portEXIT_CRITICAL(&tpmsLock);}
   }
 };
 static TpmsListener tpmsListener;
@@ -130,6 +131,7 @@ void tpmsTick(){
     BLEScan *scan=BLEDevice::getScan();
     scan->clearResults();  // the library keeps every advertiser until cleared
     tpmsScanning=scan->start(TPMS_ROUND_S,tpmsRoundDone,false);
+    if(tpmsScanning)tpmsRounds++;
   }
 #endif
 }
@@ -179,8 +181,8 @@ String tpmsJson(){
 #else
   s+=",\"radio\":false";
 #endif
-  portENTER_CRITICAL(&tpmsLock);const uint32_t packets=tpmsPackets;portEXIT_CRITICAL(&tpmsLock);
-  s+=",\"packets\":"+String(packets)+",\"wheels\":[";
+  portENTER_CRITICAL(&tpmsLock);const uint32_t packets=tpmsPackets,adverts=tpmsAdverts+tpmsPackets;portEXIT_CRITICAL(&tpmsLock);
+  s+=",\"packets\":"+String(packets)+",\"adverts\":"+String(adverts)+",\"rounds\":"+String(tpmsRounds)+",\"wheels\":[";
   for(uint8_t w=0;w<tpms::Wheels;w++){
     const P4TpmsWheel &x=v.wheel[w];
     if(w)s+=",";

@@ -205,7 +205,7 @@ function TireSensors() {
         </form>
         <p class="faint small" style={{marginTop: 12}}>A tire is marked Check at 3 psi and Low at 6 psi below the tire across its axle, both corrected to 68 °F. A sensor reading 0 psi is marked Low.</p>
       </Card>
-      <Card title="Heard nearby" icon="search" subtitle={'Newest first. ' + d.packets + ' broadcasts received since the scanner started.'}>
+      <Card title="Heard nearby" icon="search" subtitle={'Newest first. Since the scanner started: ' + d.packets + ' tire sensor broadcasts' + (Number.isFinite(d.adverts) ? ', ' + (d.adverts - d.packets) + ' from other Bluetooth devices.' : '.')}>
         {nearby.length ? (
           <div class="table-wrap"><table class="table">
             <thead><tr><th>Sensor ID</th><th class="r">Pressure</th><th>Heard</th><th class="r">Signal</th><th>Assigned to</th><th>Assign to</th></tr></thead>

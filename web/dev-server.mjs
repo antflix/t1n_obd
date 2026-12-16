@@ -90,7 +90,7 @@ function mockTpms() {
   }
   const nearby = Object.entries(heard).sort((a, b) => a[1][3] - b[1][3])
     .map(([id, h]) => ({id, wheel: Object.keys(mockTireIds).find(w => mockTireIds[w] === id) || null, pressure: true, psi: +h[0].toFixed(1), ageMs: h[3], rssi: -70 - h[3] % 17}));
-  return {started: true, failed: false, radio: true, packets: 412, wheels, nearby};
+  return {started: true, failed: false, radio: true, packets: 412, adverts: 9630, rounds: 31, wheels, nearby};
 }
 function mockStartup() {
   const age = Date.now() - mockStart, done = Math.min(9, Math.floor(age / 1500));
