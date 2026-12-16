@@ -37,6 +37,16 @@ int main() {
     assert(parse(p, n, r));
     assert(!r.pressure && r.psi == 0 && r.status == 1);
   }
+  {  // Steady packets from parked sensors carry status 00 and a real pressure
+    size_t n = hex("0201060303b0fb12ffac00a85a47001500ff030ab2ff020079f0", p);
+    assert(parse(p, n, r) && r.pressure && r.status == 0 && r.addr[0] == 0xF0 && near(r.psi, 41.1f, 0.05f) && near(r.tempC, 14, 0.01f));
+    n = hex("0201060303b0fb12ffac00a95146001500ff030ab2ff02007bfb", p);
+    assert(parse(p, n, r) && r.addr[0] == 0xFB && near(r.psi, 37.0f, 0.05f) && near(r.volts, 2.91f, 0.005f));
+  }
+  {  // Falling pressure while air is let out: status 01, pressure still real
+    const size_t n = hex("0201060303b0fb12ffac00ae524b011500ff040ab2ff020075aa", p);
+    assert(parse(p, n, r) && r.pressure && r.status == 1 && near(r.psi, 37.4f, 0.05f));
+  }
   {  // Payload with an older copy appended first: the last block wins
     const size_t n = hex("0201060303b0fb12ffac00ae004b011500ff040ab2ff020075aa0201060303b0fb12ffac00ae574b021500ff060ab2ff020075aa", p);
     assert(parse(p, n, r) && r.pressure && near(r.psi, 39.7f, 0.05f));

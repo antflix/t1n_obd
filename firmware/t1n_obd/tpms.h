@@ -22,9 +22,9 @@ inline const char *wheelName(uint8_t w) { static const char *const n[Wheels] = {
 
 struct Reading {
   uint8_t addr[6];  // most significant byte first, as the app shows it
-  bool pressure;    // false: the sensor reads no pressure (off the valve or flat)
+  bool pressure;    // false: the sensor reads 0 psi (off the valve or flat)
   float psi, tempC, volts;
-  uint8_t status, event;
+  uint8_t status, event;  // status 00 steady, 01 falling, 02 rising
 };
 
 // Walk the advertisement's AD structures; the last matching block wins (some
@@ -43,8 +43,8 @@ inline bool parse(const uint8_t *p, size_t n, Reading &r) {
       Reading x{};
       for (int k = 0; k < 6; k++) x.addr[k] = v[14 - k];
       x.status = v[3];
-      x.pressure = v[3] == 0x02;
-      x.psi = x.pressure ? v[1] * PsiPerCount : 0.0f;
+      x.pressure = v[1] != 0;
+      x.psi = v[1] * PsiPerCount;
       x.tempC = float(int(v[0]) - TempOffsetC);
       x.volts = v[2] / 100.0f + 2.21f;
       x.event = v[7];
