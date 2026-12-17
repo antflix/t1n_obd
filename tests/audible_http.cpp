@@ -112,12 +112,16 @@ int main(int argc,char **argv){
   action(wrong,400,2);
   action({{"action","preview"},{"volume","100"}},400,2);
   action({{"action","preview"}},202,2,1);assert(queued.command==audible::Command::Preview);
+  assert(queued.tone==audible::Tone::Count);
+  action({{"action","preview"},{"tone","3"}},202,3,1);assert(queued.command==audible::Command::Preview&&queued.tone==audible::Tone::Rising);
+  action({{"action","preview"},{"tone","4"}},400,4);
+  action({{"action","preview"},{"sound","1"}},400,4);
   state.hardware=audible::HardwareStatus::Failed;
-  action({{"action","preview"}},501,3);
-  action({{"action","ack"},{"id","custom4"},{"generation","41"}},202,3,1);
+  action({{"action","preview"}},501,4);
+  action({{"action","ack"},{"id","custom4"},{"generation","41"}},202,4,1);
   assert(queued.command==audible::Command::Acknowledge&&queued.rule==3&&queued.generation==41);
-  action({{"action","ack"},{"id","wrong"},{"generation","41"}},400,4);
-  accept=false;action(form,409,4,1);
+  action({{"action","ack"},{"id","wrong"},{"generation","41"}},400,5);
+  accept=false;action(form,409,5,1);
   assert(web.body.find("queued")==std::string::npos);
   std::puts("Audio HTTP: browser save form, volume boundaries, malformed and stale forms, preview and acknowledgement PASS");
 }

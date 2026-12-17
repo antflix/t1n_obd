@@ -74,6 +74,22 @@ function mockWheels() {
 // Tire sensors: the front right one 7 psi down, the rear left not heard,
 // and one stranger's sensor nearby. Saved IDs are kept for the session.
 let mockTireIds = {FL: '96:79:00', FR: 'FB:7B:00', RL: 'F0:79:00', RR: ''};
+// Sound settings: saves apply like the scanner (revision check, response counter).
+let mockAudio = null;
+const audioState = () => mockAudio || (mockAudio = JSON.parse(fs.readFileSync(path.join(fixtures, 'audio.json'))));
+function mockAudioPost(f) {
+  const a = audioState(); a.response++;
+  const action = f.get('action');
+  if (action === 'preview') a.message = 'Test sound requested.';
+  else if (action === 'ack') { const r = a.rules.find(r => r.id === f.get('id')); if (r) r.acknowledged = true; a.message = 'Acknowledged.'; }
+  else if (Number(f.get('revision')) !== a.revision) return false;
+  else {
+    for (const k of ['enabled', 'customMute', 'volume', 'tone']) a[k] = Number(f.get(k));
+    a.rules.forEach((r, i) => { for (const [k, n] of [['enabled', 'Enabled'], ['sensor', 'Sensor'], ['direction', 'Direction'], ['threshold', 'Threshold'], ['hysteresis', 'Hysteresis'], ['debounce', 'Debounce']]) r[k] = Number(f.get('r' + i + n)); });
+    a.revision++; a.savedRevision = a.revision; a.message = 'Settings saved.';
+  }
+  return true;
+}
 let mockTireAlert = {enabled: true, sound: true, frontMin: 0, rearMin: 0, diff: 6};
 function mockTpms() {
   const s = Date.now() / 1000;
@@ -134,7 +150,7 @@ http.createServer(async (req, res) => {
     let body = ''; req.on('data', c => (body += c)); await new Promise(r => req.on('end', r));
     console.log('POST (not forwarded)', p, body.slice(0, 200));
     if (p === '/api/monitor/faults/ack' && args.simulate) { const id = Number(new URLSearchParams(body).get('id')); simInbox = simInbox.filter(n => n.id !== id); return send(res, 200, '{"ok":true}'); }
-    if (p === '/api/audio') return send(res, 202, JSON.stringify({queued: true}));
+    if (p === '/api/audio') return scanner ? send(res, 202, JSON.stringify({queued: true})) : mockAudioPost(new URLSearchParams(body)) ? send(res, 202, JSON.stringify({queued: true})) : send(res, 409, '{"error":"Settings changed; refresh"}');
     if (p === '/api/tpms/alert' && !scanner) {
       const f = new URLSearchParams(body);
       mockTireAlert = {enabled: f.get('enabled') === '1', sound: f.get('sound') === '1', frontMin: Number(f.get('frontMin')), rearMin: Number(f.get('rearMin')), diff: Number(f.get('diff'))};
@@ -175,6 +191,7 @@ http.createServer(async (req, res) => {
   if (p === '/api/wheels') return send(res, 200, JSON.stringify(mockWheels()));
   if (p === '/api/startup-check') return send(res, 200, JSON.stringify(mockStartup()));
   if (p === '/api/tpms') return send(res, 200, JSON.stringify(mockTpms()));
+  if (p === '/api/audio' && !scanner) return send(res, 200, JSON.stringify(audioState()));
   if (FIXTURE[p]) return send(res, 200, fs.readFileSync(path.join(fixtures, FIXTURE[p])));
   if (isApi) return send(res, 404, '{"error":"No fixture"}');
   let file = path.join(dist, p === '/' ? 'index.html' : p);

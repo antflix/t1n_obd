@@ -134,21 +134,22 @@ static void audibleTick(){
    bool ok=request.rule<audible::CustomCount&&audibleCustom.states[request.rule].acknowledge(request.generation);
    snprintf(audibleMessage,sizeof(audibleMessage),"%s",ok?"Acknowledged. Alert stays visible until the reading recovers.":"Alert changed; refresh before acknowledging.");
   }else if(request.command==audible::Command::Preview){
-   bool ok=audibleScheduler.preview(audibleEpisodes,audibleSettings,now,available);
-   snprintf(audibleMessage,sizeof(audibleMessage),"%s",ok?"Test sound requested.":"Test Sound unavailable: speaker disabled or an alert has priority.");
+   bool ok=audibleScheduler.preview(audibleEpisodes,audibleSettings,now,available,request.tone);
+   const char *why=!available?"the speaker is not ready":!audibleSettings.volume?"the volume is 0":"an alert is sounding";
+   if(ok)snprintf(audibleMessage,sizeof(audibleMessage),"Test sound requested.");
+   else snprintf(audibleMessage,sizeof(audibleMessage),"Test Sound unavailable: %s.",why);
   }else{
    auto next=request.settings;
    uint8_t bytes[audible::SettingsBytes];
    if(request.revision!=audibleRevision)snprintf(audibleMessage,sizeof(audibleMessage),"Settings changed; reopen the controls.");
    else if(!audible::encode(next,bytes,sizeof(bytes))||!audible::decode(bytes,sizeof(bytes),next))snprintf(audibleMessage,sizeof(audibleMessage),"Invalid setting. Check the displayed range, hysteresis and debounce.");
-   else if(!audibleCustom.canApply(audibleSettings,next))snprintf(audibleMessage,sizeof(audibleMessage),"An active custom rule cannot be edited or disabled until its reading recovers.");
-   else if(!available&&next.enabled)snprintf(audibleMessage,sizeof(audibleMessage),"Speaker is not ready. Check the audio hardware status.");
+   else if(!available&&next.enabled&&!audibleSettings.enabled)snprintf(audibleMessage,sizeof(audibleMessage),"Speaker is not ready. Check the audio hardware status.");
    else if(!audibleSaveQueue)snprintf(audibleMessage,sizeof(audibleMessage),"Settings storage worker unavailable; settings were not changed.");
    else{
     audibleCustom.changed(audibleSettings,next);audibleSettings=next;audibleScheduler.stop();++audibleRevision;
     AudibleSave save{};memcpy(save.bytes,bytes,sizeof(bytes));save.revision=audibleRevision;
     xQueueOverwrite(audibleSaveQueue,&save);
-    snprintf(audibleMessage,sizeof(audibleMessage),"Settings applied. Saving in background.");
+    snprintf(audibleMessage,sizeof(audibleMessage),"Settings saved.");
    }
   }
  }

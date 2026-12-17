@@ -522,9 +522,11 @@ static void p4Capture(const P4Snapshot &s,uint32_t now) {
   p4HistoryCount++; p4LastSample=now; p4HistoryRevision++;
 }
 // Peaks, last-known values, trip totals and the movement lock from live readings.
-// Trip, fuel totals and calibration survive restarts (NVS "p4trip"). Saved at
-// most every 5 minutes while changing, and when the engine stops, the trip is
-// reset or a fill-up is entered, to keep flash writes low.
+// Trip, fuel totals and calibration survive restarts (NVS "p4trip"). The
+// scanner loses power with the key, so saving only at engine stop lost the end
+// of most drives. Saved once a minute while changing, and whenever the van comes
+// to a stop, the engine stops, the vehicle link drops, the trip is reset or a
+// fill-up is entered. About 200 bytes a minute is well within NVS wear levelling.
 struct P4TripBlob {
   uint32_t magic,size; double meters; uint32_t movingMs,elapsedMs;
   float high[P4Trip::Metrics],low[P4Trip::Metrics]; uint8_t seen[P4Trip::Metrics];
@@ -559,7 +561,7 @@ static void p4TripLoad(uint32_t now) {
   p4FuelCal=p4Tank.factor;p4TripSavedAt=now?now:1;
 }
 static void p4TripPersistTick(uint32_t now) {
-  if(p4TripDirty&&uint32_t(now-p4TripSavedAt)>=300000u)p4TripSave(now);
+  if(p4TripDirty&&uint32_t(now-p4TripSavedAt)>=60000u)p4TripSave(now);
 }
 static void p4Observe(const P4Snapshot &s,uint32_t now) {
   for(int i=0;i<P4_METRICS;i++) {
@@ -573,10 +575,16 @@ static void p4Observe(const P4Snapshot &s,uint32_t now) {
   }
   const P4Metric &speed=s.metric[17],&rpm=s.metric[16];
   const bool speedLive=s.connected&&p4Current(speed,now)&&isfinite(speed.value);
+  static bool rolling=false,linked=false;
   if(speedLive){
     p4Trip.speed(speed.value,speed.updated);
     if(speed.value>4.8f){p4MovingUntil=now+10000;if(!p4MovingUntil)p4MovingUntil=1;}
+    if(speed.value>1.0f){p4TripDirty=true;rolling=true;}
+    // Stopped (parking, or at a light): save what this stretch added.
+    else if(rolling){rolling=false;if(p4TripDirty&&uint32_t(now-p4TripSavedAt)>=10000u)p4TripSave(now);}
   } else p4Trip.gap();
+  if(linked&&!s.connected&&p4TripDirty)p4TripSave(now);  // link lost: the key may be off
+  linked=s.connected;
   const bool wasRunning=p4Running;
   p4Running=s.connected&&p4Current(rpm,now)&&health::engineRunning(rpm.valid,rpm.value);
   if(wasRunning&&!p4Running&&p4TripDirty)p4TripSave(now);  // engine stopped: keep the trip
@@ -1029,10 +1037,8 @@ static void p4SoundQuick(bool mute,int volumeStep) {
 }
 static void p4ToggleMute(lv_event_t *) { p4SoundQuick(true,0); }
 static void p4VolumeStep(lv_event_t *event) { p4SoundQuick(false,(int)(intptr_t)lv_event_get_user_data(event)); }
-static void p4SoundRulesClicked(lv_event_t *event) {
-  if(p4Driving()){p4ShowToast("Stop the vehicle to edit alert rules");return;}
-  p4SoundOpen(event);
-}
+// Sound settings stay usable while moving; the screen locks rule editing itself.
+static void p4SoundRulesClicked(lv_event_t *event) { p4SoundOpen(event); }
 static void p4LayoutResetClicked(lv_event_t *) {
   const uint32_t now=millis();
   if(p4Driving())return;
@@ -1058,7 +1064,7 @@ static void p4BuildMore(lv_obj_t *page) {
   p4Text(left,"Mute custom sounds from the speaker button above.",20,384,&lv_font_montserrat_14,&p4StyleMuted);
   lv_obj_t *right=p4Card(page,496,0,496,448);
   p4Text(right,"TOOLS",20,16,&lv_font_montserrat_20,&p4StyleMuted);
-  p4SoundRules=p4Button(right,LV_SYMBOL_BELL "  Alert rules and sound",20,50,456,48,p4SoundRulesClicked);
+  p4SoundRules=p4Button(right,LV_SYMBOL_BELL "  Alerts and sound",20,50,456,48,p4SoundRulesClicked);
   p4CsvButton=p4Button(right,LV_SYMBOL_DOWNLOAD "  Export session CSV",20,103,456,48,p4CsvOpen);
   p4SavedOpen=p4Button(right,LV_SYMBOL_SD_CARD "  Saved history",20,156,456,48,p4MakeSavedPage);
   p4DriveLogsButton=p4Button(right,LV_SYMBOL_SD_CARD "  Drive logs",20,209,456,48,p4DriveLogsOpen);
@@ -1078,7 +1084,7 @@ static void p4MoreRefresh(const audible::View &sound,uint32_t now) {
   snprintf(text,sizeof(text),"%u%%",unsigned(sound.settings.volume)); p4SetText(p4VolumeValue,text);
   const bool locked=p4Driving();
   p4Show(p4ToolLock,locked); p4Tint(p4ToolLock,p4Pal().warn);
-  p4Enable(p4SoundRules,!locked); p4Enable(p4LayoutReset,!locked); p4Enable(p4WifiButton,!locked); p4Enable(p4DriveLogsButton,!locked);
+  p4Enable(p4LayoutReset,!locked); p4Enable(p4WifiButton,!locked); p4Enable(p4DriveLogsButton,!locked);
   const bool armed=!locked&&p4LayoutArmedUntil&&int32_t(p4LayoutArmedUntil-now)>0;
   if(!armed)p4LayoutArmedUntil=0;
   p4SetText(lv_obj_get_child(p4LayoutReset,0),armed?"Tap again to reset layout":LV_SYMBOL_REFRESH "  Reset Drive layout");

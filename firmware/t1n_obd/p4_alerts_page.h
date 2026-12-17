@@ -80,7 +80,7 @@ static void p4AlertRefreshWidgets() {
   const uint32_t border=r.active?0xa9494b:i==p4AlertSelected?0x48a6bf:0x293e55;
   const char *status=r.active
     ?(r.acknowledged?"CRITICAL / ACKNOWLEDGED":LV_SYMBOL_BELL "  CRITICAL")
-    :fresh?LV_SYMBOL_OK "  MONITORING":"NO FRESH DATA";
+    :fresh?LV_SYMBOL_OK "  NORMAL":"NO FRESH DATA";
   if(w.statusColor!=color){lv_obj_set_style_text_color(w.status,lv_color_hex(color),0);w.statusColor=color;}
   if(w.border!=border){lv_obj_set_style_border_color(w.row,lv_color_hex(border),0);w.border=border;}
   p4SetText(w.status,status);

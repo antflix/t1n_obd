@@ -9,11 +9,13 @@
 namespace audible {
 // Episodes: 3 critical, 4 custom rules, then the low-tire alert (custom priority).
 constexpr uint8_t CustomCount=4, CriticalCount=3, TireEpisode=7, EpisodeCount=8;
-constexpr uint32_t FreshMs=24000, AlertMs=15000;
+// AlertMs: critical siren and the longest any voice may play. A custom alert
+// rings for CustomMs; a preview plays one pattern, PreviewMs.
+constexpr uint32_t FreshMs=24000, AlertMs=15000, CustomMs=6000, PreviewMs=2600;
 constexpr uint8_t MaxVolume=100;
 enum class Sensor:uint8_t {Coolant,Oil,Battery,Rail,Map,LowFuel,Intake,Rpm,Speed,Count};
 enum class Direction:uint8_t {Above,Below};
-enum class Tone:uint8_t {Chime,Double,Low,Count,Critical=255};
+enum class Tone:uint8_t {Chime,Double,Low,Rising,Count,Critical=255};
 struct SensorInfo {const char *label,*unit;double min,max,hysteresis,scale,offset;};
 // Configuration bounds in displayed units; these do not replace safety limits.
 static const SensorInfo Sensors[]={
@@ -24,7 +26,7 @@ static const SensorInfo Sensors[]={
  {"Vehicle speed","mph",0,155.343,2,0.621371,0}
 };
 static const char *const CustomIds[]={"custom1","custom2","custom3","custom4"};
-static const char *const ToneNames[]={"Chime","Double beep","Low pulse"};
+static const char *const ToneNames[]={"Chime","Double beep","Soft pulse","Rising notes"};
 struct CustomRule {
  bool enabled=false;Sensor sensor=Sensor::Coolant;Direction direction=Direction::Above;
  double threshold=230,hysteresis=5.4;uint32_t debounceMs=2000;
@@ -54,7 +56,8 @@ inline bool parseNumber(const char *text,double &out){
  for(size_t i=0;text[i];i++){char c=text[i];if(c>='0'&&c<='9'){digit=true;continue;}if(c=='-'&&i==0)continue;if(c=='.'&&!dot){dot=true;continue;}return false;}
  if(!digit)return false;
  errno=0;char *end=nullptr;double n=strtod(text,&end);
- if(errno||!end||*end||!isfinite(n))return false;out=n;return true;
+ if(errno||!end||*end||!isfinite(n))return false;
+ out=n;return true;
 }
 struct Sample {double value=0;uint32_t at=0;bool valid=false;};
 inline bool fresh(const Sample &s,uint32_t now){return s.valid&&isfinite(s.value)&&(uint32_t)(now-s.at)<=FreshMs;}
@@ -104,7 +107,8 @@ inline bool decode(const uint8_t*in,size_t n,Settings &out){
  Settings s;s.enabled=in[5];s.customMute=in[6];s.volume=in[7];s.tone=(Tone)in[8];
  for(uint8_t i=0;i<CustomCount;i++){const uint8_t*p=in+12+i*20;auto&r=s.rules[i];if(p[0]>1)return false;r.enabled=p[0];r.sensor=(Sensor)p[1];r.direction=(Direction)p[2];
   r.threshold=(int32_t)get32(p+4)/1000.0;r.hysteresis=get32(p+8)/1000.0;r.debounceMs=get32(p+12);}
- if(!validSettings(s))return false;out=s;return true;
+ if(!validSettings(s))return false;
+ out=s;return true;
 }
 struct Episode {const char*id=nullptr;uint32_t generation=0;bool active=false,acknowledged=false,fresh=false;};
 enum class Priority:uint8_t {None,Preview,Custom,Critical};
@@ -135,13 +139,15 @@ struct Scheduler {
    stop();for(uint8_t i=0;i<CriticalCount;i++)if(e[i].active)consume(i,e[i]);
    start(Priority::Critical,Tone::Critical,s.volume,AlertMs,now,candidate);
   }else if(voice.priority==Priority::None||voice.priority==Priority::Preview){
-   stop();consume(candidate,e[candidate]);start(Priority::Custom,s.tone,s.volume,AlertMs,now,candidate);
+   stop();consume(candidate,e[candidate]);start(Priority::Custom,s.tone,s.volume,CustomMs,now,candidate);
   }
  }
- bool preview(const Episode*e,const Settings&s,uint32_t now,bool available){
-  if(!available||!s.volume||voice.priority!=Priority::None)return false;
+ // One pattern of a tone (the saved one unless given) at the saved volume.
+ // A new preview replaces one still playing.
+ bool preview(const Episode*e,const Settings&s,uint32_t now,bool available,Tone tone=Tone::Count){
+  if(!available||!s.volume||(voice.priority!=Priority::None&&voice.priority!=Priority::Preview))return false;
   for(uint8_t i=0;i<CriticalCount;i++)if(e[i].active&&!e[i].acknowledged)return false;
-  start(Priority::Preview,s.tone,s.volume,AlertMs,now,-1);return true;
+  stop();start(Priority::Preview,tone<Tone::Count?tone:s.tone,s.volume,PreviewMs,now,-1);return true;
  }
 };
 }

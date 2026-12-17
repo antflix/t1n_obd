@@ -23,7 +23,7 @@ function sameSettings(view,draft){
 export function validateAudioStatus(v){
   if(!v||v.schemaVersion!==1||typeof v.ready!=='boolean'||typeof v.hardware!=='string'||typeof v.message!=='string'||
     !uint(v.revision)||!v.revision||!uint(v.response)||!uint(v.savedRevision)||typeof v.saving!=='boolean'||typeof v.saveFailed!=='boolean'||
-    !bit(v.enabled)||!bit(v.customMute)||!uint(v.volume,100)||!uint(v.tone,2)||
+    !bit(v.enabled)||!bit(v.customMute)||!uint(v.volume,100)||!uint(v.tone,3)||
     !Array.isArray(v.sensors)||v.sensors.length!==9||!Array.isArray(v.rules)||v.rules.length!==4)throw Error('Invalid audio status; controls are unavailable.');
   for(const s of v.sensors)if(typeof s.label!=='string'||typeof s.unit!=='string'||!Number.isFinite(s.min)||!Number.isFinite(s.max)||s.min>=s.max)throw Error('Invalid audio sensor definition.');
   v.rules.forEach((r,i)=>{
@@ -66,7 +66,7 @@ export class AudioOperation {
         if(processed&&r.acknowledged)return this.finish('acknowledged','Acknowledged on the scanner. The warning remains visible until fresh readings confirm recovery.');
         if(processed&&v.message.startsWith('Alert changed;'))return this.finish('failed',v.message);
       }else if(processed){
-        if(v.message==='Test sound requested.')return this.finish('reported','Firmware reports: test sound requested at the saved volume, for up to 15 seconds.');
+        if(v.message==='Test sound requested.')return this.finish('reported','Firmware reports: test sound requested at the saved volume.');
         if(v.message.startsWith('Test Sound unavailable:'))return this.finish('failed',v.message);
       }
     }
@@ -122,7 +122,7 @@ export function startAudibleAlerts(){
     options.forEach(([value,text])=>{const o=el('option',text,control);o.value=value;});
     control.onchange=()=>edit(key,Number(control.value));refs[key]=control;return control;
   }
-  select(grid,'tone','Custom tone',[[0,'Chime'],[1,'Double beep'],[2,'Low pulse']]);
+  select(grid,'tone','Custom tone',[[0,'Chime'],[1,'Double beep'],[2,'Soft pulse'],[3,'Rising notes']]);
   el('p','Critical alerts use a fixed siren. Custom mute does not mute critical sound. Visual warnings remain active.',settings).className='audio-note';
   const editors=[],rows=[];
   for(let i=0;i<4;i++){

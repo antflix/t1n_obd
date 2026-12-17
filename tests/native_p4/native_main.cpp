@@ -321,88 +321,127 @@ assert(p4AlertQueueAck(alert.id,13)&&!p4AlertQueueAck(alert.id,14));
 assert(p4AlertAckRequest.generation==13&&p4AlertsShared.rows[0].active);
 p4AlertAckRequest={};
 assert(!hidden(p4SoundButton));
-fixtureView.hardware=audible::HardwareStatus::Ready;fixtureView.settings.volume=40;fixtureView.settings.rules[0].debounceMs=3751;
+fixtureView=audible::View{};fixtureView.hardware=audible::HardwareStatus::Ready;fixtureView.settings.enabled=true;
+fixtureView.settings.volume=40;fixtureView.settings.rules[0].debounceMs=3751;fixtureView.revision=3;
 const int operatorCount=queued;
-lv_event_send(p4SoundButton,LV_EVENT_CLICKED,nullptr);assert(p4SoundOverlay&&p4SoundModal);
+p4AudibleRefresh();
+assert(strstr(text(p4SoundButtonText),"0 of 4 custom alerts on")&&strstr(text(p4SoundButtonText),"sound on"));
+const auto soundBase=fixtureRequests;
+lv_event_send(p4SoundButton,LV_EVENT_CLICKED,nullptr);assert(p4SoundOverlay&&!p4RuleEditor);
 lv_obj_update_layout(lv_scr_act());assert(lv_obj_get_width(p4SoundOverlay)==1024&&lv_obj_get_height(p4SoundOverlay)==600);
 assert(lv_obj_has_flag(p4SoundOverlay,LV_OBJ_FLAG_CLICKABLE));
-assert(!lv_obj_has_state(p4SoundPreview,LV_STATE_DISABLED));
-assert(lv_slider_get_max_value(p4SoundVolume)==100&&lv_slider_get_value(p4SoundVolume)==40);
-lv_slider_set_value(p4SoundVolume,100,LV_ANIM_OFF);p4SoundVolumeChanged(nullptr);
-lv_event_send(p4SoundPreview,LV_EVENT_CLICKED,nullptr);
-assert(fixtureRequests==1&&fixtureRequest.command==audible::Command::Preview);
-p4SoundSave(nullptr);assert(fixtureRequests==2&&fixtureRequest.command==audible::Command::Save&&fixtureRequest.settings.volume==100);
-assert(fixtureRequest.settings.rules[0].debounceMs==3751);
-lv_event_send(lv_obj_get_child(p4SoundModal,3),LV_EVENT_CLICKED,nullptr);
-assert(!hidden(p4SoundContent[1]));
-char selectedDelay[48];lv_dropdown_get_selected_str(p4SoundDebounce,selectedDelay,sizeof(selectedDelay));
-assert(strcmp(selectedDelay,"3.751 seconds (saved)")==0);
-render("/tmp/p4-test-custom-delay.ppm");
-lv_dropdown_open(p4SoundDebounce);
-render("/tmp/p4-test-custom-delay-open.ppm");
-lv_dropdown_close(p4SoundDebounce);
-lv_dropdown_set_selected(p4SoundDirection,1);
-lv_obj_add_state(p4SoundRuleEnabled,LV_STATE_CHECKED);
-lv_dropdown_set_selected(p4SoundDebounce,1);
-lv_dropdown_set_selected(p4SoundSensor,(uint16_t)audible::Sensor::Battery);
-lv_event_send(p4SoundSensor,LV_EVENT_VALUE_CHANGED,nullptr);
-assert(lv_dropdown_get_selected(p4SoundDirection)==1);
-assert(lv_obj_has_state(p4SoundRuleEnabled,LV_STATE_CHECKED));
-assert(lv_dropdown_get_selected(p4SoundDebounce)==1);
-assert(p4SoundThresholdValue==16&&!strcmp(text(p4SoundThreshold),"16 V")&&!strcmp(text(p4SoundHysteresis),"0.3 V"));
-p4SoundSave(nullptr);
-assert(fixtureRequests==3&&fixtureRequest.settings.rules[0].debounceMs==5000&&fixtureRequest.settings.rules[0].sensor==audible::Sensor::Battery);
-assert(strstr(text(p4SoundMessage),"Applying"));
-p4AudibleRefresh();
-assert(strstr(text(p4SoundMessage),"Applying"));
-++fixtureView.response;snprintf(fixtureView.message,sizeof(fixtureView.message),"Request handled.");
-p4AudibleRefresh();
-assert(strcmp(text(p4SoundMessage),"Request handled.")==0);
+assert(!strcmp(text(lv_obj_get_child(p4SoundEnabled,0)),"ON")&&!strcmp(text(lv_obj_get_child(p4SoundCustom,0)),"ON"));
+assert(!strcmp(text(p4SoundVolumeValue),"40%")&&lv_obj_has_state(p4SoundTone[0],LV_STATE_CHECKED));
+assert(!strcmp(text(p4SoundRowTitle[0]),"Coolant above 230 °F")&&strstr(text(p4SoundRowState[0]),"Off"));
+assert(!strcmp(text(lv_obj_get_child(p4SoundRowOn[0],0)),"OFF")&&fixtureRequests==soundBase);
+render("/tmp/p4-test-sound.ppm");
 {
-  // Steppers: tap steps once, holding repeats, range is clamped, and the
-  // direction constraint is still enforced on Save.
-  lv_obj_t *thresholdPlus=lv_obj_get_child(p4SoundContent[1],lv_obj_get_index(p4SoundThreshold)-1);
-  lv_obj_t *thresholdMinus=lv_obj_get_child(p4SoundContent[1],lv_obj_get_index(p4SoundThreshold)-2);
-  lv_event_send(thresholdPlus,LV_EVENT_SHORT_CLICKED,nullptr);assert(!strcmp(text(p4SoundThreshold),"16.1 V"));
-  lv_event_send(thresholdMinus,LV_EVENT_SHORT_CLICKED,nullptr);assert(p4SoundThresholdValue==16);
-  p4SoundThresholdValue=31.9;
+  // Volume applies at once; a second tap waits for the first answer, then goes with the new revision.
+  lv_obj_t *volumePlus=lv_obj_get_child(lv_obj_get_parent(p4SoundVolumeValue),lv_obj_get_index(p4SoundVolumeValue)-1);
+  lv_event_send(volumePlus,LV_EVENT_CLICKED,nullptr);
+  assert(fixtureRequests==soundBase+1&&fixtureRequest.command==audible::Command::Save&&fixtureRequest.settings.volume==50&&fixtureRequest.revision==3);
+  assert(fixtureRequest.settings.rules[0].debounceMs==3751);
+  lv_event_send(volumePlus,LV_EVENT_CLICKED,nullptr);
+  assert(fixtureRequests==soundBase+1&&!strcmp(text(p4SoundVolumeValue),"60%")&&!strcmp(text(p4SoundMessage),"Saving..."));
+  ++fixtureView.response;fixtureView.revision=4;fixtureView.settings.volume=50;p4AudibleRefresh();
+  assert(fixtureRequests==soundBase+2&&fixtureRequest.settings.volume==60&&fixtureRequest.revision==4);
+  ++fixtureView.response;fixtureView.revision=5;fixtureView.settings.volume=60;p4AudibleRefresh();
+  assert(!strcmp(text(p4SoundMessage),"Saved.")&&!strcmp(text(p4SoundVolumeValue),"60%"));
+}
+{
+  // A custom alert turns on from the list and shows what it watches.
+  lv_event_send(p4SoundRowOn[0],LV_EVENT_CLICKED,nullptr);
+  assert(fixtureRequests==soundBase+3&&fixtureRequest.settings.rules[0].enabled&&fixtureRequest.settings.volume==60);
+  ++fixtureView.response;fixtureView.revision=6;fixtureView.settings=fixtureRequest.settings;
+  fixtureView.custom[0].fresh=true;fixtureView.custom[0].sampleMs=1;fixtureView.custom[0].value=201;p4AudibleRefresh();
+  assert(strstr(text(p4SoundRowState[0]),"Watching")&&strstr(text(p4SoundRowState[0]),"201 °F"));
+  assert(!strcmp(text(lv_obj_get_child(p4SoundRowOn[0],0)),"ON"));
+  p4AudibleRefresh();assert(strstr(text(p4SoundButtonText),"1 of 4 custom alerts on"));
+}
+{
+  // A tone tap chooses it, then plays that tone.
+  lv_event_send(p4SoundTone[3],LV_EVENT_CLICKED,nullptr);
+  assert(fixtureRequests==soundBase+4&&fixtureRequest.command==audible::Command::Save&&fixtureRequest.settings.tone==audible::Tone::Rising);
+  ++fixtureView.response;fixtureView.revision=7;fixtureView.settings=fixtureRequest.settings;p4AudibleRefresh();
+  assert(fixtureRequests==soundBase+5&&fixtureRequest.command==audible::Command::Preview&&fixtureRequest.tone==audible::Tone::Rising);
+  ++fixtureView.response;p4AudibleRefresh();assert(lv_obj_has_state(p4SoundTone[3],LV_STATE_CHECKED));
+}
+{
+  // A refused save says why and shows what the scanner kept.
+  lv_event_send(p4SoundCustom,LV_EVENT_CLICKED,nullptr);
+  assert(fixtureRequests==soundBase+6&&fixtureRequest.settings.customMute);
+  ++fixtureView.response;snprintf(fixtureView.message,sizeof(fixtureView.message),"Settings changed; reopen the controls.");p4AudibleRefresh();
+  assert(strstr(text(p4SoundMessage),"Settings changed")&&!strcmp(text(lv_obj_get_child(p4SoundCustom,0)),"ON"));
+}
+{
+  // Rule editor: pick a measurement, steppers, range check, Save sends the rule.
+  lv_event_send(p4SoundRowEdit[1],LV_EVENT_CLICKED,nullptr);assert(p4RuleEditor);
+  assert(!strcmp(text(lv_obj_get_child(p4RuleOn,0)),"Alert: ON"));
+  lv_event_send(p4RuleSensor[(int)audible::Sensor::Battery],LV_EVENT_CLICKED,nullptr);
+  assert(!strcmp(text(p4RuleThreshold),"12 V")&&!strcmp(text(p4RuleMargin),"0.3 V")&&lv_obj_has_state(p4RuleDir[1],LV_STATE_CHECKED));
+  assert(strstr(text(p4RuleSummary),"Battery goes below 12 V for 2 seconds"));
+  lv_event_send(p4RuleDelay[2],LV_EVENT_CLICKED,nullptr);assert(strstr(text(p4RuleSummary),"for 10 seconds"));
+  lv_obj_t *thresholdPlus=lv_obj_get_child(p4RuleEditor,lv_obj_get_index(p4RuleThreshold)-1);
+  lv_obj_t *thresholdMinus=lv_obj_get_child(p4RuleEditor,lv_obj_get_index(p4RuleThreshold)-2);
+  lv_event_send(thresholdPlus,LV_EVENT_SHORT_CLICKED,nullptr);assert(!strcmp(text(p4RuleThreshold),"12.1 V"));
+  lv_event_send(thresholdMinus,LV_EVENT_SHORT_CLICKED,nullptr);assert(p4RuleDraft.threshold==12);
+  p4RuleDraft.threshold=31.9;
   for(int i=0;i<5;i++)lv_event_send(thresholdPlus,LV_EVENT_LONG_PRESSED_REPEAT,nullptr);
-  assert(p4SoundThresholdValue==32&&!strcmp(text(p4SoundThreshold),"32 V"));
-  lv_event_send(lv_obj_get_child(p4SoundModal,2),LV_EVENT_CLICKED,nullptr);
-  p4SoundSave(nullptr);
-  assert(fixtureRequests==3&&!hidden(p4SoundContent[1]));
-  p4AudibleRefresh();p4AudibleRefresh();
-  assert(strstr(text(p4SoundMessage),"Invalid rule"));
+  assert(p4RuleDraft.threshold==32&&lv_obj_has_state(p4RuleSave,LV_STATE_DISABLED)&&strstr(text(p4RuleRange),"clear point"));
   render("/tmp/p4-test-sound-validation.ppm");
   for(int i=0;i<3;i++)lv_event_send(thresholdMinus,LV_EVENT_SHORT_CLICKED,nullptr);
-  assert(!strcmp(text(p4SoundThreshold),"31.7 V"));
-  p4SoundSave(nullptr);
-  assert(fixtureRequests==4&&fixtureRequest.settings.rules[0].threshold==31.7);
-  lv_obj_t *marginMinus=lv_obj_get_child(p4SoundContent[1],lv_obj_get_index(p4SoundHysteresis)-2);
+  assert(!strcmp(text(p4RuleThreshold),"31.7 V")&&!lv_obj_has_state(p4RuleSave,LV_STATE_DISABLED));
+  lv_obj_t *marginMinus=lv_obj_get_child(p4RuleEditor,lv_obj_get_index(p4RuleMargin)-2);
   for(int i=0;i<10;i++)lv_event_send(marginMinus,LV_EVENT_SHORT_CLICKED,nullptr);
-  assert(p4SoundHysteresisValue==0.1);
+  assert(p4RuleDraft.hysteresis==0.1);
+  render("/tmp/p4-test-sound-rule.ppm");
+  lv_event_send(p4RuleSave,LV_EVENT_CLICKED,nullptr);assert(!p4RuleEditor);
+  const auto &r=fixtureRequest.settings.rules[1];
+  assert(fixtureRequests==soundBase+7&&r.enabled&&r.sensor==audible::Sensor::Battery&&r.direction==audible::Direction::Below);
+  assert(r.threshold==31.7&&r.hysteresis==0.1&&r.debounceMs==10000&&fixtureRequest.settings.rules[0].enabled);
+  ++fixtureView.response;fixtureView.revision=8;fixtureView.settings=fixtureRequest.settings;p4AudibleRefresh();
+  assert(!strcmp(text(p4SoundRowTitle[1]),"Battery below 31.7 V"));
+  // Cancel sends nothing.
+  lv_event_send(p4SoundRowEdit[2],LV_EVENT_CLICKED,nullptr);assert(p4RuleEditor);
+  lv_event_send(p4RuleSensor[(int)audible::Sensor::Oil],LV_EVENT_CLICKED,nullptr);
+  p4RuleClose(nullptr);assert(!p4RuleEditor&&fixtureRequests==soundBase+7);
 }
-render("/tmp/p4-test-sound.ppm");
-fixtureView.hardware=audible::HardwareStatus::Failed;p4AudibleRefresh();
-assert(lv_obj_has_state(p4SoundPreview,LV_STATE_DISABLED));
-assert(strstr(text(p4SoundHardware),"Visual alerts still work"));
-fixtureView.hardware=audible::HardwareStatus::Ready;p4AudibleRefresh();assert(!lv_obj_has_state(p4SoundPreview,LV_STATE_DISABLED));
 {
-  // While moving, rules and Save are locked; active alerts stay reachable.
+  // A sounding alert offers Silence for its own episode.
+  fixtureView.custom[1].active=true;fixtureView.custom[1].generation=9;p4AudibleRefresh();
+  assert(!hidden(p4SoundRowAck[1])&&hidden(p4SoundRowEdit[1])&&strstr(text(p4SoundRowState[1]),"ALERT"));
+  render("/tmp/p4-test-sound-active.ppm");
+  lv_event_send(p4SoundRowAck[1],LV_EVENT_CLICKED,nullptr);
+  assert(fixtureRequests==soundBase+8&&fixtureRequest.command==audible::Command::Acknowledge&&fixtureRequest.rule==1&&fixtureRequest.generation==9);
+  fixtureView.custom[1]={};++fixtureView.response;p4AudibleRefresh();
+}
+{
+  // While moving, rule editing says why; sound and on/off still work.
   p4Snapshot.connected=true;p4Snapshot.generation=80;p4Snapshot.admittedAt=now;live(17,60);p4UpdateUi();
-  p4AudibleRefresh();
-  assert(lv_obj_has_state(p4SoundRulesTab,LV_STATE_DISABLED)&&lv_obj_has_state(p4SoundSaveButton,LV_STATE_DISABLED));
-  assert(hidden(p4SoundContent[1])&&!hidden(p4SoundContent[2]));
-  const auto before=fixtureRequests;p4SoundSave(nullptr);assert(fixtureRequests==before);
-  p4Snapshot={};now+=11000;p4UpdateUi();p4AudibleRefresh();
-  assert(!lv_obj_has_state(p4SoundSaveButton,LV_STATE_DISABLED));
+  p4AudibleRefresh();assert(!hidden(p4SoundLock));
+  lv_event_send(p4SoundRowEdit[0],LV_EVENT_CLICKED,nullptr);
+  assert(!p4RuleEditor&&strstr(text(lv_obj_get_child(p4Toast,0)),"Stop the vehicle"));
+  const auto before=fixtureRequests;
+  lv_event_send(p4SoundRowOn[1],LV_EVENT_CLICKED,nullptr);assert(fixtureRequests==before+1&&!fixtureRequest.settings.rules[1].enabled);
+  ++fixtureView.response;fixtureView.revision=9;fixtureView.settings=fixtureRequest.settings;
+  p4Snapshot={};now+=11000;p4UpdateUi();p4AudibleRefresh();assert(hidden(p4SoundLock));
+}
+{
+  // Speaker failure: says so; rules can still change, sounds cannot be turned on.
+  fixtureView.hardware=audible::HardwareStatus::Failed;fixtureView.settings.enabled=false;now+=10000;p4AudibleRefresh();
+  assert(strstr(text(p4SoundMessage),"Speaker unavailable"));
+  const auto before=fixtureRequests;
+  lv_event_send(p4SoundEnabled,LV_EVENT_CLICKED,nullptr);
+  assert(fixtureRequests==before&&strstr(text(p4SoundMessage),"speaker is not ready"));
+  fixtureView.hardware=audible::HardwareStatus::Ready;fixtureView.settings.enabled=true;now+=10000;p4AudibleRefresh();
 }
 assert(p4AlertsShared.rows[0].active&&queued==operatorCount);
-p4SoundClose(nullptr);assert(!p4SoundOverlay&&!p4SoundModal);
+p4SoundClose(nullptr);assert(!p4SoundOverlay&&!p4RuleEditor);
 lv_mem_monitor_t sm;lv_mem_monitor(&sm);const size_t soundFree=sm.free_size;
-for(int i=0;i<30;++i){p4SoundOpen(nullptr);p4SoundClose(nullptr);}
+for(int i=0;i<30;++i){p4SoundOpen(nullptr);lv_event_send(p4SoundRowEdit[0],LV_EVENT_CLICKED,nullptr);p4SoundClose(nullptr);}
 lv_mem_monitor(&sm);assert(sm.free_size+1000>=soundFree);
-puts("LVGL native: sound entry, full-scale controls, stepper rule editing, driving lock, shared delay round-trip, simulated failure recovery, and critical visual alert unchanged PASS");
+fixtureView=audible::View{};
+puts("LVGL native: alerts and sound screen, immediate apply, rule on/off, tone preview, rule editor, Silence, driving lock and speaker failure PASS");
 p4AlertsShared={};p4UpdateUi();
 
 {
@@ -647,6 +686,16 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   p4Tank.clear();p4FuelCal=1;
   p4Snapshot={};now+=11000;p4UpdateUi();
   puts("LVGL Fill-up: full tank, too-soon, calibration, two-tap clear and moving lock PASS");
+  {
+    // The trip is saved when the van stops and when the link drops, not only at engine stop.
+    p4Snapshot={};p4Snapshot.connected=true;p4Snapshot.generation=96;p4Snapshot.admittedAt=now;live(17,50);p4UpdateUi();
+    now+=20000;live(17,50);p4UpdateUi();assert(p4TripDirty);
+    const uint32_t before=p4TripSavedAt;
+    now+=2000;live(17,0);p4UpdateUi();assert(p4TripSavedAt!=before&&!p4TripDirty);
+    now+=2000;live(17,30);p4UpdateUi();assert(p4TripDirty);
+    p4Snapshot.connected=false;now+=1000;p4UpdateUi();assert(!p4TripDirty);
+    p4Snapshot={};now+=11000;p4UpdateUi();
+  }
   puts("LVGL Trip: distance from fresh speed only, moving time, instant/average MPG, idle fuel flow, peaks, reconnect survival and two-tap reset PASS");
 }
 

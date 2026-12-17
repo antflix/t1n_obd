@@ -56,9 +56,11 @@ static void audibleAction(){
   if(!audible::parseForm([&](const char*key){field=web.arg(key);return field.c_str();},r)){reject(400,"Invalid settings");return;}
   if(r.revision!=audibleRead().revision){reject(409,"Settings changed; refresh");return;}
  }else if(action=="preview"){
-  if(web.args()!=1){reject(400,"Unexpected preview fields");return;}
+  // Optional tone: preview one before choosing it.
+  uint32_t tone=uint32_t(audible::Tone::Count);
+  if(web.args()>2||(web.args()==2&&(!web.arg("tone").length()||!audible::unsignedField(web.arg("tone").c_str(),tone)||tone>=uint32_t(audible::Tone::Count)))){reject(400,"Unexpected preview fields");return;}
   if(audibleRead().hardware!=audible::HardwareStatus::Ready){reject(501,"Unsupported: speaker driver unavailable");return;}
-  r.command=audible::Command::Preview;
+  r.command=audible::Command::Preview;r.tone=audible::Tone(tone);
  }else if(action=="ack"){
   if(web.args()!=3||!audible::unsignedField(web.arg("generation").c_str(),r.generation)||!r.generation){reject(400,"Invalid episode");return;}
   bool found=false;for(uint8_t i=0;i<audible::CustomCount;++i)if(web.arg("id")==audible::CustomIds[i]){r.rule=i;found=true;break;}

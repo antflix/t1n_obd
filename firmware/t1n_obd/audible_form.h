@@ -17,7 +17,7 @@ template<class Get> bool parseForm(Get get,Request &r){
  if(!integer("enabled",1,n))return false;r.settings.enabled=n;
  if(!integer("customMute",1,n))return false;r.settings.customMute=n;
  if(!integer("volume",MaxVolume,n))return false;r.settings.volume=n;
- if(!integer("tone",2,n))return false;r.settings.tone=(Tone)n;
+ if(!integer("tone",uint32_t(Tone::Count)-1,n))return false;r.settings.tone=(Tone)n;
  for(uint8_t i=0;i<CustomCount;i++){
   auto &rule=r.settings.rules[i];char key[24];
   auto field=[&](const char *name){snprintf(key,sizeof(key),"r%u%s",i,name);return get(key);};

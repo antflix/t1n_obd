@@ -5,7 +5,7 @@ import {usePoll, useStatus, useMonitor, useAlerts, useTpms} from '../lib/store.j
 import {TIRE_WHEELS, TIRE_TONE, parseSensorId, formatSensorId, sameSensor, fmtF} from '../lib/tpms.js';
 import {fmtBytes, fmtDuration, fmtAgo, fmtValue, fmtNumber, saveFile} from '../lib/format.js';
 import {pref, setPref, idb} from '../lib/idb.js';
-import {audioSettings, audioSaveFields, requestAudio, AudioOperation} from '../../../firmware/sdcard/audible-alerts.js';
+import {audioSettings, audioSaveFields, requestAudio} from '../../../firmware/sdcard/audible-alerts.js';
 
 const TABS = [
   {value: 'overview', label: 'Overview', icon: 'chip'},
@@ -442,137 +442,166 @@ function SafetyAlerts() {
   );
 }
 
-// Port of the audible-alerts.js dialog: same validation, the same
-// AudioOperation confirmation logic and the same 1.5 s status polling.
-function AudioSettings() {
-  const [view, setView] = useState(null);
-  const [draft, setDraft] = useState(null);
-  const [dirty, setDirty] = useState(false);
-  const [online, setOnline] = useState(false);
-  const [note, setNote] = useState(null);
-  const [, force] = useState(0);
-  const op = useRef(null), viewRef = useRef(null), dirtyRef = useRef(false), draftRef = useRef(null), previewUntil = useRef(0);
-  const pending = () => op.current && !op.current.done;
-  const load = v => { const d = audioSettings(v); draftRef.current = d; dirtyRef.current = false; setDraft(d); setDirty(false); };
+// Sound and custom alerts. Every control applies as it is changed, like the
+// dashboard screen: the wanted settings are sent with the current revision,
+// one request at a time, and a refused change shows the firmware's reason.
+const TONES = ['Chime', 'Double beep', 'Soft pulse', 'Rising notes'];
+// Per measurement: stepper size, and a sensible starting rule [direction, threshold, recovery].
+const RULE_STEP = [1, 1, 0.1, 100, 0.5, 1, 1, 50, 1];
+const RULE_START = [[0, 220, 5.4], [0, 250, 9], [1, 12, 0.3], [0, 23000, 145], [0, 30, 1], [1, 30, 3], [0, 150, 5.4], [0, 4000, 100], [0, 75, 2]];
+const DELAYS = [2000, 5000, 10000, 30000];
+const unitOf = s => (s.unit === 'F' ? '°F' : s.unit);
+const num = v => String(Math.round(Number(v) * 1000) / 1000);
+const ruleText = (r, s) => `${s.label} ${Number(r.direction) ? 'below' : 'above'} ${num(r.threshold)} ${unitOf(s)}`;
+const ruleOk = (r, s) => {
+  const t = Number(r.threshold), h = Number(r.hysteresis), d = Number(r.debounce);
+  return Number.isFinite(t) && Number.isFinite(h) && t >= s.min && t <= s.max && h > 0 && h <= (s.max - s.min) / 2 &&
+    (Number(r.direction) ? t + h <= s.max : t - h >= s.min) && d >= 1000 && d <= 30000;
+};
 
-  const observe = next => {
-    if (op.current?.done && next.revision !== viewRef.current?.revision) op.current = null;
-    setNote(n => (n?.phase === 'offline' ? null : n));
-    viewRef.current = next; setView(next); setOnline(true);
-    if (!draftRef.current) load(next);
-    if (op.current) {
-      const was = op.current.applied;
-      op.current.observe(next, Date.now());
-      if (!was && op.current.applied) load(next);
-    }
-    if (!dirtyRef.current && !pending() && draftRef.current.revision !== next.revision) load(next);
+function RuleEditor({index, rule, sensors, onSave, onClose}) {
+  const [r, setR] = useState(() => ({...rule, enabled: 1}));
+  const s = sensors[r.sensor], u = unitOf(s), ok = ruleOk(r, s), below = !!Number(r.direction);
+  const set = (k, v) => setR(x => ({...x, [k]: v}));
+  const pick = n => { const [direction, threshold, hysteresis] = RULE_START[n]; setR(x => ({...x, sensor: n, direction, threshold, hysteresis})); };
+  const back = below ? Number(r.threshold) + Number(r.hysteresis) : Number(r.threshold) - Number(r.hysteresis);
+  const field = (k, label, min, max) => (
+    <label class="stack" style={{gap: 6}}><span class="small muted">{label} ({u})</span>
+      <input class="input" type="number" inputmode="decimal" step={RULE_STEP[r.sensor]} min={min} max={max} value={r[k]}
+        onInput={e => set(k, e.currentTarget.value === '' ? '' : Number(e.currentTarget.value))} /></label>
+  );
+  return (
+    <Modal open title={'Custom alert ' + (index + 1)} onClose={onClose} wide
+      footer={<>
+        <Toggle checked={!!r.enabled} onChange={v => set('enabled', Number(v))} label={r.enabled ? 'Alert on' : 'Alert off'} />
+        <span style={{flex: 1}} />
+        <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        <Button variant="primary" icon="check" disabled={!ok} onClick={() => onSave(r)}>Save alert</Button>
+      </>}>
+      <div class="stack" style={{gap: 16}}>
+        <p style={{margin: 0}}><b>{ok ? `Alert when ${s.label} goes ${below ? 'below' : 'above'} ${num(r.threshold)} ${u} for ${Number(r.debounce) / 1000} seconds. It clears when back ${below ? 'above' : 'below'} ${num(back)} ${u}.`
+          : `Check the numbers: ${s.label} can be set from ${num(s.min)} to ${num(s.max)} ${u}, and the clear point must stay inside that range.`}</b></p>
+        <div class="stack" style={{gap: 6}}><span class="small muted">Watch</span>
+          <Segmented label="Measurement" value={Number(r.sensor)} onChange={pick} options={sensors.map((x, n) => ({value: n, label: x.label}))} /></div>
+        <div class="row" style={{gap: 24, alignItems: 'flex-end', flexWrap: 'wrap'}}>
+          <div class="stack" style={{gap: 6}}><span class="small muted">Alert when it goes</span>
+            <Segmented label="Direction" value={Number(r.direction)} onChange={v => set('direction', v)} options={[{value: 0, label: 'Above'}, {value: 1, label: 'Below'}]} /></div>
+          {field('threshold', 'Threshold', s.min, s.max)}
+          {field('hysteresis', 'Clears after recovering by', 0, (s.max - s.min) / 2)}
+          <div class="stack" style={{gap: 6}}><span class="small muted">For at least</span>
+            <Segmented label="Delay" value={Number(r.debounce)} onChange={v => set('debounce', v)} options={DELAYS.map(d => ({value: d, label: d / 1000 + ' s'}))} /></div>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function AudioSettings() {
+  const toast = useToast();
+  const [view, setView] = useState(null);
+  const [error, setError] = useState(null);
+  const [editing, setEditing] = useState(null);
+  const [, force] = useState(0);
+  const viewRef = useRef(null), want = useRef(null), flight = useRef(null), previewNext = useRef(null), timer = useRef(null);
+
+  const settingsOf = v => audioSettings(v);
+  const differs = (a, b) => JSON.stringify({...a, revision: 0}) !== JSON.stringify({...b, revision: 0});
+  const refresh = async () => {
+    try {
+      const v = await requestAudio(fetch); viewRef.current = v; setView(v); setError(null);
+      const f = flight.current;
+      if (f && (v.response !== f.response || Date.now() > f.until)) {
+        flight.current = null;
+        if (f.save && v.revision === f.revision) { want.current = null; toast(v.message || 'Not saved', 'bad'); }
+        else if (!f.save && v.message.startsWith('Test Sound unavailable')) toast(v.message, 'bad');
+      }
+      pump();
+    } catch (err) { setError(err.message); }
     force(n => n + 1);
   };
-  const refresh = async () => {
-    try { observe(await requestAudio(fetch)); }
-    catch (error) { setOnline(false); setNote({phase: 'offline', message: error.message}); op.current?.observe(null, Date.now()); force(n => n + 1); }
+  const soon = ms => { clearTimeout(timer.current); timer.current = setTimeout(refresh, ms); };
+  const pump = async () => {
+    const v = viewRef.current;
+    if (!v || flight.current) return;
+    let fields = null, save = false;
+    if (want.current && differs(want.current, settingsOf(v))) { fields = audioSaveFields({...want.current, revision: v.revision}); save = true; }
+    else if (want.current) want.current = null;
+    if (!fields && previewNext.current !== null) { fields = {action: 'preview', tone: String(previewNext.current)}; previewNext.current = null; }
+    if (!fields) return;
+    flight.current = {response: v.response, revision: v.revision, save, until: Date.now() + 5000};
+    try { await requestAudio(fetch, fields); }
+    catch (err) {
+      flight.current = null; if (save) want.current = null;
+      toast(err.status === 409 ? 'Settings changed on the scanner; showing them now.' : err.message, 'bad');
+    }
+    soon(250);
   };
   useEffect(() => {
-    let stop = false, timer;
-    const poll = async () => { if (!document.hidden) await refresh(); if (!stop) timer = setTimeout(poll, 1500); };
+    let stop = false, t;
+    const poll = async () => { if (!document.hidden && !flight.current) await refresh(); if (!stop) t = setTimeout(poll, 1500); };
     poll();
-    return () => { stop = true; clearTimeout(timer); };
+    return () => { stop = true; clearTimeout(t); clearTimeout(timer.current); };
   }, []);
 
-  const send = async (action, data) => {
-    const v = viewRef.current;
-    if (!online || !v || pending()) return;
-    const o = new AudioOperation(v, action, data, Date.now()); op.current = o; setNote(null);
-    if (action === 'preview') previewUntil.current = Date.now() + 15000;
-    force(n => n + 1);
-    try {
-      const fields = action === 'save' ? audioSaveFields(data) : {action, ...data};
-      await requestAudio(fetch, fields); o.queued(); force(n => n + 1); await refresh();
-    } catch (error) {
-      o.finish(error.status ? 'failed' : 'unconfirmed', error.status ? error.message : 'Request outcome unconfirmed. ' + error.message + ' No automatic retry was sent.');
-      if (!error.status) setOnline(false);
-      force(n => n + 1);
-    }
-  };
-  const edit = (key, value, rule) => {
-    const d = JSON.parse(JSON.stringify(draftRef.current));
-    if (rule !== undefined) d.rules[rule][key] = value; else d[key] = value;
-    draftRef.current = d; dirtyRef.current = true; setDraft(d); setDirty(true); setNote(null);
-    if (op.current?.done) op.current = null;
-  };
-  const save = e => {
-    e.preventDefault();
-    if (!e.currentTarget.reportValidity()) return;
-    for (let i = 0; i < 4; i++) {
-      const r = draft.rules[i], s = view.sensors[r.sensor], t = Number(r.threshold), h = Number(r.hysteresis);
-      if (!Number.isFinite(t) || !Number.isFinite(h) || h <= 0 || (Number(r.direction) === 0 ? t - h < s.min : t + h > s.max)) {
-        op.current = null; setNote({phase: 'failed', message: 'Rule ' + (i + 1) + ': recovery margin must stay inside the measurement range.'}); return;
-      }
-    }
-    send('save', JSON.parse(JSON.stringify(draft)));
-  };
-
-  if (!view) return <Card title="Sound & custom alerts" icon="speaker">{note ? <Notice tone="warn">{note.message}</Notice> : <Spinner label="Loading audio settings…" />}</Card>;
-  const conflict = !!draft && draft.revision !== view.revision;
-  const locked = !online || !!pending();
-  let phase = 'ready', message = 'Settings loaded from the scanner.';
-  if (view.saveFailed) { phase = 'failed'; message = 'Current settings are applied, but saving failed. Retry Save to persist them.'; }
-  else if (view.saving || view.savedRevision !== view.revision) { phase = 'applied'; message = 'Current settings are applied; persistence is not yet confirmed.'; }
-  else { phase = 'persisted'; message = 'Current settings are saved on the scanner.'; }
-  if (dirty) { phase = 'draft'; message = 'Unsaved edits · Save settings to apply them.'; }
-  if (conflict) { phase = 'conflict'; message = 'Settings changed elsewhere. Your edits are retained. Discard edits & load current before saving.'; }
-  if (note) { phase = note.phase; message = note.message; }
-  if (op.current) { phase = op.current.phase; message = op.current.message; }
-  if (!online) { phase = 'offline'; message = (note?.message || op.current?.message || 'Audio status unavailable. Refresh status to reconnect.') + ' Last known readings are shown; controls are disabled.'; }
-  const tone = {persisted: 'ok', acknowledged: 'ok', reported: 'ok', ready: 'info', draft: 'info', queued: 'info', sending: 'info', applied: 'info', failed: 'bad', offline: 'bad', conflict: 'warn', unconfirmed: 'warn'}[phase] || 'info';
-  const previewing = Date.now() < previewUntil.current;
-  const previewDisabled = locked || !view.ready || !view.volume || previewing;
+  if (!view) return <Card title="Sound and custom alerts" icon="speaker">{error ? <Notice tone="warn">{error}</Notice> : <Spinner label="Loading sound settings…" />}</Card>;
+  const shown = want.current || settingsOf(view);
+  const apply = change => { const next = JSON.parse(JSON.stringify(shown)); change(next); want.current = next; force(n => n + 1); pump(); };
+  const busy = !!flight.current || !!want.current;
+  const on = shown.rules.filter(r => r.enabled).length;
+  let note = null;
+  if (error) note = ['bad', error + ' Showing the last settings read.'];
+  else if (!view.ready) note = ['warn', 'Speaker unavailable (' + view.hardware + '). Warnings still show on the dashboard.'];
+  else if (!shown.enabled) note = ['warn', 'Alert sounds are off: nothing will sound, not even the critical siren. Warnings still show.'];
+  else if (shown.customMute) note = ['warn', 'Custom alert sound is off: only the critical siren will sound.'];
+  else if (view.saveFailed) note = ['bad', 'The scanner could not save to memory. Change a setting again to retry.'];
 
   return (
-    <Card title="Sound & custom alerts" icon="speaker" subtitle={view.hardware}>
-      <Notice tone={tone}>{message}</Notice>
-      <form onSubmit={save} class="stack" style={{marginTop: 14}}>
-        <fieldset disabled={locked} class="stack" style={{border: 0, padding: 0, margin: 0, gap: 12}}>
-          <Toggle checked={!!draft.enabled} disabled={locked || (!view.ready && !draft.enabled)} onChange={v => edit('enabled', Number(v))} label="Automatic sound" />
-          <Toggle checked={!!draft.customMute} onChange={v => edit('customMute', Number(v))} label="Mute custom sound only" />
-          <div class="grid grid-2">
-            <label class="field">Volume · {draft.volume}%<input type="range" min="0" max="100" step="1" value={draft.volume} onInput={e => edit('volume', Number(e.currentTarget.value))} /></label>
-            <label class="field">Custom tone<select class="input" value={draft.tone} onChange={e => edit('tone', Number(e.currentTarget.value))}>{['Chime', 'Double beep', 'Low pulse'].map((l, i) => <option value={i}>{l}</option>)}</select></label>
+    <>
+      <Card title="Sound" icon="speaker" subtitle={busy ? 'Saving…' : 'Changes save as you make them.'}>
+        <div class="stack" style={{gap: 16}}>
+          {note && <Notice tone={note[0]}>{note[1]}</Notice>}
+          <div class="row" style={{gap: 28, flexWrap: 'wrap'}}>
+            <Toggle checked={!!shown.enabled} disabled={!view.ready && !shown.enabled} onChange={v => apply(s => { s.enabled = Number(v); })} label="Alert sounds" />
+            <Toggle checked={!shown.customMute} onChange={v => apply(s => { s.customMute = Number(!v); })} label="Custom alert sound" />
           </div>
-          <p class="faint small">Critical alerts use a fixed siren. Custom mute does not mute critical sound. Visual warnings remain active.</p>
-        </fieldset>
-        {draft.rules.map((r, i) => {
-          const info = view.sensors[Number(r.sensor)], cur = view.rules[i], now = view.sensors[cur.sensor];
-          const reading = cur.value === null ? 'no reading' : cur.value + ' ' + now.unit;
-          const live = cur.active ? (cur.acknowledged ? 'ACKNOWLEDGED' : 'ACTIVE') + ' · ' + reading + (online && cur.fresh ? '' : ' · NO FRESH DATA / last reading') : cur.enabled ? (online && cur.fresh ? 'Monitoring · ' + reading : 'No fresh data') : 'Disabled';
-          return (
-            <details class="rule-card" open={cur.active}>
-              <summary><b>Rule {i + 1}</b> · {info.label} · {Number(r.enabled) ? 'On' : 'Off'} <Badge tone={cur.active ? 'bad' : cur.enabled && cur.fresh ? 'ok' : 'neutral'}>{live}</Badge></summary>
-              <fieldset disabled={locked || cur.active} class="stack" style={{border: 0, padding: '12px 0 0', margin: 0, gap: 12}}>
-                <Toggle checked={!!Number(r.enabled)} onChange={v => edit('enabled', Number(v), i)} label="Enable rule" />
-                <div class="grid grid-2">
-                  <label class="field">Measurement<select class="input" value={r.sensor} onChange={e => edit('sensor', Number(e.currentTarget.value), i)}>{view.sensors.map((s, n) => <option value={n}>{s.label}</option>)}</select></label>
-                  <label class="field">Direction<select class="input" value={r.direction} onChange={e => edit('direction', Number(e.currentTarget.value), i)}><option value={0}>Above</option><option value={1}>Below</option></select></label>
-                  <label class="field">Threshold ({info.unit})<input class="input" type="number" step="0.001" required min={info.min} max={info.max} value={r.threshold} onInput={e => edit('threshold', e.currentTarget.value, i)} /></label>
-                  <label class="field">Recovery margin ({info.unit})<input class="input" type="number" step="0.001" required min={0.001} max={(info.max - info.min) / 2} value={r.hysteresis} onInput={e => edit('hysteresis', e.currentTarget.value, i)} /></label>
-                  <label class="field">Delay (ms)<input class="input" type="number" step="1" required min={1000} max={30000} value={r.debounce} onInput={e => edit('debounce', e.currentTarget.value, i)} /></label>
-                </div>
-                <p class="faint small">{cur.active ? 'This rule is active. Editing is locked until fresh readings confirm recovery. ' : ''}Range: {info.min}–{info.max} {info.unit}. Recovery margin prevents repeated alerts near the threshold. Delay: 1000–30000 ms.</p>
-              </fieldset>
-              {cur.active && !cur.acknowledged && <Button variant="danger" size="sm" disabled={locked} onClick={() => send('ack', {id: cur.id, generation: String(cur.generation)})}>Acknowledge rule {i + 1}</Button>}
-            </details>
-          );
-        })}
-        <div class="row">
-          <Button type="submit" variant="primary" disabled={locked || conflict || (!view.ready && !!Number(draft.enabled))}>Save settings</Button>
-          <Button icon="speaker" disabled={previewDisabled} title={!view.ready ? 'Speaker unavailable' : !view.volume ? 'Saved volume is zero' : previewing ? 'Wait before requesting another preview' : 'Plays the saved tone at the saved volume'} onClick={() => send('preview', {})}>Preview · up to 15 s</Button>
-          {(dirty || conflict) && <Button variant="ghost" disabled={locked} onClick={() => { load(view); op.current = null; setNote(null); }}>Discard edits & load current</Button>}
-          <Button variant="ghost" icon="refresh" onClick={() => { setNote(null); refresh(); }}>Refresh</Button>
+          <label class="field" style={{maxWidth: 420}}>Volume · {shown.volume}%
+            <input type="range" min="0" max="100" step="10" value={shown.volume} onChange={e => apply(s => { s.volume = Number(e.currentTarget.value); })} /></label>
+          <div class="stack" style={{gap: 6}}>
+            <span class="small muted">Custom alert tone · click one to hear it</span>
+            <div class="row" style={{gap: 8, flexWrap: 'wrap'}}>{TONES.map((t, i) => (
+              <Button icon="speaker" variant={shown.tone === i ? 'primary' : 'secondary'} disabled={!view.ready}
+                onClick={() => { if (shown.tone !== i) apply(s => { s.tone = i; }); previewNext.current = i; pump(); }}>{t}</Button>
+            ))}</div>
+          </div>
+          <p class="faint small" style={{margin: 0}}>The critical siren for coolant, oil and charging cannot be changed. The speaker button on the dashboard's top bar turns custom alert sound on and off.</p>
         </div>
-        <p class="faint small">Preview uses saved tone and volume, including when automatic sound is off. Save edits first. Alerts can interrupt it.{previewing ? ' Wait before requesting another preview.' : ''}</p>
-        <p class="faint small">Firmware: {view.message}</p>
-      </form>
-    </Card>
+      </Card>
+      <Card title="Custom alerts" icon="bell" subtitle={on + ' of 4 on. Each watches one reading and sounds the custom tone.'}>
+        <div class="stack" style={{gap: 10}}>
+          {shown.rules.map((r, i) => {
+            const s = view.sensors[r.sensor], live = view.rules[i], u = unitOf(view.sensors[live.sensor]);
+            const reading = live.value === null ? null : num(live.value) + ' ' + u;
+            const status = !r.enabled ? ['neutral', 'Off'] : live.active ? ['bad', (live.acknowledged ? 'ALERT · silenced' : 'ALERT') + (reading ? ' · ' + reading : '')]
+              : live.fresh && reading ? ['ok', 'Watching · now ' + reading] : ['neutral', 'Waiting for a reading'];
+            return (
+              <div class="rule-card row" style={{gap: 14, flexWrap: 'wrap', borderColor: live.active ? 'var(--bad)' : null}}>
+                <div class="stack" style={{gap: 4, flex: 1, minWidth: 220}}>
+                  <b class={r.enabled ? '' : 'muted'}>{ruleText(r, s)}</b>
+                  <span><Badge tone={status[0]} dot={live.active}>{status[1]}</Badge></span>
+                </div>
+                {live.active && !live.acknowledged && <Button variant="danger" size="sm" onClick={async () => {
+                  try { await requestAudio(fetch, {action: 'ack', id: live.id, generation: String(live.generation)}); soon(250); } catch (err) { toast(err.message, 'bad'); }
+                }}>Silence</Button>}
+                <Toggle checked={!!r.enabled} onChange={v => apply(x => { x.rules[i].enabled = Number(v); })} label={r.enabled ? 'On' : 'Off'} />
+                <Button size="sm" onClick={() => setEditing(i)}>Edit</Button>
+              </div>
+            );
+          })}
+        </div>
+      </Card>
+      {editing !== null && <RuleEditor index={editing} rule={shown.rules[editing]} sensors={view.sensors} onClose={() => setEditing(null)}
+        onSave={r => { const i = editing; setEditing(null); apply(x => { x.rules[i] = {...r, threshold: Number(r.threshold), hysteresis: Number(r.hysteresis)}; }); }} />}
+    </>
   );
 }
 
@@ -721,7 +750,7 @@ export function System() {
       {tab === 'network' && <Network />}
       {tab === 'tires' && <TireSensors />}
       {tab === 'storage' && <><Storage /><ClockCard /></>}
-      {tab === 'alerts' && <div class="stack"><SafetyAlerts /><AudioSettings /></div>}
+      {tab === 'alerts' && <div class="stack"><AudioSettings /><SafetyAlerts /></div>}
       {tab === 'logs' && <div class="stack">
         <LogPanel title="Activity log" icon="logs" subtitle="Plain-language scanner events: connections, module visits, faults." path="/api/activity-log" exportPath="antlink-activity-log.txt" clear={api.clearActivity} />
         <LogPanel title="Raw transport log" icon="chip" subtitle="K-line bytes for advanced troubleshooting." path="/log" exportPath="antlink-raw-log.txt" />
