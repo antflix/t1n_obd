@@ -169,7 +169,7 @@ void setupRoutes(){
  web.collectHeaders(cacheHeaders,1);
  sessionCsvRoutes();
 #endif
- driveLogRoutes();
+ driveLogRoutes();absProbeRoutes();
 #ifdef T1N_ABS_OFF_QUALIFICATION
  absQualificationRoutes();
 #endif

@@ -19,6 +19,7 @@ program=r'''
 enum ModuleId:uint8_t {MOD_ENGINE=0,MOD_ABS=1,MOD_EGS=2,MOD_HZR=3,MOD_EWM=4,MOD_KI=5};
 uint32_t ticks=0;uint32_t millis(){return ticks;}
 bool testOwn=false;bool pointerOwns(){return testOwn;}
+bool absProbeTick(){return false;}void absProbeRun(){}
 bool busy=false,hzrFanOverrideActive=false,diagnosticSession=false,livePolling=false,respond=false;
 ModuleId activeModule=MOD_ENGINE,requestedModule=MOD_ENGINE;
 uint32_t lastDtcScanMs=0;unsigned snapshotsLoaded=0;String lastError;

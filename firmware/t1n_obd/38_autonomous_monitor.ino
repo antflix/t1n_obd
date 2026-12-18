@@ -204,6 +204,7 @@ void monitorStart(ModuleId mod){
   MonModule &m=monModules[(uint8_t)mod];
   m.connects++;m.lastConnectionMs=now;
   monitorLog("CONNECTED",mod,moduleName(mod));
+  if(mod==MOD_ABS)absProbeRun();  // 37_abs_fault_probe.ino: the only reason to visit the ABS
   if(mod==MOD_ENGINE||mod==MOD_EGS){
     // Only previously verified service 18 paths are used.
     dtcDetailBeginSession((uint8_t)mod);readDTCs();lastDtcScanMs=millis();
@@ -232,6 +233,7 @@ void monitorTick(){
       String("epoch=")+historyNow()+";source="+historyClockJson());
   }
   if(busy||hzrFanOverrideActive||pointerOwns())return;
+  if(absProbeTick())return;
   uint32_t now=millis();
   if(!diagnosticSession){
     // A dropped session is not a clean scheduled disconnect. Back off
