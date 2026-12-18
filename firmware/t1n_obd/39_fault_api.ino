@@ -100,8 +100,15 @@ void monitorFaultsSend(){
   out.raw("{\"id\":");out.integer(notice.id);out.raw(",\"module\":");out.integer(notice.module);
   out.raw(",\"epoch\":");out.integer(notice.epoch);out.raw(",\"fault\":");faultCodeWrite(out,notice.module,notice.code,notice.status,notice.detail,false,0);out.raw("}");
  }
- out.raw("],\"clear\":{\"module\":0,\"available\":");out.raw(faultClearBlocked()[0]?"false":"true");
- out.raw(",\"reason\":");out.string(faultClearBlocked());out.raw("}");
+ {
+  // "clear" keeps the engine's fields for older pages; "modules" lists each.
+  const char *engine=faultClearBlocked(0),*transmission=faultClearBlocked(2);
+  out.raw("],\"clear\":{\"module\":0,\"available\":");out.raw(engine[0]?"false":"true");
+  out.raw(",\"reason\":");out.string(engine);
+  out.raw(",\"modules\":[{\"module\":0,\"available\":");out.raw(engine[0]?"false":"true");out.raw(",\"reason\":");out.string(engine);
+  out.raw("},{\"module\":2,\"available\":");out.raw(transmission[0]?"false":"true");out.raw(",\"reason\":");out.string(transmission);
+  out.raw("}]}");
+ }
  out.raw(",\"modules\":[");bool first=true;
  for(uint8_t module:{0,2}){
   if(!first)out.raw(",");first=false;const MonModule &snapshot=monModules[module];

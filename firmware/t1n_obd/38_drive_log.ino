@@ -18,6 +18,7 @@ void tpmsLogSample(uint32_t now);  // 39_tpms.ino: tire pressures, source TPMS
 #include "engine_session.h"
 #include "fuel_economy.h"
 #include "drive_log_sequence.h"
+#include "drive_log_summary.h"
 
 static const char DRIVE_DIR[]="/t1nlogs/drives";
 static constexpr uint64_t DRIVE_LOG_CAP_BYTES=200ULL*1048576ULL, DRIVE_LOG_MIN_FREE=48ULL*1048576ULL;
@@ -142,6 +143,50 @@ static void driveLogTrim(std::vector<DriveFileInfo> &files,uint64_t &total){
     i++;
   }
 }
+// A drive whose file was never closed (scanner restart, firmware install,
+// card dropout) has no index.csv row: rebuild it from the file's header and
+// its last trip rows. Runs before a new drive opens, a few files at a time.
+static void driveLogRecover(const std::vector<DriveFileInfo> &files){
+  char path[48];snprintf(path,sizeof(path),"%s/index.csv",DRIVE_DIR);
+  std::vector<uint32_t> listed;
+  if(File f=driveFs().open(path,FILE_READ)){
+    char line[64];size_t n=0;bool first=true;
+    while(f.available()){
+      const int c=f.read();
+      if(c=='\n'||n+1>=sizeof(line)){
+        line[n]=0;uint32_t seq;char *comma=strchr(line,',');if(comma)*comma=0;
+        if(!first&&driveLogNameSeq(line,seq))listed.push_back(seq);
+        first=false;n=0;
+        if(c!='\n')while(f.available()&&f.read()!='\n'){}
+      } else line[n++]=char(c);
+    }
+    f.close();
+  }
+  constexpr size_t TAIL=65536;
+  char *tail=nullptr;int done=0;
+  for(const DriveFileInfo &info:files){
+    if(info.bytes<200||std::find(listed.begin(),listed.end(),info.seq)!=listed.end())continue;
+    if(done>=8)break;  // bound the delay before a new drive starts; the rest next time
+    if(!tail){tail=(char*)heap_caps_malloc(TAIL,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);if(!tail)return;}
+    char file[48];driveLogPath(info.seq,file,sizeof(file));
+    File f=driveFs().open(file,FILE_READ);
+    if(!f)continue;
+    char head[400];const size_t hn=f.read((uint8_t*)head,sizeof(head)-1);head[hn]=0;
+    const uint32_t size=f.size();const bool whole=size<=TAIL;
+    f.seek(whole?0:size-TAIL);
+    const size_t tn=f.read((uint8_t*)tail,whole?size:TAIL);f.close();
+    drive_log::Summary sum;drive_log::summarizeTail(tail,tn,whole,sum);
+    char row[200];
+    drive_log::indexRow(row,sizeof(row),driveLogBase(file),drive_log::startedEpoch(head),sum,driveFuelCal,size);
+    const bool fresh=!driveFs().exists(path);
+    File idx=driveFs().open(path,FILE_APPEND);
+    if(!idx){driveLog.writeErrors++;break;}
+    if(fresh)idx.print("file,started_utc_epoch,duration_s,miles,gallons_ecu,gallons_calibrated,mpg_calibrated,max_mph,rows,events,bytes\n");
+    idx.print(row);idx.close();done++;
+    activity("Drive log "+String(driveLogBase(file))+" was not closed (restart or card dropout); summary rebuilt from the file");
+  }
+  if(tail)heap_caps_free(tail);
+}
 static void driveLogOpen(uint32_t now){
   DriveLog &d=driveLog;
   if(!driveFsReady()||!d.buf)return;
@@ -150,6 +195,7 @@ static void driveLogOpen(uint32_t now){
   std::vector<DriveFileInfo> files;uint64_t total=0;
   driveLogScan(files,total);
   driveLogTrim(files,total);
+  driveLogRecover(files);
   const uint32_t scanned=files.empty()?0:files.back().seq;
   Preferences pref;
   const bool havePrefs=pref.begin("drivelog",false);
@@ -192,6 +238,8 @@ static void driveLogOpen(uint32_t now){
 }
 static void driveLogIndex(uint32_t now){
   DriveLog &d=driveLog;
+  // Started before the clock was set: date it back from the time now.
+  if(!d.epoch){const uint32_t t=historyNow();const uint32_t age=uint32_t(now-d.startedMs)/1000u;if(t>1577836800u&&t>age)d.epoch=t-age;}
   char path[48];snprintf(path,sizeof(path),"%s/index.csv",DRIVE_DIR);
   const bool fresh=!driveFs().exists(path);
   File f=driveFs().open(path,FILE_APPEND);
@@ -231,6 +279,7 @@ static void driveLogEconomy(uint32_t now){
     snprintf(v,sizeof(v),"%.3f",d.meters/1609.344);driveLogRow(now,"trip","miles",v,"mi");
     const double gal=d.econ.liters()/fuel_economy::litersPerUsGallon*driveFuelCal;
     snprintf(v,sizeof(v),"%.4f",gal);driveLogRow(now,"trip","gallons",v,"gal");
+    snprintf(v,sizeof(v),"%.0f",d.maxKph/1.609344);driveLogRow(now,"trip","max_mph",v,"mph");
   }
 }
 static void driveLogSample(uint32_t now){

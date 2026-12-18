@@ -99,31 +99,62 @@ render("/tmp/p4-test-drive-offline.ppm");
   p4Snapshot.connected=true;p4Snapshot.generation=50;p4Snapshot.admittedAt=now;
   live(17,100.f);live(16,900.f);
   const auto beforeRequests=queued;
-  for(unsigned page=0;page<P4_SENSOR_GROUPS;page++){
+  // Every selectable reading is on a tab; rail, boost and air-mass targets on Targets.
+  bool shown[P4_METRICS]={};
+  for(unsigned page=0;page<P4_SENSOR_TABS;page++){
     lv_event_send(p4SensorTabs[page],LV_EVENT_CLICKED,nullptr);
     assert(lv_obj_has_state(p4SensorTabs[page],LV_STATE_CHECKED));
-    for(int i=0;i<6;i++)assert(strcmp(text(p4Sensor[i].title),p4Names[page*6+i])==0);
+    assert(hidden(p4TargetPanel)==(page!=P4_TARGETS_TAB)&&hidden(p4WheelPanel)==(page!=P4_WHEELS_TAB));
+    for(int i=0;i<6;i++){
+      const uint8_t m=P4_SENSOR_GROUP[page][i];
+      assert(hidden(p4Sensor[i].card)==(m==P4_NO_TILE));
+      if(m!=P4_NO_TILE){assert(strcmp(text(p4Sensor[i].title),p4Names[m])==0);shown[m]=true;}
+    }
   }
+  for(const auto &q:P4_TARGET_PAIRS)if(q.target<P4_METRICS)shown[q.target]=true;
+  for(int m=0;m<P4_METRICS;m++)assert(shown[m]||m==14);  // boost duty: never reported, Drive picker only
+  lv_event_send(p4SensorTabs[5],LV_EVENT_CLICKED,nullptr);
   assert(!strcmp(text(p4Sensor[0].title),"Gear")&&!strcmp(text(p4Sensor[5].title),"Trans limp mode"));
-  lv_event_send(p4SensorTabs[2],LV_EVENT_CLICKED,nullptr);
-  assert(!strcmp(text(p4Sensor[4].value),"900")&&!strcmp(text(p4Sensor[4].unit),"rpm"));
-  assert(!strcmp(text(p4Sensor[5].value),"62")&&!strcmp(text(p4Sensor[5].unit),"mph"));
+  lv_event_send(p4SensorTabs[3],LV_EVENT_CLICKED,nullptr);
+  assert(!strcmp(text(p4Sensor[0].title),"Engine RPM")&&!strcmp(text(p4Sensor[2].title),"Air mass"));
+  assert(!strcmp(text(p4Sensor[0].value),"900")&&!strcmp(text(p4Sensor[0].unit),"rpm"));
+  live(P4_MAF,212.f);live(P4_MAF_TARGET,240.f);p4UpdateUi();
+  assert(!strcmp(text(p4Sensor[2].value),"212")&&!strcmp(text(p4Sensor[2].unit),"kg/h"));
+  assert(!strcmp(text(p4Sensor[2].detail),"TARGET 240   -28 kg/h"));
+  lv_event_send(p4SensorTabs[4],LV_EVENT_CLICKED,nullptr);
+  assert(!strcmp(text(p4Sensor[3].value),"62")&&!strcmp(text(p4Sensor[3].unit),"mph"));
+  // Targets: actual beside target, the gap and whether it is inside the band.
+  lv_event_send(p4SensorTabs[P4_TARGETS_TAB],LV_EVENT_CLICKED,nullptr);
+  live(4,2000.f);live(7,2200.f);live(3,400.f);live(6,450.f);p4UpdateUi();
+  assert(!strcmp(text(p4Pairs[0].actual),"29.0")&&!strcmp(text(p4Pairs[0].target),"31.9"));
+  assert(!strcmp(text(p4Pairs[0].delta),"-2.9 psi")&&!strcmp(text(p4Pairs[0].status),"2.9 psi below target"));
+  assert(!strcmp(text(p4Pairs[1].delta),"-725 psi")&&!strcmp(text(p4Pairs[1].status),"On target (within 1500 psi)"));
+  assert(!strcmp(text(p4Pairs[2].delta),"-28 kg/h")&&strstr(text(p4Pairs[2].status),"below target"));
+  // The idle target counts only while stopped (speed 62 mph here).
+  live(P4_IDLE_TARGET,680.f);p4UpdateUi();
+  assert(!strcmp(text(p4Pairs[3].target),"--")&&!strcmp(text(p4Pairs[3].status),"Idle target is shown while stopped"));
+  live(17,0.f);live(16,700.f);live(P4_IDLE_TARGET,680.f);p4UpdateUi();
+  assert(!strcmp(text(p4Pairs[3].target),"680")&&!strcmp(text(p4Pairs[3].delta),"+20 rpm"));
+  render("/tmp/p4-test-sensor-targets.ppm");
+  live(17,100.f);
+  lv_event_send(p4SensorTabs[3],LV_EVENT_CLICKED,nullptr);
   now+=11000;live(17,100.f);live(16,900.f);p4UpdateUi();
-  assert(!strcmp(text(p4Sensor[0].detail),"Not reported by ECU"));
+  assert(!strcmp(text(p4Sensor[3].detail),"Not reported by ECU"));
   render("/tmp/p4-test-sensor-groups.ppm");
   p4Snapshot.connected=false;p4UpdateUi();
-  assert(!strcmp(text(p4Sensor[5].value),"62")&&strstr(text(p4Sensor[5].detail),"NO FRESH DATA"));
-  assert(!strcmp(text(p4Sensor[0].detail),"No ECU link"));
+  assert(!strcmp(text(p4Sensor[0].value),"900")&&strstr(text(p4Sensor[0].detail),"NO FRESH DATA"));
+  assert(!strcmp(text(p4Sensor[3].detail),"No ECU link"));
   // Swipes change group, then page; Tests is never reached by a swipe.
   lv_event_send(p4SensorTabs[0],LV_EVENT_CLICKED,nullptr);
   swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==1);
-  swipe(800,300,300);assert(p4SensorGroup==2&&!strcmp(text(p4Sensor[5].title),"Vehicle speed"));
+  swipe(800,300,300);assert(p4SensorGroup==2&&!strcmp(text(p4Sensor[2].title),"Intake air"));
   swipe(300,800,300);assert(p4SensorGroup==1);
   swipe(300,800,300);assert(p4SensorGroup==0);
   swipe(300,800,300);assert(p4Page==P4_DRIVE&&!p4ChartOverlay&&!p4Picker);
   swipe(800,300,300);assert(p4Page==P4_SENSORS);
   swipe(800,300,300);swipe(800,300,300);swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==3);
-  swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==4&&!strcmp(text(p4Sensor[0].title),"Gear"));
+  swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==4);
+  swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==5&&!strcmp(text(p4Sensor[0].title),"Gear"));
   swipe(800,300,300);assert(p4Page==P4_SENSORS&&p4SensorGroup==P4_WHEELS_TAB&&!hidden(p4WheelPanel)&&hidden(p4Sensor[0].card));
   assert(!strcmp(text(p4WheelTitle),"No wheel speeds yet"));
   swipe(800,300,300);assert(p4Page==P4_TRIP);
@@ -136,7 +167,7 @@ render("/tmp/p4-test-drive-offline.ppm");
   lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   assert(queued==beforeRequests&&!p4Picker);
   p4Snapshot={};p4UpdateUi();
-  puts("LVGL Sensors: all 30 readings, unreported labels, stale dimming, swipe groups/pages and no commands PASS");
+  puts("LVGL Sensors: every reading on a tab, Targets actual vs target, unreported labels, stale dimming, swipe groups/pages and no commands PASS");
 }
 
 {
@@ -332,7 +363,7 @@ lv_obj_update_layout(lv_scr_act());assert(lv_obj_get_width(p4SoundOverlay)==1024
 assert(lv_obj_has_flag(p4SoundOverlay,LV_OBJ_FLAG_CLICKABLE));
 assert(!strcmp(text(lv_obj_get_child(p4SoundEnabled,0)),"ON")&&!strcmp(text(lv_obj_get_child(p4SoundCustom,0)),"ON"));
 assert(!strcmp(text(p4SoundVolumeValue),"40%")&&lv_obj_has_state(p4SoundTone[0],LV_STATE_CHECKED));
-assert(!strcmp(text(p4SoundRowTitle[0]),"Coolant above 230 °F")&&strstr(text(p4SoundRowState[0]),"Off"));
+assert(!strcmp(text(p4SoundRowTitle[0]),"Coolant above 225 °F")&&!strcmp(text(p4SoundRowTitle[3]),"Engine RPM above 3800 rpm")&&strstr(text(p4SoundRowState[0]),"Off"));
 assert(!strcmp(text(lv_obj_get_child(p4SoundRowOn[0],0)),"OFF")&&fixtureRequests==soundBase);
 render("/tmp/p4-test-sound.ppm");
 {
@@ -379,7 +410,8 @@ render("/tmp/p4-test-sound.ppm");
   assert(!strcmp(text(lv_obj_get_child(p4RuleOn,0)),"Alert: ON"));
   lv_event_send(p4RuleSensor[(int)audible::Sensor::Battery],LV_EVENT_CLICKED,nullptr);
   assert(!strcmp(text(p4RuleThreshold),"12 V")&&!strcmp(text(p4RuleMargin),"0.3 V")&&lv_obj_has_state(p4RuleDir[1],LV_STATE_CHECKED));
-  assert(strstr(text(p4RuleSummary),"Battery goes below 12 V for 2 seconds"));
+  assert(strstr(text(p4RuleSummary),"Battery goes below 12 V for 10 seconds"));  // the slot's default delay
+  lv_event_send(p4RuleDelay[0],LV_EVENT_CLICKED,nullptr);assert(strstr(text(p4RuleSummary),"for 2 seconds"));
   lv_event_send(p4RuleDelay[2],LV_EVENT_CLICKED,nullptr);assert(strstr(text(p4RuleSummary),"for 10 seconds"));
   lv_obj_t *thresholdPlus=lv_obj_get_child(p4RuleEditor,lv_obj_get_index(p4RuleThreshold)-1);
   lv_obj_t *thresholdMinus=lv_obj_get_child(p4RuleEditor,lv_obj_get_index(p4RuleThreshold)-2);
@@ -981,6 +1013,24 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   freeze.state=egs_snapshot::State::ReadFailed;f.revision++;p4FaultsShared=f;
   p4FaultsRefresh();assert(!strstr(treeText(p4FaultBody),"113 °F")&&strstr(treeText(p4FaultBody),"could not be read"));
 
+  // Clear codes: the first tap arms, the second queues the shown module, the result is toasted.
+  {
+    lv_obj_t *label=lv_obj_get_child(p4FaultClearButton,0);
+    assert(strstr(text(label),"Clear codes")&&!lv_obj_has_state(p4FaultClearButton,LV_STATE_DISABLED));
+    lv_event_send(p4FaultClearButton,LV_EVENT_CLICKED,nullptr);
+    assert(!strcmp(text(label),"Tap to confirm")&&!p4FaultClearShared.asked);
+    render("/tmp/p4-test-faults-clear-armed.ppm");
+    lv_event_send(p4FaultClearButton,LV_EVENT_CLICKED,nullptr);
+    assert(p4FaultClearShared.asked&&p4FaultClearShared.module==2&&!strcmp(text(label),"Clearing..."));
+    lv_event_send(p4FaultClearButton,LV_EVENT_CLICKED,nullptr);assert(p4FaultClearShared.module==2);
+    p4FaultClearShared.asked=false;p4FaultClearShared.status=200;p4FaultClearShared.done++;
+    snprintf(p4FaultClearShared.message,sizeof(p4FaultClearShared.message),"The new transmission scan reports no codes.");
+    p4FaultsRefresh();
+    assert(strstr(text(label),"Clear codes")&&!hidden(p4Toast)&&strstr(text(lv_obj_get_child(p4Toast,0)),"reports no codes"));
+    // An armed tap expires after four seconds.
+    lv_event_send(p4FaultClearButton,LV_EVENT_CLICKED,nullptr);assert(!strcmp(text(label),"Tap to confirm"));
+    now+=4100;p4FaultsRefresh();assert(strstr(text(label),"Clear codes"));
+  }
   // Walkthrough: review, a step, an answer with a target, back, a result, full text, close.
   lv_event_send(p4FaultTabs[0],LV_EVENT_CLICKED,nullptr);
   lv_mem_monitor_t guideMem;lv_mem_monitor(&guideMem);const size_t guideFree=guideMem.free_size;
@@ -1102,7 +1152,7 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   for(int i=0;i<4;i++){
     P4TpmsWheel &x=tp.wheel[i];snprintf(x.sensor,sizeof(x.sensor),"%s",sensor[i]);
     x.heard=isfinite(psi[i]);x.pressure=x.heard;x.psi=psi[i];x.tempC=18;x.volts=2.9f;x.ageMs=40000u*i;
-    adj[i]=x.heard?tpms::adjusted(x.psi,x.tempC):NAN;
+    adj[i]=x.heard?tpms::adjusted(x.psi,x.tempC):NAN;x.adjusted=adj[i];
   }
   tpms::Level lv[4];tpms::levels(adj,flat,tp.alert,nullptr,lv);for(int i=0;i<4;i++)tp.wheel[i].level=lv[i];
   static const char *const near[5]={"AA:75:00","96:79:00","C1:22:00","FB:7B:00","F0:79:00"};
@@ -1115,6 +1165,8 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   assert(lv_obj_get_style_bg_color(p4WheelTyre[3],0).full==hex(p4Pal().bad)&&lv_obj_get_style_bg_color(p4WheelTyre[0],0).full==hex(p4Pal().ok));
   assert(!strcmp(text(p4WheelPress[0]),"43.8 psi")&&!strcmp(text(p4WheelPress[2]),"-- psi")&&lv[1]==tpms::Low);
   assert(lv_obj_get_style_text_color(p4WheelPress[1],0).full==hex(p4Pal().bad));
+  // The colour's reason: the 68 F gap to the tire across the axle.
+  assert(!strcmp(text(p4WheelWhy[1]),"7.9 psi below FL\nat 68 \xC2\xB0""F")&&!strcmp(text(p4WheelWhy[0]),""));
   render("/tmp/p4-test-wheels.ppm");
   {
     // Overview: the four tires; tapping one opens its own sensor screen.

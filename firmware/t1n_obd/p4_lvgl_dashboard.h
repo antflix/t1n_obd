@@ -17,21 +17,23 @@
 // The diagnostic loop publishes plain numeric values; LVGL owns all its objects
 // on the display task and never opens ECU sessions or accesses browser history.
 struct P4Metric { float value; uint32_t updated; bool valid; };
-static constexpr int P4_METRICS=30, P4_POINTS=96;
+static constexpr int P4_METRICS=32, P4_POINTS=96;
 // Metrics 18 and 19 are worked out on the display task from the trip's fuel
 // economy (p4Derive); the diagnostic loop leaves them empty. Channels past the
 // selectable metrics feed charts only (target lines).
 static constexpr int P4_MPG_NOW=18, P4_MPG_TRIP=19, P4_FUEL_RATE=20;
 // Metrics 24-29 come from the transmission (kept on the second K-line).
 static constexpr int P4_GEAR=24, P4_TRANS_TEMP=25, P4_SHIFT_PRESSURE=28, P4_TRANS_LIMP=29;
-static constexpr int P4_IDLE_TARGET=30, P4_CHANNELS=31;
+// Metrics 30-31: measured air mass and the ECU's air-mass target (kg/h).
+static constexpr int P4_MAF=30, P4_MAF_TARGET=31;
+static constexpr int P4_IDLE_TARGET=32, P4_CHANNELS=33;
 // Fill-up calibration of the fuel estimate (actual / estimated), display task.
 static float p4FuelCal=1.0f;
 // module: the ECU the scanner is talking to (0 = engine). While it briefly
 // visits another module, engine readings pause but the session continues.
 struct P4Snapshot { P4Metric metric[P4_CHANNELS]; bool connected; uint8_t module; uint32_t generation,admittedAt; };
-static const char *const p4Names[P4_METRICS]={"Coolant", "Engine oil", "Battery", "Fuel rail", "Boost / MAP", "Low-side fuel", "Rail target", "Boost target", "Intake air", "Fuel temperature", "EGT before cat", "EGT after cat", "Engine load", "EGR duty", "Boost duty", "Fuel quantity", "Engine RPM", "Vehicle speed", "Instant MPG", "Trip MPG", "Fuel flow", "Accelerator", "Rail valve current", "Barometer", "Gear", "Trans temp", "Converter slip", "Turbine RPM", "Shift pressure", "Trans limp mode"};
-static const char *const p4Units[P4_METRICS]={"F","F","V","psi","psi","psi","psi","psi","F","F","F","F","%","%","%","mm3","rpm","mph","mpg","mpg","gal/h","%","mA","inHg","","F","rpm","rpm","psi",""};
+static const char *const p4Names[P4_METRICS]={"Coolant", "Engine oil", "Battery", "Fuel rail", "Boost / MAP", "Low-side fuel", "Rail target", "Boost target", "Intake air", "Fuel temperature", "EGT before cat", "EGT after cat", "Engine load", "EGR duty", "Boost duty", "Fuel quantity", "Engine RPM", "Vehicle speed", "Instant MPG", "Trip MPG", "Fuel flow", "Accelerator", "Rail valve current", "Barometer", "Gear", "Trans temp", "Converter slip", "Turbine RPM", "Shift pressure", "Trans limp mode", "Air mass", "Air-mass target"};
+static const char *const p4Units[P4_METRICS]={"F","F","V","psi","psi","psi","psi","psi","F","F","F","F","%","%","%","mm3","rpm","mph","mpg","mpg","gal/h","%","mA","inHg","","F","rpm","rpm","psi","","kg/h","kg/h"};
 static portMUX_TYPE p4SnapshotLock=portMUX_INITIALIZER_UNLOCKED;
 static P4Snapshot p4Snapshot{};
 static P4Metric p4Metric(const ValueState &v) { return {(float)v.value,v.updatedMs,v.valid}; }
@@ -52,13 +54,23 @@ static constexpr int p4SwipeOrder[]={P4_DRIVE,P4_SENSORS,P4_TRIP,P4_FAULTS,P4_AL
 static lv_obj_t *p4Pages[P4_PAGES],*p4Nav[P4_PAGES];
 static lv_obj_t *p4AlertNavBadge,*p4AlertNavCount;
 // Group navigation only changes which readings are shown; it starts no sensor jobs.
-static constexpr unsigned P4_SENSOR_GROUPS=P4_METRICS/6;
-static_assert(P4_METRICS%6==0,"Sensor groups must cover every metric");
-static constexpr unsigned P4_SENSOR_TABS=P4_SENSOR_GROUPS+1,P4_WHEELS_TAB=P4_SENSOR_GROUPS;
+// Tabs: six reading tiles each, except Targets (actual beside target) and
+// Wheels (overhead view). Rail, boost and air-mass targets live on Targets.
+static constexpr unsigned P4_SENSOR_TABS=7,P4_TARGETS_TAB=1,P4_WHEELS_TAB=6;
+static constexpr uint8_t P4_NO_TILE=0xff;
+static constexpr uint8_t P4_SENSOR_GROUP[P4_SENSOR_TABS][6]={
+  {0,1,2,3,4,5},                  // Basics
+  {P4_NO_TILE,P4_NO_TILE,P4_NO_TILE,P4_NO_TILE,P4_NO_TILE,P4_NO_TILE},  // Targets
+  {0,1,8,9,10,11},                // Temps
+  {16,12,30,21,22,13},            // Engine: RPM, load, air mass, pedal, rail valve, EGR duty
+  {18,19,20,17,15,23},            // Economy
+  {24,25,26,27,28,29},            // Transmission
+  {P4_NO_TILE,P4_NO_TILE,P4_NO_TILE,P4_NO_TILE,P4_NO_TILE,P4_NO_TILE},  // Wheels
+};
 static lv_obj_t *p4SensorTabs[P4_SENSOR_TABS];
 static unsigned p4SensorGroup=0;
 enum class P4Kind : uint8_t { Gauge,Bar,Compact,Sensor };
-struct P4Tile { lv_obj_t *card,*title,*value,*unit,*detail,*arc,*zoneWarn,*zoneBad,*bar,*marker; P4Kind kind; };
+struct P4Tile { lv_obj_t *card,*title,*value,*unit,*detail,*arc,*zoneWarn,*zoneBad,*bar,*marker,*delta; P4Kind kind; };
 static constexpr int P4_DRIVE_SLOTS=8;
 static P4Tile p4Drive[P4_DRIVE_SLOTS],p4Sensor[6];
 // Drive slots: two arc gauges, two target bars, four compact readings.
@@ -181,6 +193,10 @@ struct P4Palette { uint32_t screen,card,raised,border,text,muted,dim,accent,sele
 static constexpr P4Palette P4_DAY={0x08131e,0x111f2d,0x1a2e3e,0x293e55,0xf0f6fb,0x9db4c5,0x566b7c,0x42c3df,0x185269,0x5fd39a,0xffc15a,0xff6b63,0x3a0d10};
 static constexpr P4Palette P4_NIGHT={0x000000,0x0a0e12,0x121a21,0x1c262f,0xb3bec6,0x6f7d88,0x3a444d,0x2a8597,0x0d2f3d,0x3c9467,0xc28b2e,0xc9483f,0x240608};
 static const P4Palette &p4Pal(){ return p4Night?P4_NIGHT:P4_DAY; }
+// ECU targets everywhere (bar markers, "TARGET" text, chart target lines):
+// violet, so a target is never mistaken for an amber warning.
+static constexpr uint32_t P4_TARGET_COLOR=0xc58bff;
+static uint32_t p4TargetColor(){ return p4Night?0x8f6bbd:P4_TARGET_COLOR; }
 static lv_style_t p4StyleScreen,p4StyleCard,p4StyleRaised,p4StyleText,p4StyleMuted,p4StyleSelected,p4StyleDisabled;
 static void p4ApplyPalette(){
   static bool ready=false;
@@ -265,8 +281,8 @@ static void p4Format(int i,float v,char *out,size_t n) {
   if(*p4Units[i])snprintf(out,n,"%s %s",number,p4Units[i]);else snprintf(out,n,"%s",number);
 }
 // Display scale for gauges and bars, in displayed (US) units.
-static constexpr float p4ScaleLow[P4_METRICS]={100,100,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,25,-2,100,0,0,0,0};
-static constexpr float p4ScaleHigh[P4_METRICS]={260,300,16,23000,45,100,23000,45,200,200,1600,1600,100,100,100,80,5000,100,40,40,5,100,2000,31,5,300,500,5000,250,1};
+static constexpr float p4ScaleLow[P4_METRICS]={100,100,10,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,25,-2,100,0,0,0,0,0,0};
+static constexpr float p4ScaleHigh[P4_METRICS]={260,300,16,23000,45,100,23000,45,200,200,1600,1600,100,100,100,80,5000,100,40,40,5,100,2000,31,5,300,500,5000,250,1,600,600};
 static int16_t p4ScalePos(int i,float shown) {
   if(!isfinite(shown))return 0;
   float f=(shown-p4ScaleLow[i])/(p4ScaleHigh[i]-p4ScaleLow[i]);
@@ -293,7 +309,17 @@ static bool p4Zone(int i,float &warn,float &bad) {
   if(i==1){warn=p4American(1,health::OilWarnC);bad=p4American(1,health::OilBadC);return true;}
   return false;
 }
-static int p4TargetOf(int i) { return i==3?6:i==4?7:-1; }
+static int p4TargetOf(int i) { return i==3?6:i==4?7:i==P4_MAF?P4_MAF_TARGET:-1; }
+// How far a reading may sit from its ECU target before the gap is highlighted
+// (displayed units). Transients pass through this band; a steady gap is the signal.
+static float p4TargetTolerance(int i) { return i==4?2.5f:i==3?1500.0f:i==P4_MAF?15.0f:i==16?50.0f:0.0f; }
+// "+2.8 psi" for actual minus target, in the actual reading's units.
+static void p4Delta(int i,float d,char *out,size_t n) {
+  if(fabsf(d)<0.5f*powf(10.0f,-float(p4Decimals(i))))d=0;
+  char number[24];snprintf(number,sizeof(number),"%+.*f",p4Decimals(i),(double)d);
+  if(d==0)snprintf(number,sizeof(number),"%.*f",p4Decimals(i),0.0);
+  if(*p4Units[i])snprintf(out,n,"%s %s",number,p4Units[i]);else snprintf(out,n,"%s",number);
+}
 enum class P4Read : uint8_t { Live,Stale,Waiting,Missing,Offline };
 struct P4Reading { P4Read state; float shown; uint32_t age; };
 static bool p4IsTrans(int i) { return i>=P4_GEAR&&i<=P4_TRANS_LIMP; }
@@ -382,7 +408,7 @@ static void p4ApplyAlertAck() {
 }
 static const ValueState p4NoValue{};  // derived metrics: filled on the display task
 static void p4PublishReadings() {
-  const ValueState *v[P4_CHANNELS]={&engCoolant,&engOilTemp,&engBattery,&engRail,&engBoost,&engLowFuel,&engRailTarget,&engBoostTarget,&engIntake,&engFuelTemp,&engEgtPre,&engEgtPost,&engLoad,&engEgr,&engBoostDuty,&engFuelQty,&engRpm,&engSpeed,&p4NoValue,&p4NoValue,&engFuelRate,&engPedal1,&engDrvCurrent,&engAtmos,&egsGear,&egsTemp,&egsConverterSlip,&egsTurbineRpm,&egsShiftPressure,&egsLimp,&engIdleTarget};
+  const ValueState *v[P4_CHANNELS]={&engCoolant,&engOilTemp,&engBattery,&engRail,&engBoost,&engLowFuel,&engRailTarget,&engBoostTarget,&engIntake,&engFuelTemp,&engEgtPre,&engEgtPost,&engLoad,&engEgr,&engBoostDuty,&engFuelQty,&engRpm,&engSpeed,&p4NoValue,&p4NoValue,&engFuelRate,&engPedal1,&engDrvCurrent,&engAtmos,&egsGear,&egsTemp,&egsConverterSlip,&egsTurbineRpm,&egsShiftPressure,&egsLimp,&engMaf,&engMafTarget,&engIdleTarget};
   P4Snapshot s{}; for(int i=0;i<P4_CHANNELS;i++) s.metric[i]=p4Metric(*v[i]);
   s.connected=cr2Connected&&diagnosticSession;s.module=(uint8_t)activeModule;
   s.generation=p4SessionCsvConnection;s.admittedAt=p4SessionCsvAdmittedAt;
@@ -682,8 +708,9 @@ static void p4BuildTile(P4Tile &t,lv_obj_t *parent,P4Kind kind,int x,int y,int w
     lv_obj_clear_flag(t.bar,LV_OBJ_FLAG_CLICKABLE); lv_bar_set_range(t.bar,0,1000);
     lv_obj_set_style_bg_opa(t.bar,LV_OPA_COVER,LV_PART_MAIN);
     lv_obj_set_style_radius(t.bar,4,LV_PART_MAIN); lv_obj_set_style_radius(t.bar,4,LV_PART_INDICATOR);
-    t.marker=p4Card(t.card,16,90,4,30); lv_obj_set_style_radius(t.marker,2,0); lv_obj_set_style_border_width(t.marker,0,0);
+    t.marker=p4Card(t.card,16,86,6,38); lv_obj_set_style_radius(t.marker,3,0); lv_obj_set_style_border_width(t.marker,0,0);
     lv_obj_add_flag(t.marker,LV_OBJ_FLAG_HIDDEN);
+    t.delta=p4Text(t.card,"",0,0,&lv_font_montserrat_28); lv_obj_align(t.delta,LV_ALIGN_TOP_RIGHT,-16,46);
   } else if(kind==P4Kind::Compact) {
     p4ValueRow(t.card,16,44,&p4_font_dash_44,t);
     t.detail=p4Text(t.card,"",16,122,&lv_font_montserrat_14,&p4StyleMuted);
@@ -697,6 +724,7 @@ static void p4TileRefresh(P4Tile &t,int i,const P4Snapshot &s,uint32_t now) {
   const P4Reading r=p4Resolve(s,i,now);
   const bool live=r.state==P4Read::Live;
   char value[24]="--",detail[64]="",number[24];
+  bool targetText=false;
   if(isfinite(r.shown))p4Number(i,r.shown,value,sizeof(value));
   p4SetText(t.title,p4Names[i]); p4SetText(t.value,value); p4SetText(t.unit,p4Units[i]);
   const health::Level level=live?p4Level(i,s.metric[i].value,p4Running):health::Level::Neutral;
@@ -712,7 +740,12 @@ static void p4TileRefresh(P4Tile &t,int i,const P4Snapshot &s,uint32_t now) {
   else if(r.state==P4Read::Offline)snprintf(detail,sizeof(detail),"No ECU link");
   else if(level==health::Level::Bad)snprintf(detail,sizeof(detail),i==2?"OUT OF RANGE":"CRITICAL");
   else if(level==health::Level::Warn)snprintf(detail,sizeof(detail),i==2?"CHECK CHARGING":"HIGH");
-  else if(targetLive){p4Number(target,targetShown,number,sizeof(number));snprintf(detail,sizeof(detail),"TARGET %s",number);}
+  else if(targetLive){
+    p4Number(target,targetShown,number,sizeof(number));
+    if(t.kind==P4Kind::Bar||!live)snprintf(detail,sizeof(detail),"TARGET %s",number);
+    else {char gap[32];p4Delta(i,r.shown-targetShown,gap,sizeof(gap));snprintf(detail,sizeof(detail),"TARGET %s   %s",number,gap);}
+    targetText=true;
+  }
   else if(i==P4_GEAR&&s.connected&&p4Current(s.metric[P4_TRANS_TEMP],now)){
     p4Number(P4_TRANS_TEMP,p4American(P4_TRANS_TEMP,s.metric[P4_TRANS_TEMP].value),number,sizeof(number));
     snprintf(detail,sizeof(detail),"TRANS %s F",number);
@@ -723,6 +756,15 @@ static void p4TileRefresh(P4Tile &t,int i,const P4Snapshot &s,uint32_t now) {
   else if(i==P4_MPG_NOW)snprintf(detail,sizeof(detail),"Trip average pending");
   else if(isfinite(p4PeakHigh[i])){p4Number(i,p4PeakHigh[i],number,sizeof(number));snprintf(detail,sizeof(detail),"MAX %s",number);}
   p4SetText(t.detail,detail);
+  p4Tint(t.detail,targetText?p4TargetColor():p.muted);
+  if(t.delta) {
+    // Actual minus target, green inside the tolerance band and amber outside it.
+    char gap[32]="";
+    const bool both=live&&targetLive&&targetText;
+    if(both)p4Delta(i,r.shown-targetShown,gap,sizeof(gap));
+    p4SetText(t.delta,gap);
+    if(both)p4Tint(t.delta,fabsf(r.shown-targetShown)<=p4TargetTolerance(i)?p.ok:p.warn);
+  }
   if(t.arc) {
     lv_arc_set_value(t.arc,p4ScalePos(i,r.shown));
     p4ArcTint(t.arc,p.border,LV_PART_MAIN);
@@ -742,9 +784,9 @@ static void p4TileRefresh(P4Tile &t,int i,const P4Snapshot &s,uint32_t now) {
     if(lv_obj_get_style_bg_color(t.bar,LV_PART_INDICATOR).full!=fill.full)lv_obj_set_style_bg_color(t.bar,fill,LV_PART_INDICATOR);
     p4Show(t.marker,targetLive);
     if(targetLive) {
-      const lv_coord_t x=lv_coord_t(16+p4ScalePos(target,targetShown)*(lv_obj_get_style_width(t.bar,0)-4)/1000);
+      const lv_coord_t x=lv_coord_t(13+p4ScalePos(target,targetShown)*(lv_obj_get_style_width(t.bar,0))/1000);
       if(lv_obj_get_style_x(t.marker,0)!=x)lv_obj_set_x(t.marker,x);
-      p4Fill(t.marker,p.text);
+      p4Fill(t.marker,p4TargetColor());
     }
   }
 }
@@ -902,14 +944,110 @@ static void p4BuildTakeover() {
 }
 #include "p4_vehicle_pages.h"
 // ---------------------------------------------------------------------------
-// Sensors page. The last tab is the overhead wheel-speed view.
+// Sensors page. Targets puts each reading beside the ECU's target for it;
+// the last tab is the overhead wheel-speed view.
+struct P4TargetPair { int actual,target; float low,high; const char *name; };
+// Idle speed uses the idle-target channel, which only means something while stopped.
+static constexpr P4TargetPair P4_TARGET_PAIRS[4]={
+  {4,7,0,45,"Boost"},{3,6,0,23000,"Fuel rail pressure"},
+  {P4_MAF,P4_MAF_TARGET,0,600,"Air mass"},{16,P4_IDLE_TARGET,500,1500,"Idle speed"},
+};
+struct P4PairCard { lv_obj_t *card,*actual,*actualUnit,*target,*targetUnit,*targetLabel,*delta,*bar,*marker,*status; };
+static P4PairCard p4Pairs[4];
+static lv_obj_t *p4TargetPanel;
+static void p4PairTap(lv_event_t *event){
+  if(p4Page!=P4_SENSORS||p4Swiping())return;
+  p4ChartDetailOpen(P4_TARGET_PAIRS[(uintptr_t)lv_event_get_user_data(event)].actual);
+}
+static void p4BuildTargets(lv_obj_t *page) {
+  p4TargetPanel=lv_obj_create(page); lv_obj_remove_style_all(p4TargetPanel);
+  lv_obj_set_pos(p4TargetPanel,0,64); lv_obj_set_size(p4TargetPanel,992,384);
+  lv_obj_clear_flag(p4TargetPanel,LV_OBJ_FLAG_SCROLLABLE|LV_OBJ_FLAG_CLICKABLE);
+  for(int k=0;k<4;k++){
+    P4PairCard &c=p4Pairs[k];
+    c.card=p4Card(p4TargetPanel,(k%2)*502,(k/2)*198,490,186);
+    lv_obj_add_flag(c.card,LV_OBJ_FLAG_CLICKABLE); p4PressFeedback(c.card);
+    lv_obj_add_event_cb(c.card,p4PairTap,LV_EVENT_SHORT_CLICKED,(void*)(uintptr_t)k);
+    p4Text(c.card,P4_TARGET_PAIRS[k].name,16,10,&lv_font_montserrat_20,&p4StyleMuted);
+    c.delta=p4Text(c.card,"",0,0,&lv_font_montserrat_28); lv_obj_align(c.delta,LV_ALIGN_TOP_RIGHT,-16,6);
+    p4Text(c.card,"ACTUAL",16,44,&lv_font_montserrat_14,&p4StyleMuted);
+    c.targetLabel=p4Text(c.card,"TARGET",256,44,&lv_font_montserrat_14);
+    P4Tile row{};
+    p4ValueRow(c.card,16,62,&p4_font_dash_44,row); c.actual=row.value; c.actualUnit=row.unit;
+    p4ValueRow(c.card,256,62,&p4_font_dash_44,row); c.target=row.value; c.targetUnit=row.unit;
+    c.bar=lv_bar_create(c.card); lv_obj_set_pos(c.bar,16,128); lv_obj_set_size(c.bar,456,14);
+    lv_obj_clear_flag(c.bar,LV_OBJ_FLAG_CLICKABLE); lv_bar_set_range(c.bar,0,1000);
+    lv_obj_set_style_bg_opa(c.bar,LV_OPA_COVER,LV_PART_MAIN);
+    lv_obj_set_style_radius(c.bar,4,LV_PART_MAIN); lv_obj_set_style_radius(c.bar,4,LV_PART_INDICATOR);
+    c.marker=p4Card(c.card,16,116,6,38); lv_obj_set_style_radius(c.marker,3,0); lv_obj_set_style_border_width(c.marker,0,0);
+    c.status=p4Text(c.card,"",16,158,&lv_font_montserrat_14,&p4StyleMuted);
+  }
+}
+static int16_t p4PairPos(const P4TargetPair &q,float v) {
+  if(!isfinite(v))return 0;
+  float f=(v-q.low)/(q.high-q.low); if(f<0)f=0; if(f>1)f=1;
+  return int16_t(f*1000.0f+0.5f);
+}
+static void p4TargetsRefresh(const P4Snapshot &s,uint32_t now) {
+  const P4Palette &p=p4Pal();
+  const P4Metric &speed=s.metric[17];
+  const bool stopped=speed.valid&&uint32_t(now-speed.updated)<10000&&speed.value<2.0f;
+  for(int k=0;k<4;k++){
+    const P4TargetPair &q=P4_TARGET_PAIRS[k];
+    P4PairCard &c=p4Pairs[k];
+    const int i=q.actual;
+    const P4Reading r=p4Resolve(s,i,now);
+    const bool live=r.state==P4Read::Live;
+    const bool idle=q.target==P4_IDLE_TARGET;
+    const bool targetLive=s.connected&&p4Current(s.metric[q.target],now)&&(!idle||stopped);
+    const float target=targetLive?p4American(q.target,s.metric[q.target].value):NAN;
+    char value[24]="--",goal[24]="--",gap[32]="",status[80]="";
+    if(isfinite(r.shown))p4Number(i,r.shown,value,sizeof(value));
+    if(targetLive)p4Number(i,target,goal,sizeof(goal));
+    p4SetText(c.actual,value);p4SetText(c.actualUnit,p4Units[i]);
+    p4SetText(c.target,goal);p4SetText(c.targetUnit,p4Units[i]);
+    p4Tint(c.actual,live?p.text:p.dim);
+    const uint32_t violet=p4TargetColor();
+    p4Tint(c.target,targetLive?violet:p.dim);p4Tint(c.targetLabel,violet);p4Tint(c.targetUnit,targetLive?violet:p.dim);
+    const float tol=p4TargetTolerance(i);
+    bool off=false;
+    if(live&&targetLive){
+      const float d=r.shown-target;off=fabsf(d)>tol;
+      p4Delta(i,d,gap,sizeof(gap));
+      char band[24];p4Format(i,tol,band,sizeof(band));
+      char size[24];p4Format(i,fabsf(d),size,sizeof(size));
+      if(!off)snprintf(status,sizeof(status),"On target (within %s)",band);
+      else snprintf(status,sizeof(status),"%s %s target",size,d<0?"below":"above");
+    } else if(r.state==P4Read::Offline)snprintf(status,sizeof(status),"No ECU link");
+    else if(r.state==P4Read::Waiting)snprintf(status,sizeof(status),"Waiting for data");
+    else if(r.state==P4Read::Stale){char age[16];p4Age(r.age,age,sizeof(age));snprintf(status,sizeof(status),"No fresh reading for %s",age);}
+    else if(r.state==P4Read::Missing)snprintf(status,sizeof(status),"Not reported by ECU");
+    else if(idle&&!stopped)snprintf(status,sizeof(status),"Idle target is shown while stopped");
+    else snprintf(status,sizeof(status),"Target not reported by ECU");
+    p4SetText(c.delta,gap);
+    if(*gap)p4Tint(c.delta,off?p.warn:p.ok);
+    p4SetText(c.status,status);
+    p4Tint(c.status,off?p.warn:p.muted);
+    p4Outline(c.card,off?p.warn:p.border);
+    lv_bar_set_value(c.bar,p4PairPos(q,r.shown),LV_ANIM_OFF);
+    const lv_color_t track=lv_color_hex(p.border),fill=lv_color_hex(live?p.accent:p.dim);
+    if(lv_obj_get_style_bg_color(c.bar,LV_PART_MAIN).full!=track.full)lv_obj_set_style_bg_color(c.bar,track,LV_PART_MAIN);
+    if(lv_obj_get_style_bg_color(c.bar,LV_PART_INDICATOR).full!=fill.full)lv_obj_set_style_bg_color(c.bar,fill,LV_PART_INDICATOR);
+    p4Show(c.marker,targetLive);
+    if(targetLive){
+      const lv_coord_t x=lv_coord_t(13+p4PairPos(q,target)*456/1000);
+      if(lv_obj_get_style_x(c.marker,0)!=x)lv_obj_set_x(c.marker,x);
+      p4Fill(c.marker,violet);
+    }
+  }
+}
 static void p4SetSensorGroup(unsigned group) {
   if(group>=P4_SENSOR_TABS)return;
   p4SensorGroup=group;
   for(unsigned i=0;i<P4_SENSOR_TABS;i++)p4Check(p4SensorTabs[i],i==p4SensorGroup);
-  const bool wheels=group==P4_WHEELS_TAB;
-  for(auto &t:p4Sensor)p4Show(t.card,!wheels);
-  p4Show(p4WheelPanel,wheels);
+  for(int slot=0;slot<6;slot++)p4Show(p4Sensor[slot].card,P4_SENSOR_GROUP[group][slot]!=P4_NO_TILE);
+  p4Show(p4WheelPanel,group==P4_WHEELS_TAB);
+  p4Show(p4TargetPanel,group==P4_TARGETS_TAB);
   p4UpdateUi();
 }
 static void p4SensorTabClicked(lv_event_t *event){
@@ -918,14 +1056,16 @@ static void p4SensorTabClicked(lv_event_t *event){
   if(next!=p4SensorGroup)p4SetSensorGroup(next);
 }
 static void p4BuildSensors(lv_obj_t *page) {
-  static const char *const groups[]={"Basics","Targets","Engine","Economy","Transmission","Wheels"};
+  static const char *const groups[]={"Basics","Targets","Temps","Engine","Economy","Trans","Wheels"};
   static_assert(sizeof(groups)/sizeof(*groups)==P4_SENSOR_TABS,"Label every sensor tab");
   for(unsigned i=0;i<P4_SENSOR_TABS;i++){
-    p4SensorTabs[i]=p4Button(page,groups[i],i*166,0,158,52,p4SensorTabClicked,(void*)(uintptr_t)i);
+    p4SensorTabs[i]=p4Button(page,groups[i],i*143,0,135,52,p4SensorTabClicked,(void*)(uintptr_t)i);
     p4Check(p4SensorTabs[i],i==p4SensorGroup);
   }
   for(int i=0;i<6;i++)p4BuildTile(p4Sensor[i],page,P4Kind::Sensor,(i%3)*335,64+(i/3)*198,322,186,-1);
   p4BuildWheels(page);
+  p4BuildTargets(page);
+  p4Show(p4TargetPanel,p4SensorGroup==P4_TARGETS_TAB);
 }
 // ---------------------------------------------------------------------------
 // Trip page.
@@ -1150,7 +1290,11 @@ static void p4UpdateUi() {
   p4StatusRefresh(s,now,sound);
   if(p4Page==P4_DRIVE)for(int slot=0;slot<P4_DRIVE_SLOTS;slot++)p4TileRefresh(p4Drive[slot],p4Choice[slot],s,now);
   else if(p4Page==P4_SENSORS&&p4SensorGroup==P4_WHEELS_TAB)p4WheelsRefresh();
-  else if(p4Page==P4_SENSORS)for(int slot=0;slot<6;slot++)p4TileRefresh(p4Sensor[slot],int(p4SensorGroup*6+slot),s,now);
+  else if(p4Page==P4_SENSORS&&p4SensorGroup==P4_TARGETS_TAB)p4TargetsRefresh(s,now);
+  else if(p4Page==P4_SENSORS)for(int slot=0;slot<6;slot++){
+    const uint8_t metric=P4_SENSOR_GROUP[p4SensorGroup][slot];
+    if(metric!=P4_NO_TILE)p4TileRefresh(p4Sensor[slot],metric,s,now);
+  }
   else if(p4Page==P4_TRIP)p4TripRefresh(now);
   else if(p4Page==P4_MORE)p4MoreRefresh(sound,now);
   else if(p4Page==P4_FAULTS)p4FaultsRefresh();

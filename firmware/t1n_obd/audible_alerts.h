@@ -31,10 +31,31 @@ struct CustomRule {
  bool enabled=false;Sensor sensor=Sensor::Coolant;Direction direction=Direction::Above;
  double threshold=230,hysteresis=5.4;uint32_t debounceMs=2000;
 };
+// Each slot starts as a useful, distinct rule, off until tapped ON: earlier
+// warnings than the built-in coolant (239 °F) and oil (266 °F) alerts, intake
+// heat soak, and over-revving.
+static const CustomRule DefaultRules[CustomCount]={
+ {false,Sensor::Coolant,Direction::Above,225,5.4,10000},
+ {false,Sensor::Oil,Direction::Above,255,9,10000},
+ {false,Sensor::Intake,Direction::Above,140,5.4,10000},
+ {false,Sensor::Rpm,Direction::Above,3800,100,2000},
+};
 struct Settings {
  bool enabled=false,customMute=false;uint8_t volume=10;Tone tone=Tone::Chime;
- CustomRule rules[CustomCount]{};
+ CustomRule rules[CustomCount]{DefaultRules[0],DefaultRules[1],DefaultRules[2],DefaultRules[3]};
 };
+// Older firmware filled every slot with the same unused rule (coolant above
+// 230 °F, off). Swap those for the slot's default; edited or enabled rules stay.
+inline bool upgradeUnusedRules(Settings &s){
+ bool changed=false;
+ for(uint8_t i=0;i<CustomCount;i++){
+  const CustomRule &r=s.rules[i];
+  if(!r.enabled&&r.sensor==Sensor::Coolant&&r.direction==Direction::Above&&r.threshold==230&&r.hysteresis==5.4&&r.debounceMs==2000){
+   s.rules[i]=DefaultRules[i];changed=true;
+  }
+ }
+ return changed;
+}
 inline bool validRule(const CustomRule &r){
  if((uint8_t)r.sensor>=(uint8_t)Sensor::Count||(uint8_t)r.direction>1)return false;
  const auto &s=Sensors[(uint8_t)r.sensor];

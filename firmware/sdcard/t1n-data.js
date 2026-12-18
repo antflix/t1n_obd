@@ -354,26 +354,30 @@
       };
       return {...data,notifications:(data.notifications||[]).map(n=>({...n,fault:enrich(n.fault,n.module)})),modules:data.modules.map(m=>({...m,codes:m.codes.map(f=>({...enrich(f,m.module),scanEpoch:m.lastScanEpoch}))})),events:data.events.map(e=>({...e,fault:enrich(e.fault,e.module)}))};
     }
-    async function clearEngineFaults({onProgress=()=>{}}={}) {
+    // One explicitly confirmed clear for one module (0 engine, 2 transmission).
+    // The only vehicle condition is that it is not moving; the scanner checks.
+    async function clearFaults({module=0,onProgress=()=>{}}={}) {
+      const name=module===2?'transmission':'engine';
       const before=await request('/api/monitor/faults');
-      const previous=before.modules?.find(m=>m.module===0);
-      if(!previous)throw failure('INVALID_FAULTS','Engine fault status is unavailable; no clear command sent');
-      // Exactly one explicitly confirmed clear command. Readback retries are GETs only.
-      const accepted=await faultAction('clear',{confirm:'parked-engine-off'});
-      onProgress('ECU accepted the clear command. Checking which engine codes remain…');
+      const previous=before.modules?.find(m=>m.module===module);
+      if(!previous)throw failure('INVALID_FAULTS',(module===2?'Transmission':'Engine')+' fault status is unavailable; no clear command sent');
+      // Exactly one clear command. Readback retries are GETs only.
+      const accepted=await faultAction('clear',{confirm:'stationary',module:String(module)});
+      onProgress('The '+name+' accepted the clear command. Checking which codes remain…');
       const deadline=Date.now()+30000;
       for(let attempt=0;attempt<15&&Date.now()<deadline;attempt++){
         let data;
         try{data=await faults();}catch(error){return {...accepted,verified:false,message:'Codes cleared, but the follow-up fault read failed: '+error.message+'. Read faults again to check.'};}
-        const engine=data.modules.find(m=>m.module===0);
-        if(engine?.baseline&&Number.isFinite(engine.lastScanUptimeMs)&&engine.lastScanUptimeMs!==previous.lastScanUptimeMs){
-          const count=engine.codes.length;
-          return {...accepted,verified:true,faults:data,remaining:count,message:'Clear accepted and verified. '+(count?count+' engine code'+(count===1?' is':'s are')+' still reported by the ECU.':'The new engine scan reports no codes.')+' Other modules were not cleared. Codes may return if the cause remains.'};
+        const now=data.modules.find(m=>m.module===module);
+        if(now?.baseline&&Number.isFinite(now.lastScanUptimeMs)&&now.lastScanUptimeMs!==previous.lastScanUptimeMs){
+          const count=now.codes.length;
+          return {...accepted,verified:true,faults:data,remaining:count,message:'Clear accepted and verified. '+(count?count+' '+name+' code'+(count===1?' is':'s are')+' still reported.':'The new '+name+' scan reports no codes.')+' Codes may return if the cause remains.'};
         }
         await new Promise(resolve=>setTimeout(resolve,2000));
       }
       return {...accepted,verified:false,message:'Codes cleared. The follow-up scan is still running; the list will refresh automatically.'};
     }
+    const clearEngineFaults=(options={})=>clearFaults({...options,module:0});
     function history(query) {
       const q = {module:Number(query.module),id:String(query.id),range:String(query.range || '24h')};
       if (!Number.isInteger(q.module) || q.module < 0 || q.module > 5 || !/^[a-z0-9_]+$/i.test(q.id) || !['1h','24h','7d','30d','all'].includes(q.range))
@@ -407,7 +411,7 @@
       result.then(() => pending.delete(key),() => pending.delete(key));
       return result.then(clone);
     }
-    return {request,snapshot,latest,history,faults,faultCatalog,guideAvailability,acknowledgeFault:id=>faultAction('ack',{id:String(id)}),clearEngineFaults,historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
+    return {request,snapshot,latest,history,faults,faultCatalog,guideAvailability,acknowledgeFault:id=>faultAction('ack',{id:String(id)}),clearFaults,clearEngineFaults,historyStatus:() => request('/api/history/status'),invalidateHistory:() => { cache.clear(); cacheGeneration++; }};
   }
   function prepareSeries(series) {
     if (!Array.isArray(series) || series.length > MAX_SERIES) throw failure('INVALID_SERIES','Select up to eight history series');

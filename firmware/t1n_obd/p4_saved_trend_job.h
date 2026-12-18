@@ -23,7 +23,8 @@ struct P4SavedTrendJob {
     static const char *const keys[]={"coolant","oilTemp","battery","rail",
       "boost","lowFuel","railTarget","boostTarget","intake","fuelTemp","egtPre",
       "egtPost","load","egr","boostDuty","fuelQty","rpm","speed",
-      "","","fuelRate","pedal1","drvCurrent","atmos"};  // MPG is derived, not saved
+      "","","fuelRate","pedal1","drvCurrent","atmos",
+      "","","","","","","maf","mafTarget"};  // MPG is derived; transmission not saved
     static const char *const ranges[]={"1h","24h","7d","30d","all"};
     if(!generation||metric>=sizeof(keys)/sizeof(*keys)||
        (unsigned)window>=sizeof(ranges)/sizeof(*ranges)||!*keys[metric])return false;

@@ -64,6 +64,16 @@ static void action(Form data,int code,unsigned before,unsigned added=0){
 }
 
 int main(int argc,char **argv){
+  {
+    // Distinct default rules; old identical unused slots are upgraded, edited or enabled ones kept.
+    audible::Settings s;
+    assert(s.rules[0].threshold==225&&s.rules[1].sensor==audible::Sensor::Oil&&s.rules[3].sensor==audible::Sensor::Rpm&&!s.rules[3].enabled);
+    for(const auto &r:s.rules)assert(audible::validRule(r));
+    for(auto &r:s.rules)r=audible::CustomRule{};
+    s.rules[2].enabled=true;s.rules[3].threshold=231;
+    assert(audible::upgradeUnusedRules(s)&&s.rules[0].threshold==225&&s.rules[1].sensor==audible::Sensor::Oil);
+    assert(s.rules[2].enabled&&s.rules[2].threshold==230&&s.rules[3].threshold==231&&!audible::upgradeUnusedRules(s));
+  }
   state.revision=23;state.hardware=audible::HardwareStatus::Ready;
   state.savedRevision=23;
   // Offline browser tests consume the real GET schema and submit their exact

@@ -82,6 +82,7 @@ static void audibleBegin(){
    audible::decode(bytes,sizeof(bytes),audibleSettings);
   pref.end();
  }
+ audible::upgradeUnusedRules(audibleSettings);  // stored on the next save
  audibleSavedRevision=audibleRevision;
  // Coexistence uses the scanner's actual pin constants, including all K channels.
  audible::PinUse uses[32];size_t n=0;

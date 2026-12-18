@@ -145,7 +145,7 @@ static void p4StartupRefresh() {
 // Wheels tab on the Sensors page: an overhead view of the van, each wheel
 // coloured by how far its speed is from the others, with each tire's
 // pressure once its Bluetooth sensor is assigned.
-static lv_obj_t *p4WheelPress[4],*p4WheelPanel,*p4WheelTyre[4],*p4WheelSpeed[4],*p4WheelShare[4],*p4WheelTitle,*p4WheelExplain,*p4WheelAvg[4],*p4WheelAvgNote,*p4WheelSource;
+static lv_obj_t *p4WheelPress[4],*p4WheelWhy[4],*p4WheelPanel,*p4WheelTyre[4],*p4WheelSpeed[4],*p4WheelShare[4],*p4WheelTitle,*p4WheelExplain,*p4WheelAvg[4],*p4WheelAvgNote,*p4WheelSource;
 static void p4BuildWheels(lv_obj_t *page) {
   p4WheelPanel=p4Card(page,0,64,992,384);
   // Van body seen from above, front at the top.
@@ -161,7 +161,9 @@ static void p4BuildWheels(lv_obj_t *page) {
     p4WheelSpeed[w]=p4Text(p4WheelPanel,"--",x,y+20,&lv_font_montserrat_28);
     p4WheelShare[w]=p4Text(p4WheelPanel,"",x,y+56,&lv_font_montserrat_20);
     p4WheelPress[w]=p4Text(p4WheelPanel,"",x,y+84,&lv_font_montserrat_20);
-    if(left)for(lv_obj_t *o:{n,p4WheelSpeed[w],p4WheelShare[w],p4WheelPress[w]}){lv_obj_set_width(o,132);lv_obj_set_style_text_align(o,LV_TEXT_ALIGN_RIGHT,0);}
+    // Why the pressure is amber or red: the gap the colour is judged on.
+    p4WheelWhy[w]=p4Text(p4WheelPanel,"",x,y+108,&lv_font_montserrat_14);
+    if(left)for(lv_obj_t *o:{n,p4WheelSpeed[w],p4WheelShare[w],p4WheelPress[w],p4WheelWhy[w]}){lv_obj_set_width(o,132);lv_obj_set_style_text_align(o,LV_TEXT_ALIGN_RIGHT,0);}
   }
   p4WheelTitle=p4Text(p4WheelPanel,"",500,20,&lv_font_montserrat_28); lv_obj_set_width(p4WheelTitle,470);
   lv_label_set_long_mode(p4WheelTitle,LV_LABEL_LONG_WRAP);
@@ -192,7 +194,22 @@ static void p4WheelsRefresh() {
     else if(t.heard)snprintf(text,sizeof(text),"%.1f psi",t.psi);
     else if(t.sensor[0])snprintf(text,sizeof(text),"-- psi");
     p4SetText(p4WheelPress[i],text);
-    p4Tint(p4WheelPress[i],t.heard&&t.ageMs>P4_TPMS_OLD_MS?p4Pal().dim:p4TpmsColor(t.level));
+    const bool old=t.heard&&t.ageMs>P4_TPMS_OLD_MS;
+    p4Tint(p4WheelPress[i],old?p4Pal().dim:p4TpmsColor(t.level));
+    // The colour compares pressures corrected to 68 F (a warm tire reads high),
+    // with the tire across the axle; say so, since the shown psi is uncorrected.
+    static const char *const shortName[4]={"FL","FR","RL","RR"};
+    char why[48]="";
+    const P4TpmsWheel &o=v.tpms.wheel[i^1];
+    if(t.heard&&!old&&(t.level==tpms::Watch||t.level==tpms::Low)){
+      const float min=tpms::minimumFor(v.tpms.alert,i);
+      if(!t.pressure)snprintf(why,sizeof(why),"reads 0 psi");
+      else if(o.heard&&o.pressure&&isfinite(o.adjusted)&&isfinite(t.adjusted)&&o.adjusted>t.adjusted&&
+              (t.level==tpms::Watch||o.adjusted-t.adjusted>=v.tpms.alert.diff-tpms::ClearMarginPsi-0.05f))
+        snprintf(why,sizeof(why),"%.1f psi below %s\nat 68 \xC2\xB0""F",double(o.adjusted-t.adjusted),shortName[i^1]);
+      else if(min>0)snprintf(why,sizeof(why),"under %.0f psi minimum",double(min));
+    }
+    p4SetText(p4WheelWhy[i],why);p4Tint(p4WheelWhy[i],p4TpmsColor(t.level));
   }
   const bool live=w.source&&w.fresh;
   int worst=-1;wheels::Level top=wheels::Unknown;

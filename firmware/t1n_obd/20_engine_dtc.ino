@@ -298,30 +298,60 @@ bool readDTCs(){
 
 bool parseHexString(String s,uint8_t*out,size_t&n,size_t maxn){s.replace(","," ");s.replace("-"," ");s.trim();n=0;int p=0;while(p<(int)s.length()&&n<maxn){while(p<(int)s.length()&&s[p]==' ')p++;if(p>=(int)s.length())break;int e=s.indexOf(' ',p);if(e<0)e=s.length();String t=s.substring(p,e);char*ep;long v=strtol(t.c_str(),&ep,16);if(*ep||v<0||v>255)return false;out[n++]=(uint8_t)v;p=e+1;}return n>0;}
 
-// Explicit engine-only clear, using the original scanner's service 14 00 00.
-// Never switches sessions, never runs from polling or from a GET request.
-const char *faultClearBlocked(){
+// Explicit fault clear for one module: the engine (service 14 00 00, as the
+// original scanner sends it) or the transmission (14 FF 00, all groups, on its
+// own K-line session). Never runs from polling or a GET request. The only
+// vehicle condition is that it is not moving: a fresh speed above 2 mph blocks
+// it. Stale or missing speed does not, so an engine-off clear still works.
+bool auxClearFaults(String &error);bool auxEnsure(ModuleId mod);  // 21_kline_context.ino
+static bool faultVehicleMoving(){return engSpeed.valid&&uint32_t(millis()-engSpeed.updatedMs)<5000&&engSpeed.value>3.5;}
+const char *faultClearBlocked(uint8_t module){
+ if(module!=0&&module!=2)return "Clearing is not available for this module yet";
  if(operatorOwns())return "Stop the active test or confirm physical recovery first.";
- if(!diagnosticSession||activeModule!=MOD_ENGINE)return "Engine ECU must be connected";
- if(busy||dtcScan.pending)return "Fault scan in progress; try again shortly";
- // Vehicle conditions are explicitly confirmed by the operator. Sequential or
- // stale live readings must not lock out a parked, engine-off clear request.
+ if(faultVehicleMoving())return "Stop the van first";
+ if(busy||dtcScan.pending)return "Fault scan in progress; try again in a few seconds";
+ if(module==0&&(!diagnosticSession||activeModule!=MOD_ENGINE))return "Engine ECU must be connected";
+ if(module==2&&!(auxActive()&&auxModule()==MOD_EGS)&&!auxSupported(MOD_EGS))return "Transmission is not connected";
  return "";
 }
-void faultClearRequest(){
- if(web.arg("confirm")!="parked-engine-off"){
-  web.send(400,"application/json","{\"error\":\"Confirm parked, engine stopped and ignition on\"}");return;
+// status: HTTP-style result (200 accepted, 409 blocked, 502 not confirmed).
+int faultClearModule(uint8_t module,String &message){
+ const char *blocked=faultClearBlocked(module);
+ if(blocked[0]){message=blocked;return 409;}
+ if(module==2){
+  if(!auxEnsure(MOD_EGS)){message="Transmission did not connect; nothing was cleared";return 502;}
+  String error;
+  if(!auxClearFaults(error)){
+   message="Transmission did not confirm code clearing";
+   if(error.length()){message+=": ";message+=error;}
+   message+="; previous fault list retained";return 502;
+  }
+  activity("Transmission fault clear explicitly requested and accepted");
+  message="Transmission codes cleared. Refreshing its fault list; codes may return.";
+  return 200;
  }
- const char *blocked=faultClearBlocked();
- if(blocked[0]){web.send(409,"application/json",String("{\"error\":\"")+blocked+"\"}");return;}
  const uint8_t payload[]={0x14,0x00,0x00};uint8_t response[256];size_t length=0;
  busy=true;bool okay=sendKwpPayload(payload,sizeof(payload),response,length,900);busy=false;
  const uint8_t *p=nullptr;size_t size=0;
  if(!okay||!responsePayload(response,length,p,size)||size<1||p[0]!=0x54){
-  web.send(502,"application/json","{\"error\":\"ECU did not confirm code clearing; previous fault list retained\"}");return;
+  message="ECU did not confirm code clearing; previous fault list retained";return 502;
  }
  // Read back real ECU results. Acceptance alone must never empty the UI list.
  activity("Engine fault clear explicitly requested and accepted");
  bool readOkay=readDTCs();lastDtcScanMs=millis();
- web.send(200,"application/json",readOkay?"{\"ok\":true,\"message\":\"Clear accepted. Refreshing ECU fault results; faults may return.\"}":"{\"ok\":true,\"message\":\"Clear accepted, but readback failed. Previous fault list retained.\"}");
+ message=readOkay?"Clear accepted. Refreshing ECU fault results; faults may return.":"Clear accepted, but readback failed. Previous fault list retained.";
+ return 200;
 }
+void faultClearRequest(){
+ const String confirm=web.arg("confirm");
+ if(confirm!="stationary"&&confirm!="parked-engine-off"){
+  web.send(400,"application/json","{\"error\":\"Confirm the clear request\"}");return;
+ }
+ const String m=web.arg("module");
+ if(m.length()&&m!="0"&&m!="2"){web.send(400,"application/json","{\"error\":\"Unknown module\"}");return;}
+ const uint8_t module=m=="2"?2:0;
+ String message;const int status=faultClearModule(module,message);
+ if(status==200)web.send(200,"application/json",String("{\"ok\":true,\"message\":\"")+message+"\"}");
+ else web.send(status,"application/json",String("{\"error\":\"")+message+"\"}");
+}
+

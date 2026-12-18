@@ -28,8 +28,42 @@ static P4FaultsSnapshot p4ReadFaults() {
 }
 dtc_pack::Pack dtcPackRead();  // 40_dtc_pack.ino
 
+// Clear codes: the touchscreen queues one request for a module; the main loop
+// sends it (faultClearModule, the same path as the web page) and posts the
+// result. One request at a time.
+struct P4FaultClear { bool asked; uint8_t module; uint32_t done; int status; char message[112]; };
+static P4FaultClear p4FaultClearShared{};
+static bool p4FaultQueueClear(uint8_t module) {
+  portENTER_CRITICAL(&p4SnapshotLock);
+  const bool ok=!p4FaultClearShared.asked;
+  if(ok){p4FaultClearShared.asked=true;p4FaultClearShared.module=module;}
+  portEXIT_CRITICAL(&p4SnapshotLock);
+  return ok;
+}
+static P4FaultClear p4FaultClearRead() {
+  portENTER_CRITICAL(&p4SnapshotLock);const P4FaultClear c=p4FaultClearShared;portEXIT_CRITICAL(&p4SnapshotLock);
+  return c;
+}
+#ifndef P4_NATIVE_UI_TEST
+int faultClearModule(uint8_t module,String &message);  // 20_engine_dtc.ino
+// Main diagnostic task only.
+static void p4ApplyFaultClear() {
+  const P4FaultClear asked=p4FaultClearRead();
+  if(!asked.asked)return;
+  String message;const int status=faultClearModule(asked.module,message);
+  portENTER_CRITICAL(&p4SnapshotLock);
+  p4FaultClearShared.asked=false;p4FaultClearShared.status=status;p4FaultClearShared.done++;
+  snprintf(p4FaultClearShared.message,sizeof(p4FaultClearShared.message),"%s",message.c_str());
+  portEXIT_CRITICAL(&p4SnapshotLock);
+}
+#endif
+
 static constexpr uint8_t P4_FAULT_MODULES[2]={0,2};
 static const char *const P4_FAULT_TAB[2]={"Engine","Transmission"};
+static lv_obj_t *p4FaultClearButton;
+static uint32_t p4FaultClearArmedUntil=0,p4FaultClearSeen=0;
+static int p4FaultClearArmedTab=-1;
+static bool p4FaultClearWaiting=false;
 static lv_obj_t *p4FaultTabs[2],*p4FaultSummary,*p4FaultList,*p4FaultTitle,*p4FaultStatus,*p4FaultBody,*p4FaultGuide,*p4FaultGuideNote;
 static int p4FaultTab=0,p4FaultSel=0,p4FaultShownTab=-1,p4FaultShownSel=-1;
 static uint32_t p4FaultShownRev=0;
@@ -617,6 +651,17 @@ static void p4FaultTabClicked(lv_event_t *e) {
   if(p4Swiping())return;
   p4FaultTab=int(intptr_t(lv_event_get_user_data(e)));p4FaultSel=0;p4FaultsRefresh(true);
 }
+// Two taps: the first arms the button for 4 s, the second sends the clear.
+static void p4FaultClearClicked(lv_event_t *) {
+  if(p4Swiping()||p4FaultClearWaiting)return;
+  const uint32_t now=millis();
+  if(p4Driving()){p4ShowToast("Stop the van to clear codes");return;}
+  const bool armed=p4FaultClearArmedTab==p4FaultTab&&p4FaultClearArmedUntil&&int32_t(p4FaultClearArmedUntil-now)>0;
+  if(!armed){p4FaultClearArmedTab=p4FaultTab;p4FaultClearArmedUntil=now+4000;if(!p4FaultClearArmedUntil)p4FaultClearArmedUntil=1;p4FaultsRefresh();return;}
+  p4FaultClearArmedUntil=0;p4FaultClearArmedTab=-1;
+  if(!p4FaultQueueClear(P4_FAULT_MODULES[p4FaultTab])){p4ShowToast("A clear is already running");return;}
+  p4FaultClearWaiting=true;p4FaultsRefresh();
+}
 static void p4FaultGuideClicked(lv_event_t *) {
   if(p4Swiping()||!p4FaultResolved.guideCount||p4FaultResolved.family<0)return;
   if(!p4GuideOpenPage())return;
@@ -643,8 +688,10 @@ static void p4FaultLibraryClicked(lv_event_t *) {
   }else p4GuideShowFamilies();
 }
 static void p4FaultsBuild(lv_obj_t *page) {
-  for(int i=0;i<2;i++){p4FaultTabs[i]=p4Button(page,P4_FAULT_TAB[i],i*212,0,204,52,p4FaultTabClicked,(void*)(intptr_t)i);p4Check(p4FaultTabs[i],i==p4FaultTab);}
-  p4FaultSummary=p4Text(page,"",436,15,&lv_font_montserrat_20,&p4StyleMuted);
+  for(int i=0;i<2;i++){p4FaultTabs[i]=p4Button(page,P4_FAULT_TAB[i],i*178,0,170,52,p4FaultTabClicked,(void*)(intptr_t)i);p4Check(p4FaultTabs[i],i==p4FaultTab);}
+  p4FaultSummary=p4Text(page,"",366,8,&lv_font_montserrat_14,&p4StyleMuted);
+  lv_obj_set_width(p4FaultSummary,214);lv_label_set_long_mode(p4FaultSummary,LV_LABEL_LONG_WRAP);
+  p4FaultClearButton=p4Button(page,"",588,0,176,52,p4FaultClearClicked,nullptr);
   p4Button(page,LV_SYMBOL_LIST "  Procedures",772,0,220,52,p4FaultLibraryClicked);
   p4FaultList=lv_obj_create(page);lv_obj_remove_style_all(p4FaultList);
   lv_obj_set_pos(p4FaultList,0,64);lv_obj_set_size(p4FaultList,372,384);
@@ -736,6 +783,23 @@ static void p4FaultsSummary(const P4FaultsSnapshot &s) {
     snprintf(text,sizeof(text),"%u code%s  \xE2\x80\xA2  scanned %s",unsigned(m.count),m.count==1?"":"s",age);
   }
   p4SetText(p4FaultSummary,text);
+  // Clear button: armed, waiting for the scanner, or ready.
+  const uint32_t now=millis();
+  const P4FaultClear result=p4FaultClearRead();
+  if(p4FaultClearWaiting&&result.done!=p4FaultClearSeen){
+    p4FaultClearWaiting=false;
+    p4ShowToast(result.message[0]?result.message:(result.status==200?"Codes cleared":"Codes not cleared"));
+  }
+  if(!p4FaultClearWaiting)p4FaultClearSeen=result.done;
+  if(p4FaultClearArmedUntil&&int32_t(p4FaultClearArmedUntil-now)<=0){p4FaultClearArmedUntil=0;p4FaultClearArmedTab=-1;}
+  const bool armed=p4FaultClearArmedTab==p4FaultTab&&p4FaultClearArmedUntil;
+  char label[48];
+  if(p4FaultClearWaiting)snprintf(label,sizeof(label),"Clearing...");
+  else if(armed)snprintf(label,sizeof(label),"Tap to confirm");
+  else snprintf(label,sizeof(label),LV_SYMBOL_TRASH "  Clear codes");
+  p4SetText(lv_obj_get_child(p4FaultClearButton,0),label);
+  p4Enable(p4FaultClearButton,!p4FaultClearWaiting&&(m.count>0||armed));
+  lv_obj_set_style_bg_color(p4FaultClearButton,lv_color_hex(armed?p4Pal().bad:p4Pal().raised),0);
 }
 static void p4FaultsRefresh(bool force) {
   if(!p4FaultList)return;

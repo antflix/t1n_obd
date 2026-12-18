@@ -72,32 +72,40 @@ function FaultCard({f, open, onToggle}) {
   );
 }
 
-function ClearDialog({open, onClose, onDone, clear}) {
-  const [checks, setChecks] = useState({parked: false, engine: false, ignition: false, recorded: false});
-  const [state, setState] = useState({busy: false, message: ''});
-  const ready = Object.values(checks).every(Boolean);
+// Clear codes on the engine and/or transmission. The only condition is that the
+// van is not moving; the scanner checks speed and says why if it refuses.
+function ClearDialog({open, onClose, onDone, clear, modules}) {
+  const options = [0, 2].map(m => ({module: m, name: MODULE_NAMES[m], count: modules.find(x => x.module === m)?.codes.length ?? 0,
+    status: (clear?.modules || [{module: 0, available: clear?.available, reason: clear?.reason}]).find(x => x.module === m) || {available: false, reason: 'Not supported by this firmware'}}));
+  const [pick, setPick] = useState(null);
+  const [state, setState] = useState({busy: false, results: []});
+  useEffect(() => { if (open) { setPick(null); setState({busy: false, results: []}); } }, [open]);
+  const chosen = pick || options.filter(o => o.count > 0 && o.status.available).map(o => o.module);
   const run = async () => {
-    setState({busy: true, message: 'Sending one clear command to the engine computer…'});
-    try {
-      const r = await client.clearEngineFaults({onProgress: message => setState({busy: true, message})});
-      setState({busy: false, message: r.message, done: true, verified: r.verified});
-      onDone();
-    } catch (e) { setState({busy: false, message: 'Not cleared: ' + e.message, error: true}); }
+    const results = [];
+    for (const m of chosen) {
+      const o = options.find(x => x.module === m);
+      setState({busy: true, results, message: 'Clearing ' + o.name + ' codes…'});
+      try { const r = await client.clearFaults({module: m, onProgress: message => setState({busy: true, results, message})}); results.push({name: o.name, ok: true, verified: r.verified, message: r.message}); }
+      catch (e) { results.push({name: o.name, ok: false, message: 'Not cleared: ' + e.message}); }
+    }
+    setState({busy: false, results, done: true});
+    onDone();
   };
-  const box = (key, label) => <label class="check"><input type="checkbox" checked={checks[key]} disabled={state.busy || state.done} onChange={e => setChecks({...checks, [key]: e.currentTarget.checked})} /><span>{label}</span></label>;
+  const toggle = m => setPick(chosen.includes(m) ? chosen.filter(x => x !== m) : [...chosen, m]);
   return (
-    <Modal open={open} onClose={state.busy ? null : onClose} title="Clear engine codes" tone="bad" footer={state.done ? <Button variant="primary" onClick={onClose}>Done</Button> : <>
+    <Modal open={open} onClose={state.busy ? null : onClose} title="Clear fault codes" tone="bad" footer={state.done ? <Button variant="primary" onClick={onClose}>Done</Button> : <>
       <Button onClick={onClose} disabled={state.busy}>Cancel</Button>
-      <Button variant="danger" disabled={!ready || state.busy || !clear?.available} onClick={run}>{state.busy ? 'Clearing…' : 'Clear engine codes'}</Button></>}>
-      <Notice tone="warn" title="This erases diagnostic evidence">Stored codes and their freeze-frame data are deleted from the engine computer. Codes come back if the fault is still there. Only the engine is cleared; transmission and other modules are not.</Notice>
-      <div class="stack" style={{gap: 10, margin: '16px 0'}}>
-        {box('parked', 'The van is parked with the parking brake set')}
-        {box('engine', 'The engine is OFF')}
-        {box('ignition', 'The ignition is ON (key in RUN)')}
-        {box('recorded', 'I have written down or exported the current codes')}
+      <Button variant="danger" icon="trash" disabled={state.busy || !chosen.length} onClick={run}>{state.busy ? 'Clearing…' : 'Clear ' + (chosen.length === 2 ? 'both' : chosen.length ? options.find(o => o.module === chosen[0]).name.toLowerCase() : '') + ' codes'}</Button></>}>
+      <p class="muted" style={{marginTop: 0}}>Stored codes and their freeze-frame data are erased from the module. Codes come back if the fault is still there. The van must be stopped; the engine can be running.</p>
+      <div class="stack" style={{gap: 10, margin: '12px 0'}}>
+        {options.map(o => (
+          <label class="check"><input type="checkbox" checked={chosen.includes(o.module)} disabled={state.busy || state.done || !o.status.available} onChange={() => toggle(o.module)} />
+            <span><b>{o.name}</b> · {o.count} code{o.count === 1 ? '' : 's'}{!o.status.available && <span class="muted"> · {o.status.reason}</span>}</span></label>
+        ))}
       </div>
-      {!clear?.available && <Notice tone="info">{clear?.reason || 'Clearing is unavailable right now.'}</Notice>}
-      {state.message && <Notice tone={state.error ? 'bad' : state.done ? (state.verified ? 'ok' : 'info') : 'info'}>{state.busy && <Progress value={0.5} />}{state.message}</Notice>}
+      {state.busy && <Notice tone="info"><Progress value={0.5} />{state.message}</Notice>}
+      {state.results.map(r => <Notice tone={!r.ok ? 'bad' : r.verified ? 'ok' : 'info'} title={r.name}>{r.message}</Notice>)}
     </Modal>
   );
 }
@@ -192,7 +200,7 @@ export function Faults({focus}) {
           {unread.length > 0 && <Button icon="check" onClick={markAll} disabled={marking}>{marking ? 'Marking…' : 'Mark ' + unread.length + ' as read'}</Button>}
           <Button icon="download" onClick={exportCodes} disabled={!total}>Export</Button>
           <Button icon="refresh" onClick={() => faults.refresh()}>Refresh</Button>
-          <Button variant="danger" icon="trash" onClick={() => setClearOpen(true)} disabled={!modules.some(m => m.module === 0)}>Clear engine codes</Button>
+          <Button variant="danger" icon="trash" onClick={() => setClearOpen(true)} disabled={!modules.some(m => m.module === 0 || m.module === 2)}>Clear codes</Button>
         </div>
       </div>
       {packError && <Notice tone="warn" title="Fault descriptions unavailable">{packError.message}. Codes are still shown.</Notice>}
@@ -242,7 +250,7 @@ export function Faults({focus}) {
           )}
         </>
       )}
-      <ClearDialog open={clearOpen} clear={data?.clear} onClose={() => setClearOpen(false)} onDone={() => { faults.refresh(); toast('Engine clear finished. Check the result above.', 'info'); }} />
+      <ClearDialog open={clearOpen} clear={data?.clear} modules={modules} onClose={() => setClearOpen(false)} onDone={() => faults.refresh()} />
     </div>
   );
 }

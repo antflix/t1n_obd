@@ -125,6 +125,32 @@ bool auxReadFaults(){
   kSwap();
   return ok;
 }
+// Make sure the auxiliary context holds a session with this module (a
+// transmission clear while it is between scheduled visits).
+bool auxEnsure(ModuleId mod){
+  if(kAuxActive)return auxModule()==mod;
+  return auxStart(mod,60000);
+}
+// Clear the auxiliary module's stored faults (transmission: 14 FF 00, all
+// groups), then read them back. One request; never retried.
+bool auxClearFaults(String &error){
+  if(!kAuxActive||kAuxLoaded||busy){error="K-line busy";return false;}
+  kSwap();
+  bool ok=false;
+  if(diagnosticSession&&activeModule==MOD_EGS){
+    if(dtcScan.pending)finishDtcScan();
+    const uint8_t payload[]={0x14,0xFF,0x00};uint8_t r[256];size_t n=0;
+    busy=true;const bool sent=sendKwpPayload(payload,sizeof(payload),r,n,1500);busy=false;
+    const uint8_t *p=nullptr;size_t pn=0;
+    if(!sent)error=lastError;
+    else if(!responsePayload(r,n,p,pn)||pn<1)error="unreadable reply";
+    else if(p[0]==0x7F&&pn>=3)error="module refused (NRC "+hex2(p[2])+")";
+    else if(p[0]!=0x54)error="unexpected reply "+bytesHex(p,pn);
+    else{ok=true;dtcDetailBeginSession((uint8_t)activeModule);readDTCs();}
+  } else error="transmission session not open";
+  kSwap();
+  return ok;
+}
 void kContextBegin(){
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
   kParked.port=&KLAux;

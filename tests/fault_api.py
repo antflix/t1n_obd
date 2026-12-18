@@ -16,7 +16,7 @@ fake=r'''
 #include "fault_inbox.h"
 #include "egs_freeze_frame.h"
 FaultInbox faultInbox;std::string faultInboxError;
-const char *faultClearBlocked(){return "Not connected";}
+const char *faultClearBlocked(unsigned char){return "Not connected";}
 class String:public std::string{public:using std::string::string;String()=default;String(const std::string &s):std::string(s){}};
 std::string disk;bool mounted=true,failOpen=false,failRead=false;size_t maxRead=0;
 struct File{bool valid=false;size_t cursor=0;explicit operator bool()const{return valid;}size_t size(){return disk.size();}bool seek(size_t p){cursor=p;return true;}int read(uint8_t *p,size_t n){maxRead=std::max(maxRead,n);assert(n<=2048);if(failRead)return -1;memcpy(p,disk.data()+cursor,n);return n;}void close(){}};
