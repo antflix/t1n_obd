@@ -285,7 +285,13 @@ void selfUpdateTick() {
   // requests, storage writes or K-line work compete with the download and the
   // flash writes. The touchscreen task keeps showing progress.
   if(suOwnsLines&&suTaskRunning){
-    while(suTaskRunning)delay(20);
+    const uint32_t start=millis();
+    while(suTaskRunning){
+      // A stuck download must not leave the scanner frozen. The boot slot only
+      // changes once the image is complete and checked, so a restart is safe.
+      if(millis()-start>300000UL){ suFlushNotes(); activity("Online update: the download did not finish in 5 minutes; restarting"); delay(300); ESP.restart(); }
+      delay(20);
+    }
     suFlushNotes();
   }
   selfUpdateHealthTick();

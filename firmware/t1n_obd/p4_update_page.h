@@ -18,7 +18,7 @@ static void p4UpdateClose(lv_event_t *) {
 }
 static void p4UpdateNowClicked(lv_event_t *) {
   if(p4Driving()){p4ShowToast("Stop the van to install the update");return;}
-  if(!selfUpdateEnqueue(selfupdate::Ask::Install))p4ShowToast("Busy. Try again.");
+  if(!selfUpdateEnqueue(selfupdate::Ask::Install))p4ShowToast("Still working on the last request. If this lasts, unplug the scanner for 10 s.");
 }
 static void p4UpdateCheckClicked(lv_event_t *) {
   if(!selfUpdateEnqueue(selfupdate::Ask::Check))p4ShowToast("Busy. Try again.");
