@@ -76,14 +76,20 @@ static void suCheckTask(void *) {
     if(!suBegin(http,tls,plain,suUrl))why="Could not start the update check.";
     else {
       const int code=http.GET();
-      if(code!=200)why=suNetError(code);
+      if(code==404)why="nothing published";
+      else if(code!=200)why=suNetError(code);
       else if(http.getSize()>(int)selfupdate::MaxManifest)why="The update file is too large.";
       else { const String text=http.getString(); ok=suVerify(text,m,why); }
       http.end();
     }
   }
-  suLastOk=ok;
-  if(!ok){
+  // Nothing published yet (or the release was withdrawn) is not a fault.
+  const bool nothing=!ok&&why=="nothing published";
+  suLastOk=ok||nothing;
+  if(nothing){
+    selfUpdateEdit([](selfupdate::View &v){ v.state=selfupdate::State::UpToDate;
+      selfupdate::copy(v.message,sizeof(v.message),"No update has been published yet."); v.checkedMs=millis()|1; });
+  } else if(!ok){
     suFail(why);
   } else if(strcmp(m.board,"p4")){
     suFail("The published update is for a different scanner board.");
@@ -108,7 +114,7 @@ static void suCheckTask(void *) {
       });
     }
   }
-  if(!ok)selfUpdateEdit([](selfupdate::View &v){ v.checkedMs=millis()|1; });
+  if(!ok&&!nothing)selfUpdateEdit([](selfupdate::View &v){ v.checkedMs=millis()|1; });
   suTaskRunning=false;
   vTaskDelete(nullptr);
 }
