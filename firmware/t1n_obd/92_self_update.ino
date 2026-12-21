@@ -29,13 +29,27 @@ static char suBad[48];                        // a version that already failed t
 static constexpr uint32_t SU_RETRY_MS=15UL*60000UL,SU_DAILY_MS=24UL*3600000UL,SU_WAKE_GAP_MS=30UL*60000UL;
 
 bool selfUpdateOwnsLines() { return suOwnsLines; }
+
+// The activity log is a String the loop owns: the update tasks leave their
+// lines here and selfUpdateTick() writes them.
+static char suNotes[4][160]; static uint8_t suNoteCount=0;
+static void suNote(const String &text) {
+  portENTER_CRITICAL(&selfUpdateMux);
+  if(suNoteCount<4){ strncpy(suNotes[suNoteCount],text.c_str(),sizeof(suNotes[0])-1); suNotes[suNoteCount][sizeof(suNotes[0])-1]=0; suNoteCount++; }
+  portEXIT_CRITICAL(&selfUpdateMux);
+}
+static void suFlushNotes() {
+  char lines[4][160]; uint8_t n;
+  portENTER_CRITICAL(&selfUpdateMux); n=suNoteCount; memcpy(lines,suNotes,sizeof(lines)); suNoteCount=0; portEXIT_CRITICAL(&selfUpdateMux);
+  for(uint8_t i=0;i<n;i++)activity(String("Online update: ")+lines[i]);
+}
 bool selfUpdateBusy() { return suTaskRunning||suRestartReady; }
 
 static void suSetState(selfupdate::State state,const char *message) {
   selfUpdateEdit([&](selfupdate::View &v){ v.state=state; selfupdate::copy(v.message,sizeof(v.message),message); });
 }
 static void suFail(const String &why) {
-  activity("Online update: "+why);
+  suNote(why);
   suSetState(selfupdate::State::Failed,why.c_str());
 }
 
@@ -103,7 +117,7 @@ static void suCheckTask(void *) {
     if(!next||m.size>next->size){ suFail("The new version is too large for this scanner."); }
     else {
       suManifest=m;
-      activity(String("Online update: version ")+m.version+" is available");
+      suNote(String("version ")+m.version+" is available");
       selfUpdateEdit([&](selfupdate::View &v){
         const bool same=!strcmp(v.latest,m.version);
         v.state=selfupdate::State::Available; v.percent=0; v.checkedMs=millis()|1;
@@ -173,7 +187,7 @@ static void suInstallTask(void *) {
   if(ok){
     Preferences p;
     if(p.begin("t1nupd",false)){p.putString("try",m.version);p.putString("from",FIRMWARE_VERSION);p.end();}
-    activity(String("Online update: version ")+m.version+" installed; restarting into it when the van is stopped");
+    suNote(String("version ")+m.version+" installed; restarting into it when the van is stopped");
     selfUpdateEdit([](selfupdate::View &v){ v.state=selfupdate::State::Restarting; v.percent=100;
       selfupdate::copy(v.message,sizeof(v.message),"Installed. Restarting..."); });
     suRestartReady=true;
@@ -266,6 +280,14 @@ static void selfUpdateHealthTick() {
 }
 
 void selfUpdateTick() {
+  suFlushNotes();
+  // While the image downloads, hold the loop as a manual upload does: no web
+  // requests, storage writes or K-line work compete with the download and the
+  // flash writes. The touchscreen task keeps showing progress.
+  if(suOwnsLines&&suTaskRunning){
+    while(suTaskRunning)delay(20);
+    suFlushNotes();
+  }
   selfUpdateHealthTick();
   const selfupdate::Ask ask=selfUpdateTake();
   String why;

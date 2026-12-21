@@ -1,5 +1,5 @@
-1.10.84-p4-antlink-web-r17
+1.10.85-p4-antlink-web-r18
+- Online updates pause everything else while downloading, like a manual upload
 - Says "No update has been published yet" instead of showing an error
-- Updates itself over any Wi-Fi with internet, and asks before installing
 - If a new version does not start properly, it goes back to the old one by itself
 - Remembers up to 8 Wi-Fi networks (add your phone hotspot) and joins the strongest
