@@ -44,7 +44,7 @@ static void p4WifiBack(lv_event_t *) {
 static void p4WifiSubmit() {
   if(!p4WifiField||p4Driving())return;
   const char *password=lv_textarea_get_text(p4WifiField);
-  if(!p4wifi::valid(p4WifiChosen.ssid,password)){p4SetText(p4WifiHint,"Password must be 8 to 63 characters.");return;}
+  if(!(p4WifiChosen.saved&&!password[0])&&!p4wifi::valid(p4WifiChosen.ssid,password)){p4SetText(p4WifiHint,"Password must be 8 to 63 characters.");return;}
   p4wifi::Request r{}; r.ask=p4wifi::Ask::Connect;
   memcpy(r.ssid,p4WifiChosen.ssid,sizeof(r.ssid)); snprintf(r.password,sizeof(r.password),"%s",password);
   const bool queued=p4WifiEnqueue(r);
@@ -54,6 +54,13 @@ static void p4WifiSubmit() {
   p4WifiBack(nullptr); p4WifiRefresh();
 }
 static void p4WifiConnectClicked(lv_event_t *) { p4WifiSubmit(); }
+static void p4WifiForgetClicked(lv_event_t *) {
+  if(!p4WifiEntry||p4Driving())return;
+  p4wifi::Request r{}; r.ask=p4wifi::Ask::Forget; memcpy(r.ssid,p4WifiChosen.ssid,sizeof(r.ssid));
+  if(!p4WifiEnqueue(r)){p4ShowToast("Wi-Fi is busy. Try again.");return;}
+  char message[64]; snprintf(message,sizeof(message),"Forgetting %s...",p4WifiChosen.ssid); p4WifiAsked(message);
+  p4WifiBack(nullptr); p4WifiRefresh();
+}
 static void p4WifiKeyboard(lv_event_t *event) {
   if(lv_event_get_code(event)==LV_EVENT_READY)p4WifiSubmit();
   else if(lv_event_get_code(event)==LV_EVENT_CANCEL)p4WifiBack(nullptr);
@@ -78,7 +85,8 @@ static void p4WifiChoose(lv_event_t *event) {
   p4WifiField=lv_textarea_create(p4WifiEntry); lv_obj_set_pos(p4WifiField,24,48); lv_obj_set_size(p4WifiField,760,60);
   lv_textarea_set_one_line(p4WifiField,true); lv_textarea_set_password_mode(p4WifiField,true);
   lv_textarea_set_max_length(p4WifiField,63); lv_obj_set_style_text_font(p4WifiField,&lv_font_montserrat_24,0);
-  lv_textarea_set_placeholder_text(p4WifiField,p4WifiChosen.open?"Open network: leave blank":"Wi-Fi password");
+  lv_textarea_set_placeholder_text(p4WifiField,p4WifiChosen.saved?"Saved: leave blank to use the saved password":
+    p4WifiChosen.open?"Open network: leave blank":"Wi-Fi password");
   lv_obj_add_state(p4WifiField,LV_STATE_FOCUSED);
   p4WifiReveal=p4Button(p4WifiEntry,LV_SYMBOL_EYE_OPEN "  Show",800,48,200,60,p4WifiRevealClicked);
   const P4Palette &pal=p4Pal();
@@ -100,7 +108,8 @@ static void p4WifiChoose(lv_event_t *event) {
   lv_obj_add_event_cb(p4WifiField,p4WifiKeyboard,LV_EVENT_READY,nullptr);
   p4Button(p4WifiEntry,LV_SYMBOL_LEFT "  Back",24,456,240,64,p4WifiBack);
   p4WifiHint=p4Text(p4WifiEntry,"",280,476,&lv_font_montserrat_20,&p4StyleMuted);
-  lv_label_set_long_mode(p4WifiHint,LV_LABEL_LONG_CLIP); lv_obj_set_width(p4WifiHint,450);
+  lv_label_set_long_mode(p4WifiHint,LV_LABEL_LONG_CLIP); lv_obj_set_width(p4WifiHint,p4WifiChosen.saved?220:450);
+  if(p4WifiChosen.saved)p4Button(p4WifiEntry,LV_SYMBOL_TRASH "  Forget",516,456,228,64,p4WifiForgetClicked);
   p4WifiConnect=p4Button(p4WifiEntry,LV_SYMBOL_OK "  Connect",760,456,240,64,p4WifiConnectClicked);
 }
 static void p4WifiRows(const p4wifi::View &v) {
@@ -115,7 +124,9 @@ static void p4WifiRows(const p4wifi::View &v) {
     lv_obj_t *name=p4Text(row,n.ssid,20,0,&lv_font_montserrat_24);
     lv_label_set_long_mode(name,LV_LABEL_LONG_DOT); lv_obj_set_width(name,640); lv_obj_align(name,LV_ALIGN_LEFT_MID,20,0);
     if(!strcmp(n.ssid,v.ssid))p4Tint(name,v.connected?p4Pal().ok:p4Pal().text);
-    char detail[48]; snprintf(detail,sizeof(detail),"%s%s  " LV_SYMBOL_WIFI,n.open?"Open   ":"",p4WifiSignal(n.rssi));
+    char detail[48];
+    if(n.rssi==p4wifi::OutOfRange)snprintf(detail,sizeof(detail),"Saved   not in range");
+    else snprintf(detail,sizeof(detail),"%s%s%s  " LV_SYMBOL_WIFI,n.saved?"Saved   ":"",n.open?"Open   ":"",p4WifiSignal(n.rssi));
     lv_obj_t *signal=p4Text(row,detail,0,0,&lv_font_montserrat_20,&p4StyleMuted); lv_obj_align(signal,LV_ALIGN_RIGHT_MID,-20,0);
   }
 }
@@ -137,7 +148,7 @@ static void p4WifiRefresh() {
   p4SetText(p4WifiStatus,text); p4Tint(p4WifiStatus,v.connected?p4Pal().ok:p4Pal().warn);
   const bool scanning=v.scan==p4wifi::Scan::Running||!strcmp(p4WifiLocal,"Scanning...");
   const char *message=p4WifiLocal[0]?p4WifiLocal:v.message[0]?v.message:
-    v.scan==p4wifi::Scan::Done?"Tap a network to enter its password.":"";
+    v.scan==p4wifi::Scan::Done?"Tap a network to join it. Saved ones can be forgotten.":"";
   p4SetText(p4WifiMessage,message);
   p4SetText(lv_obj_get_child(p4WifiScan,0),scanning?"Scanning...":LV_SYMBOL_REFRESH "  Scan again");
   p4Enable(p4WifiScan,!scanning&&!locked);

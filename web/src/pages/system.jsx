@@ -92,7 +92,6 @@ function Network() {
   const [show, setShow] = useState(false);
   const [saving, setSaving] = useState(false);
   const w = wifi.data;
-  useEffect(() => { if (w && !ssid) setSsid(w.ssid || ''); }, [w?.ssid]);
   const doScan = async () => {
     setScanning(true);
     try { const r = await api.wifiScan(); setScan([...r.networks].sort((a, b) => b.rssi - a.rssi)); }
@@ -101,12 +100,19 @@ function Network() {
   };
   const save = async e => {
     e.preventDefault();
-    if (!confirm('Save "' + ssid + '" and reconnect? This page will lose the scanner until it joins the new network. If it fails, connect to the scanner\'s own access point at 192.168.4.1.')) return;
+    if (!confirm('Save "' + ssid + '" and switch to it now? This page will lose the scanner until it joins that network. If it fails, connect to the scanner\'s own access point at 192.168.4.1.')) return;
     setSaving(true);
-    try { await api.saveWifi(ssid.trim(), password); toast('Saved. The scanner is reconnecting.', 'ok'); setPassword(''); }
+    try { await api.saveWifi(ssid.trim(), password); toast('Saved. The scanner is joining ' + ssid.trim() + '.', 'ok'); setPassword(''); setSsid(''); }
     catch (err) { toast(err.message, 'bad'); }
     finally { setSaving(false); }
   };
+  const forget = async name => {
+    const current = w && name === w.ssid;
+    if (!confirm('Forget "' + name + '"?' + (current ? ' The scanner is using it now and will switch to another saved network, or to its own access point (192.168.4.1) if none is in range.' : ''))) return;
+    try { await api.forgetWifi(name); toast('Forgot ' + name, 'ok'); wifi.refresh?.(); }
+    catch (err) { toast(err.message, 'bad'); }
+  };
+  const saved = w?.saved || [];
   const bars = rssi => (rssi >= -55 ? 4 : rssi >= -67 ? 3 : rssi >= -75 ? 2 : 1);
   return (
     <div class="grid grid-2">
@@ -117,16 +123,24 @@ function Network() {
           ['Disconnects', w.staDisconnectEvents + (w.disconnectReason >= 0 ? ' · ' + w.disconnectExplanation : '')], ['Connection attempts', w.connectAttempts]
         ]} /> : <Spinner />}
       </Card>
-      <Card title="Change network" icon="settings" subtitle="Only needed if the built-in network stops working. Saved settings override the build settings.">
+      <Card title="Saved networks" icon="wifi" subtitle="The scanner joins the strongest of these that is in range. Add a phone hotspot to get updates on the road.">
+        {w ? (saved.length ? (
+          <div class="table-wrap"><table class="table"><tbody>{saved.map(n => (
+            <tr><td>{n}</td><td>{n === w.ssid && w.statusCode === 3 ? <Badge tone="ok" dot>Connected</Badge> : n === w.ssid ? <Badge tone="warn">Trying</Badge> : null}</td>
+              <td class="r"><Button size="sm" variant="ghost" onClick={() => forget(n)}>Forget</Button></td></tr>
+          ))}</tbody></table></div>
+        ) : <Notice tone="warn" title="No saved network">Add one below. Until then the scanner only offers its own access point at 192.168.4.1.</Notice>) : <Spinner />}
+      </Card>
+      <Card title="Add a network" icon="settings" subtitle="Saved on the scanner, up to 8. Saving one switches to it straight away.">
         <form class="stack" style={{gap: 12}} onSubmit={save}>
           <label class="field">Wi-Fi network<input class="input" value={ssid} onInput={e => setSsid(e.currentTarget.value)} required maxLength={32} autocomplete="off" /></label>
           <label class="field">Password
             <div class="row" style={{flexWrap: 'nowrap'}}>
-              <input class="input" type={show ? 'text' : 'password'} value={password} onInput={e => setPassword(e.currentTarget.value)} required minLength={8} maxLength={63} autocomplete="new-password" />
+              <input class="input" type={show ? 'text' : 'password'} value={password} onInput={e => setPassword(e.currentTarget.value)} minLength={8} maxLength={63} autocomplete="new-password" placeholder={saved.includes(ssid.trim()) ? 'Blank keeps the saved password' : 'Blank for an open network'} />
               <Button size="sm" variant="ghost" onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'}</Button>
             </div>
           </label>
-          <div class="row"><Button type="submit" variant="primary" disabled={saving}>{saving ? 'Saving…' : 'Save and reconnect'}</Button><Button icon="search" onClick={doScan} disabled={scanning}>{scanning ? 'Scanning…' : 'Scan nearby'}</Button></div>
+          <div class="row"><Button type="submit" variant="primary" disabled={saving || !ssid.trim()}>{saving ? 'Saving…' : 'Save and connect'}</Button><Button icon="search" onClick={doScan} disabled={scanning}>{scanning ? 'Scanning…' : 'Scan nearby'}</Button></div>
         </form>
         {scan && (scan.length ? (
           <div class="table-wrap" style={{marginTop: 14}}><table class="table">
@@ -651,6 +665,51 @@ function LogPanel({title, icon, path, exportPath, clear, subtitle}) {
   );
 }
 
+// Online update: the scanner fetches a signed update over its own internet
+// connection and installs it only when asked, with the van stopped.
+function OnlineUpdate() {
+  const toast = useToast();
+  const u = usePoll('update', () => getJson('/api/update/status', 8000), 3000);
+  const [asking, setAsking] = useState(false);
+  const d = u.data;
+  const run = async (action, done) => {
+    setAsking(true);
+    try { await action(); if (done) toast(done, 'ok'); u.refresh?.(); }
+    catch (e) { toast(e.message, 'bad'); }
+    finally { setAsking(false); }
+  };
+  const install = () => {
+    if (!confirm('Install version ' + d.latest + ' now? The scanner pauses diagnostics, downloads the update and restarts (about a minute). If the new version does not start properly it goes back to this one by itself.')) return;
+    run(api.installUpdate, 'Downloading the update…');
+  };
+  if (!d) return <div style={{gridColumn: '1 / -1'}}><Card title="Online update" icon="download">{u.error ? <Notice tone="warn">{u.error.message}</Notice> : <Spinner />}</Card></div>;
+  const offer = d.state === 'available', working = ['checking', 'downloading', 'restarting'].includes(d.state);
+  const tone = d.state === 'failed' ? 'warn' : offer ? 'ok' : 'neutral';
+  const label = {checking: 'Checking', 'up-to-date': 'Up to date', available: 'Update available', downloading: 'Downloading', restarting: 'Restarting', failed: 'Problem', idle: 'Not checked yet'}[d.state];
+  return (
+    <div style={{gridColumn: '1 / -1'}}>
+      <Card title="Online update" icon="download" actions={<Badge tone={tone} dot>{label}</Badge>}
+        subtitle={'Checks when the scanner starts, when the van wakes up and once a day, over whichever saved Wi-Fi has internet.' + (d.checkedAgoS != null ? ' Last check ' + fmtAgo(d.checkedAgoS * 1000) + '.' : '')}>
+        {d.rolledBack && <Notice tone="warn" title={'Version ' + d.rolledBack + ' did not start properly'}>The scanner went back to {d.installed} by itself and will not offer that version again.</Notice>}
+        {d.pendingVerify && <Notice tone="info" title="Checking the new version">The scanner keeps this version once the screen is up and it has run for a minute.</Notice>}
+        {offer || d.state === 'downloading' || d.state === 'restarting' ? <>
+          <p><b>Version {d.latest}</b>{d.notes.length ? ' — what\'s new:' : ''}</p>
+          {d.notes.length > 0 && <ul>{d.notes.map(n => <li>{n}</li>)}</ul>}
+        </> : <p class="muted">{d.message || 'No check has run yet.'}</p>}
+        {offer && d.message && d.message !== 'A new version is ready to install.' && <Notice tone="warn">{d.message}</Notice>}
+        {d.state === 'downloading' && <div style={{marginTop: 12}}><Progress value={d.percent / 100} label="Downloading" /><p class="small muted">Downloading {d.percent}%…</p></div>}
+        {d.state === 'restarting' && <Notice tone="ok">Installed. The scanner restarts as soon as the van is stopped.</Notice>}
+        <div class="row" style={{marginTop: 12}}>
+          {offer && <Button variant="primary" icon="download" disabled={asking || d.moving || !d.online} onClick={install}>Update now</Button>}
+          {!working && <Button icon="refresh" disabled={asking || !d.online} onClick={() => run(api.checkUpdate)}>Check for updates</Button>}
+          {offer && d.moving && <span class="small muted">Stop the van to install.</span>}
+          {!d.online && <span class="small muted">The scanner is not on a Wi-Fi network with internet. Add one on the Wi-Fi tab.</span>}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
 function Update() {
   const toast = useToast();
   const status = useStatus();
@@ -669,6 +728,7 @@ function Update() {
   };
   return (
     <div class="grid grid-2">
+      <OnlineUpdate />
       <Card title="Installed firmware" icon="chip">
         <div class="stat-value" style={{fontSize: 22, wordBreak: 'break-all'}}>{status.data?.firmware || '…'}</div>
         <p class="muted small">{status.error ? 'Scanner not answering (restarting?)' : 'Confirmed running · updates every few seconds'}{before && status.data?.firmware && before !== status.data.firmware ? ' · changed since this page opened' : ''}</p>

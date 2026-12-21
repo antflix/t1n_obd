@@ -655,6 +655,7 @@ static bool p4SessionCsvBuildSnapshot(int metric,uint32_t owner,uint32_t now,con
 #include "p4_session_chart_detail.h"
 #include "p4_saved_trend_page.h"
 #include "p4_wifi_page.h"
+#include "p4_update_page.h"
 #include "p4_fillup_page.h"
 // ---------------------------------------------------------------------------
 // Reading tiles.
@@ -792,7 +793,7 @@ static void p4TileRefresh(P4Tile &t,int i,const P4Snapshot &s,uint32_t now) {
 }
 // ---------------------------------------------------------------------------
 // Status bar, alert chip and nav badge.
-static lv_obj_t *p4TripValue[6],*p4TripFuelNote[2],*p4TripPeak[9],*p4TripReset,*p4TripFill,*p4TripCalNote,*p4BrightValue,*p4BrightLabel,*p4VolumeValue,*p4NightMode,*p4ToolLock,*p4LayoutReset,*p4SoundRules,*p4WifiButton;
+static lv_obj_t *p4TripValue[6],*p4TripFuelNote[2],*p4TripPeak[9],*p4TripReset,*p4TripFill,*p4TripCalNote,*p4BrightValue,*p4BrightLabel,*p4VolumeValue,*p4NightMode,*p4ToolLock,*p4LayoutReset,*p4SoundRules,*p4WifiButton,*p4UpdateButton;
 static constexpr uint8_t p4TripPeakMetric[9]={0,1,4,3,10,8,2,16,17};
 static void p4GoTo(int page);
 // The header chip shows a low tire when nothing else is (39_tpms.ino); a tap
@@ -1204,14 +1205,15 @@ static void p4BuildMore(lv_obj_t *page) {
   p4Text(left,"Mute custom sounds from the speaker button above.",20,384,&lv_font_montserrat_14,&p4StyleMuted);
   lv_obj_t *right=p4Card(page,496,0,496,448);
   p4Text(right,"TOOLS",20,16,&lv_font_montserrat_20,&p4StyleMuted);
-  p4SoundRules=p4Button(right,LV_SYMBOL_BELL "  Alerts and sound",20,50,456,48,p4SoundRulesClicked);
-  p4CsvButton=p4Button(right,LV_SYMBOL_DOWNLOAD "  Export session CSV",20,103,456,48,p4CsvOpen);
-  p4SavedOpen=p4Button(right,LV_SYMBOL_SD_CARD "  Saved history",20,156,456,48,p4MakeSavedPage);
-  p4DriveLogsButton=p4Button(right,LV_SYMBOL_SD_CARD "  Drive logs",20,209,456,48,p4DriveLogsOpen);
-  p4Button(right,LV_SYMBOL_OK "  Last start-up check",20,262,456,48,p4StartupOpenLatest);
-  p4WifiButton=p4Button(right,LV_SYMBOL_WIFI "  Wi-Fi network",20,315,456,48,p4WifiOpen);
-  p4LayoutReset=p4Button(right,LV_SYMBOL_REFRESH "  Reset Drive layout",20,368,456,48,p4LayoutResetClicked);
-  p4Text(right,"Long-press a Drive tile to change it.",20,424,&lv_font_montserrat_14,&p4StyleMuted);
+  p4SoundRules=p4Button(right,LV_SYMBOL_BELL "  Alerts and sound",20,48,456,44,p4SoundRulesClicked);
+  p4CsvButton=p4Button(right,LV_SYMBOL_DOWNLOAD "  Export session CSV",20,95,456,44,p4CsvOpen);
+  p4SavedOpen=p4Button(right,LV_SYMBOL_SD_CARD "  Saved history",20,142,456,44,p4MakeSavedPage);
+  p4DriveLogsButton=p4Button(right,LV_SYMBOL_SD_CARD "  Drive logs",20,189,456,44,p4DriveLogsOpen);
+  p4Button(right,LV_SYMBOL_OK "  Last start-up check",20,236,456,44,p4StartupOpenLatest);
+  p4WifiButton=p4Button(right,LV_SYMBOL_WIFI "  Wi-Fi network",20,283,456,44,p4WifiOpen);
+  p4UpdateButton=p4Button(right,LV_SYMBOL_DOWNLOAD "  Software update",20,330,456,44,p4UpdateOpen);
+  p4LayoutReset=p4Button(right,LV_SYMBOL_REFRESH "  Reset Drive layout",20,377,456,44,p4LayoutResetClicked);
+  p4Text(right,"Long-press a Drive tile to change it.",20,426,&lv_font_montserrat_14,&p4StyleMuted);
   p4ToolLock=p4Text(right,"Locked while moving",0,0,&lv_font_montserrat_20);
   lv_obj_align(p4ToolLock,LV_ALIGN_TOP_RIGHT,-20,16); lv_obj_add_flag(p4ToolLock,LV_OBJ_FLAG_HIDDEN);
 }
@@ -1225,6 +1227,11 @@ static void p4MoreRefresh(const audible::View &sound,uint32_t now) {
   const bool locked=p4Driving();
   p4Show(p4ToolLock,locked); p4Tint(p4ToolLock,p4Pal().warn);
   p4Enable(p4LayoutReset,!locked); p4Enable(p4WifiButton,!locked); p4Enable(p4DriveLogsButton,!locked);
+  {
+    selfupdate::View u; selfUpdateRead(u);
+    p4SetText(lv_obj_get_child(p4UpdateButton,0),u.state==selfupdate::State::Available?LV_SYMBOL_DOWNLOAD "  Software update: new version":LV_SYMBOL_DOWNLOAD "  Software update");
+    p4Tint(lv_obj_get_child(p4UpdateButton,0),u.state==selfupdate::State::Available?p4Pal().ok:p4Pal().text);
+  }
   const bool armed=!locked&&p4LayoutArmedUntil&&int32_t(p4LayoutArmedUntil-now)>0;
   if(!armed)p4LayoutArmedUntil=0;
   p4SetText(lv_obj_get_child(p4LayoutReset,0),armed?"Tap again to reset layout":LV_SYMBOL_REFRESH "  Reset Drive layout");
@@ -1232,7 +1239,7 @@ static void p4MoreRefresh(const audible::View &sound,uint32_t now) {
 // ---------------------------------------------------------------------------
 // Navigation.
 static bool p4ModalOpen() {
-  return p4Picker||p4ChartOverlay||p4SoundOverlay||p4SavedPage||p4WifiOverlay||p4TpmsOverlay||p4DriveLogsPage||p4GuidePage||
+  return p4Picker||p4ChartOverlay||p4SoundOverlay||p4SavedPage||p4WifiOverlay||p4UpdOverlay||p4TpmsOverlay||p4DriveLogsPage||p4GuidePage||
     (p4CsvPage&&!lv_obj_has_flag(p4CsvPage,LV_OBJ_FLAG_HIDDEN))||(p4Takeover&&!lv_obj_has_flag(p4Takeover,LV_OBJ_FLAG_HIDDEN))||p4StartupOpen();
 }
 static void p4ChromeRefresh() {
@@ -1315,7 +1322,7 @@ static void p4UpdateUi() {
   perfShown=alerts.perf.active;
   p4TakeoverRefresh(alerts);
   p4StartupRefresh();
-  p4WifiRefresh();p4TpmsRefresh();p4DriveLogsRefresh();
+  p4WifiRefresh();p4UpdateTick();p4TpmsRefresh();p4DriveLogsRefresh();
   if(p4ToastUntil&&int32_t(now-p4ToastUntil)>=0){p4ToastUntil=0;p4Show(p4Toast,false);}
 }
 static void p4BuildChrome(lv_obj_t *screen) {

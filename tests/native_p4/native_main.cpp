@@ -758,7 +758,7 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   n=p4wifi::merge(list,n,"",-30,false);n=p4wifi::merge(list,n,"AntNet",-48,false);n=p4wifi::merge(list,n,"AntNet",-90,false);
   assert(n==2&&!strcmp(list[0].ssid,"AntNet")&&list[0].rssi==-48&&!strcmp(list[1].ssid,"Shop")&&list[1].open);
   for(int i=0;i<20;i++){char name[8];snprintf(name,sizeof(name),"N%d",i);n=p4wifi::merge(list,n,name,-60-i,false);}
-  assert(n==p4wifi::MaxNetworks&&!strcmp(list[0].ssid,"AntNet")&&list[n-1].rssi>=-71);
+  assert(n==p4wifi::MaxNetworks&&!strcmp(list[0].ssid,"AntNet")&&list[n-1].rssi>=-73);
   assert(p4wifi::valid("AntNet","12345678")&&p4wifi::valid("Open","")&&!p4wifi::valid("AntNet","short")&&!p4wifi::valid("","12345678"));
 
   // Touchscreen Wi-Fi setup: More -> Wi-Fi network scans, lists, takes a password.
@@ -777,7 +777,7 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   v.count=p4wifi::merge(v.networks,v.count,"Neighbor 5G",-85,false);
   p4WifiPublish(v);p4UpdateUi();
   assert(lv_obj_get_child_cnt(p4WifiList)==3&&strstr(text(p4WifiStatus),"Connected to AntNet")&&strstr(text(p4WifiStatus),"192.168.8.233"));
-  assert(!strcmp(text(p4WifiMessage),"Tap a network to enter its password.")&&!lv_obj_has_state(p4WifiScan,LV_STATE_DISABLED));
+  assert(!strcmp(text(p4WifiMessage),"Tap a network to join it. Saved ones can be forgotten.")&&!lv_obj_has_state(p4WifiScan,LV_STATE_DISABLED));
   render("/tmp/p4-test-wifi-list.ppm");
   lv_obj_t *firstRow=lv_obj_get_child(p4WifiList,0);
   p4UpdateUi();assert(lv_obj_get_child(p4WifiList,0)==firstRow);  // no rebuild without a change
@@ -827,7 +827,62 @@ puts("LVGL Saved history: More entry, timestamp spacing, no SD, navigation and b
   p4Snapshot={};now+=11000;p4UpdateUi();assert(!p4Driving());
   lv_event_send(p4WifiButton,LV_EVENT_CLICKED,nullptr);assert(p4WifiOverlay&&p4WifiTake(r));
   lv_event_send(lv_obj_get_child(p4WifiOverlay,1),LV_EVENT_CLICKED,nullptr);assert(!p4WifiOverlay);
-  puts("LVGL Wi-Fi: scan list, dedupe/sort, password entry and validation, open network, queued save, status, swipe and driving lock PASS");
+  // Saved networks: tagged in the list, a blank password reuses the saved one, Forget is queued.
+  lv_event_send(p4WifiButton,LV_EVENT_CLICKED,nullptr);assert(p4WifiOverlay&&p4WifiTake(r)&&r.ask==p4wifi::Ask::Scan);
+  v.revision=3;v.message[0]=0;v.networks[0].saved=true;
+  p4wifi::Network away{};strcpy(away.ssid,"Phone");away.rssi=p4wifi::OutOfRange;away.saved=true;v.networks[v.count++]=away;
+  p4WifiPublish(v);p4UpdateUi();
+  assert(lv_obj_get_child_cnt(p4WifiList)==4&&strstr(treeText(lv_obj_get_child(p4WifiList,0)),"Saved")&&strstr(treeText(lv_obj_get_child(p4WifiList,3)),"not in range"));
+  render("/tmp/p4-test-wifi-saved.ppm");
+  lv_event_send(lv_obj_get_child(p4WifiList,0),LV_EVENT_CLICKED,nullptr);
+  assert(p4WifiEntry&&strstr(lv_textarea_get_placeholder_text(p4WifiField),"leave blank to use the saved password"));
+  render("/tmp/p4-test-wifi-saved-entry.ppm");
+  lv_event_send(p4WifiConnect,LV_EVENT_CLICKED,nullptr);lv_tick_inc(35);lv_timer_handler();
+  assert(!p4WifiEntry&&p4WifiTake(r)&&r.ask==p4wifi::Ask::Connect&&!strcmp(r.ssid,"AntNet")&&!r.password[0]);
+  lv_event_send(lv_obj_get_child(p4WifiList,3),LV_EVENT_CLICKED,nullptr);
+  lv_obj_t *forget=nullptr;
+  for(uint32_t i=0;i<lv_obj_get_child_cnt(p4WifiEntry);i++){lv_obj_t *c=lv_obj_get_child(p4WifiEntry,i);if(lv_obj_get_child_cnt(c)&&strstr(treeText(c),"Forget"))forget=c;}
+  assert(forget);lv_event_send(forget,LV_EVENT_CLICKED,nullptr);lv_tick_inc(35);lv_timer_handler();
+  assert(!p4WifiEntry&&p4WifiTake(r)&&r.ask==p4wifi::Ask::Forget&&!strcmp(r.ssid,"Phone")&&!strcmp(text(p4WifiMessage),"Forgetting Phone..."));
+  lv_event_send(lv_obj_get_child(p4WifiOverlay,1),LV_EVENT_CLICKED,nullptr);assert(!p4WifiOverlay);
+  puts("LVGL Wi-Fi: scan list, dedupe/sort, password entry and validation, open network, queued save, status, swipe, driving lock, saved networks and forget PASS");
+
+  // Software update: the offer opens by itself when stopped, Later dismisses it,
+  // Update now is queued only while stopped, and progress shows while downloading.
+  {
+    using S=selfupdate::State;
+    assert(!hidden(p4UpdateButton)&&!strstr(treeText(p4UpdateButton),"new version"));
+    selfUpdateEdit([](selfupdate::View &u){u.state=S::Available;strcpy(u.latest,"1.10.84-p4");u.notes=2;
+      strcpy(u.note[0],"Updates itself over any Wi-Fi with internet");strcpy(u.note[1],"Remembers up to 8 Wi-Fi networks");
+      strcpy(u.message,"A new version is ready to install.");});
+    p4UpdateUi();
+    assert(p4UpdOverlay&&p4ModalOpen()&&strstr(text(p4UpdStatus),"1.10.84-p4 is ready")&&strstr(text(p4UpdNotes),"What's new in 1.10.84-p4")&&strstr(text(p4UpdNotes),"Remembers up to 8"));
+    assert(!hidden(p4UpdNow)&&!hidden(p4UpdLater)&&hidden(p4UpdCheck)&&hidden(p4UpdBar)&&hidden(p4UpdLock));
+    render("/tmp/p4-test-update-offer.ppm");
+    lv_event_send(p4UpdLater,LV_EVENT_CLICKED,nullptr);
+    assert(!p4UpdOverlay&&selfUpdateTake()==selfupdate::Ask::Later);
+    selfUpdateEdit([](selfupdate::View &u){u.dismissed=true;});
+    p4UpdateUi();assert(!p4UpdOverlay&&strstr(treeText(p4UpdateButton),"new version"));
+    lv_event_send(p4UpdateButton,LV_EVENT_CLICKED,nullptr);assert(p4UpdOverlay);
+    p4Snapshot.connected=true;p4Snapshot.generation=98;p4Snapshot.admittedAt=now;live(17,50);p4UpdateUi();
+    assert(p4Driving()&&!hidden(p4UpdLock)&&lv_obj_has_state(p4UpdNow,LV_STATE_DISABLED));
+    lv_event_send(p4UpdNow,LV_EVENT_CLICKED,nullptr);assert(selfUpdateTake()==selfupdate::Ask::None);
+    p4Snapshot={};now+=11000;p4UpdateUi();assert(!p4Driving()&&hidden(p4UpdLock));
+    lv_event_send(p4UpdNow,LV_EVENT_CLICKED,nullptr);assert(selfUpdateTake()==selfupdate::Ask::Install);
+    selfUpdateEdit([](selfupdate::View &u){u.state=S::Downloading;u.percent=42;strcpy(u.message,"Downloading the update...");});
+    p4UpdateUi();
+    assert(strstr(text(p4UpdStatus),"42%")&&!hidden(p4UpdBar)&&lv_bar_get_value(p4UpdBar)==42&&hidden(p4UpdNow)&&hidden(p4UpdCheck));
+    render("/tmp/p4-test-update-download.ppm");
+    selfUpdateEdit([](selfupdate::View &u){u.state=S::UpToDate;u.percent=0;strcpy(u.message,"Up to date.");});
+    p4UpdateUi();
+    assert(!strcmp(text(p4UpdStatus),"Up to date.")&&!hidden(p4UpdCheck)&&hidden(p4UpdNow)&&!strcmp(text(p4UpdNotes),""));
+    lv_event_send(p4UpdCheck,LV_EVENT_CLICKED,nullptr);assert(selfUpdateTake()==selfupdate::Ask::Check);
+    lv_event_send(lv_obj_get_child(p4UpdOverlay,1),LV_EVENT_CLICKED,nullptr);assert(!p4UpdOverlay&&!p4ModalOpen());
+    selfUpdateEdit([](selfupdate::View &u){u.pendingVerify=true;});p4UpdateUi();
+    selfUpdateEdit([](selfupdate::View &u){u.pendingVerify=false;});p4UpdateUi();
+    assert(strstr(text(lv_obj_get_child(p4Toast,0)),"Updated to 1.10.83-native"));
+    puts("LVGL software update: automatic offer, notes, Later, driving lock, queued install and check, progress, confirmation toast PASS");
+  }
 }
 
 {

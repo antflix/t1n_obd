@@ -1,6 +1,3 @@
-#if __has_include("wifi_build_config.h")
-#include "wifi_build_config.h"
-#endif
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
 #include "operator_display_bridge.h"
 #include "p4_display_test.h"
@@ -52,24 +49,12 @@ String wifiDisconnectExplanation(){
 String wifiStatusName(wl_status_t st){
   switch(st){case WL_CONNECTED:return "Connected";case WL_NO_SSID_AVAIL:return "Network not found";case WL_CONNECT_FAILED:return "Authentication/connection failed";case WL_CONNECTION_LOST:return "Connection lost";case WL_DISCONNECTED:return "Disconnected";case WL_IDLE_STATUS:return "Connecting/idle";default:return "Status "+String((int)st);}
 }
-void applyWifiSettings(){
-#ifdef T1N_BUILD_WIFI_PASSWORD
-  wifiSSID="AntNet";
-  wifiPASS=T1N_BUILD_WIFI_PASSWORD;
-  wifiConfigSource="GitHub build secret";
-#else
-  wifiConfigSource=wifiSSID.length()?"legacy saved settings":"not configured";
-#endif
-  Preferences wp;
-  if(wp.begin("t1nwifi",true)){
-    String overrideSSID=wp.getString("ssid","");
-    if(overrideSSID.length()){wifiSSID=overrideSSID;wifiPASS=wp.getString("password","");wifiConfigSource="Web UI saved settings";}
-    wp.end();
-  }
-}
+// No network is built in: the list comes from 91_wifi_networks.ino.
+void applyWifiSettings(){ wifiLoadSaved(); }
 String wifiDiagnosticsJson(){
   String s="{";
   s+="\"ssid\":\""+jsonEscape(wifiSSID)+"\",";
+  s+="\"saved\":"+wifiSavedJson()+",";
   s+="\"source\":\""+jsonEscape(wifiConfigSource)+"\",";
   s+="\"status\":\""+wifiStatusName(WiFi.status())+"\",";
   s+="\"statusCode\":"+String((int)WiFi.status())+",";
@@ -82,7 +67,7 @@ String wifiDiagnosticsJson(){
   return s+"}";
 }
 String wifiPage(){
-  return R"UI(<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>T1N Wi-Fi</title><style>body{font:16px system-ui;background:#091423;color:#f2f6ff;max-width:620px;margin:auto;padding:22px}section{background:#152539;border:1px solid #33506e;border-radius:15px;padding:18px;margin-top:15px}input,button{font:inherit;padding:12px;margin:7px 0;border-radius:9px}input{width:100%;box-sizing:border-box}button{background:#2779e6;color:#fff;border:0}a{color:#9fcaff}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style></head><body><a href="/">Back to scanner</a><h2>Van Wi-Fi connection</h2><section><pre id="status">Checking...</pre><button onclick="refresh()">Refresh status</button><button onclick="scan()">Scan nearby networks</button><pre id="scanOutput"></pre></section><section><h3>Change Wi-Fi credentials</h3><p>Only use if the built-in AntNet connection fails. Saved settings override the GitHub build credentials.</p><form action="/wifi/save" method="POST"><label>Wi-Fi network<input name="ssid" id="ssid" required maxlength="32"></label><label>Wi-Fi password<input name="password" type="password" required minlength="8" maxlength="63"></label><button type="submit">Save and reconnect</button></form></section><script>async function scan(){let p=document.querySelector("#scanOutput");p.textContent="Scanning...";try{let d=await(await fetch("/api/wifi/scan")).json();p.textContent=d.error?d.error:(d.networks.map(x=>x.ssid+" / "+x.rssi+" dBm / channel "+x.channel).join(String.fromCharCode(10))||"Scan completed: 0 networks");}catch(e){p.textContent="Wi-Fi scan error: "+String(e)}}async function refresh(){try{let d=await(await fetch('/api/wifi',{cache:'no-store'})).json();document.querySelector('#status').textContent='Network: '+d.ssid+'\nSource: '+d.source+'\nWi-Fi: '+d.status+' (code '+d.statusCode+')\nStation IP: '+d.stationIP+'\nSignal: '+d.rssi+' dBm\nPassword configured: '+d.passwordConfigured+' ('+d.passwordLength+' characters)\nAccess point: '+d.apIP+'\nLast event: '+d.lastEvent+'\nDisconnect reason: '+d.disconnectReason+' ('+d.disconnectExplanation+')'+'\nConnection attempts: '+d.connectAttempts+'\nEvent age: '+d.eventAgeSeconds+' seconds';document.querySelector('#ssid').value=d.ssid||'';}catch(e){document.querySelector('#status').textContent='Unable to retrieve status: '+e}}refresh();setInterval(refresh,4000)</script></body></html>)UI";
+  return R"UI(<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"><title>T1N Wi-Fi</title><style>body{font:16px system-ui;background:#091423;color:#f2f6ff;max-width:620px;margin:auto;padding:22px}section{background:#152539;border:1px solid #33506e;border-radius:15px;padding:18px;margin-top:15px}input,button{font:inherit;padding:12px;margin:7px 0;border-radius:9px}input{width:100%;box-sizing:border-box}button{background:#2779e6;color:#fff;border:0}a{color:#9fcaff}pre{white-space:pre-wrap;overflow-wrap:anywhere}</style></head><body><a href="/">Back to scanner</a><h2>Van Wi-Fi connection</h2><section><pre id="status">Checking...</pre><button onclick="refresh()">Refresh status</button><button onclick="scan()">Scan nearby networks</button><pre id="scanOutput"></pre></section><section><h3>Change Wi-Fi credentials</h3><p>Add a network the scanner should join. It remembers up to 8 and joins the strongest one in range.</p><form action="/wifi/save" method="POST"><label>Wi-Fi network<input name="ssid" id="ssid" required maxlength="32"></label><label>Wi-Fi password<input name="password" type="password" maxlength="63" placeholder="Blank for an open network or to keep a saved password"></label><button type="submit">Save and reconnect</button></form></section><script>async function scan(){let p=document.querySelector("#scanOutput");p.textContent="Scanning...";try{let d=await(await fetch("/api/wifi/scan")).json();p.textContent=d.error?d.error:(d.networks.map(x=>x.ssid+" / "+x.rssi+" dBm / channel "+x.channel).join(String.fromCharCode(10))||"Scan completed: 0 networks");}catch(e){p.textContent="Wi-Fi scan error: "+String(e)}}async function refresh(){try{let d=await(await fetch('/api/wifi',{cache:'no-store'})).json();document.querySelector('#status').textContent='Network: '+d.ssid+'\nSource: '+d.source+'\nWi-Fi: '+d.status+' (code '+d.statusCode+')\nStation IP: '+d.stationIP+'\nSignal: '+d.rssi+' dBm\nPassword configured: '+d.passwordConfigured+' ('+d.passwordLength+' characters)\nAccess point: '+d.apIP+'\nLast event: '+d.lastEvent+'\nDisconnect reason: '+d.disconnectReason+' ('+d.disconnectExplanation+')'+'\nConnection attempts: '+d.connectAttempts+'\nEvent age: '+d.eventAgeSeconds+' seconds';document.querySelector('#ssid').value=d.ssid||'';}catch(e){document.querySelector('#status').textContent='Unable to retrieve status: '+e}}refresh();setInterval(refresh,4000)</script></body></html>)UI";
 }
 
 #include "operator_assets_generated.h"
@@ -105,12 +90,6 @@ static void engineIdentificationTick() {
   else activity("CR2 identification 1A "+hex2(request[1])+": no reply");
   busy=false;
 }
-// Switch the station to settings already saved in the "t1nwifi" namespace,
-// which applyWifiSettings() prefers over the build default at the next boot.
-void wifiUseSaved(const String &ssid,const String &password,const char *source){
-  wifiSSID=ssid;wifiPASS=password;wifiConfigSource=source;lastWifiRetryMs=millis();
-  WiFi.disconnect();wifiConnectAttempts++;WiFi.begin(wifiSSID.c_str(),wifiPASS.c_str());
-}
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
 // Touchscreen Wi-Fi setup: services p4_wifi_bridge.h from the main loop.
 static void p4WifiService(){
@@ -124,17 +103,13 @@ static void p4WifiService(){
       else {scanning=true;scanStarted=millis();v.scan=p4wifi::Scan::Running;v.message[0]=0;}
       changed=true;
     } else if(r.ask==p4wifi::Ask::Connect){
-      if(!p4wifi::valid(r.ssid,r.password))snprintf(v.message,sizeof(v.message),"Password must be 8 to 63 characters.");
-      else {
-        Preferences wp;
-        if(!wp.begin("t1nwifi",false))snprintf(v.message,sizeof(v.message),"Unable to save Wi-Fi settings.");
-        else {
-          wp.putString("ssid",r.ssid);wp.putString("password",r.password);wp.end();
-          wifiUseSaved(String(r.ssid),String(r.password),"Touchscreen saved settings");
-          snprintf(v.message,sizeof(v.message),"Saved. Connecting to %s...",r.ssid);
-          activity(String("Wi-Fi network changed from the touchscreen to ")+r.ssid);
-        }
-      }
+      String why;
+      if(!wifiRememberAndJoin(String(r.ssid),String(r.password),"touchscreen",why))snprintf(v.message,sizeof(v.message),"%s",why.c_str());
+      else snprintf(v.message,sizeof(v.message),"Saved. Connecting to %s...",r.ssid);
+      changed=true;
+    } else if(r.ask==p4wifi::Ask::Forget){
+      if(wifiForget(String(r.ssid)))snprintf(v.message,sizeof(v.message),"Forgot %s.",r.ssid);
+      else snprintf(v.message,sizeof(v.message),"%s was not saved.",r.ssid);
       changed=true;
     }
     p4wifi::wipe(r.password,sizeof(r.password));
@@ -145,7 +120,7 @@ static void p4WifiService(){
       v.count=0;
       for(int i=0;i<n;i++)v.count=p4wifi::merge(v.networks,v.count,WiFi.SSID(i).c_str(),WiFi.RSSI(i),WiFi.encryptionType(i)==WIFI_AUTH_OPEN);
       WiFi.scanDelete();scanning=false;v.scan=p4wifi::Scan::Done;
-      if(!v.count)snprintf(v.message,sizeof(v.message),"No networks found. Move closer or try again.");
+      if(!v.count&&!wifiSavedCount())snprintf(v.message,sizeof(v.message),"No networks found. Move closer or try again.");
       changed=true;
     } else if(n==WIFI_SCAN_FAILED||millis()-scanStarted>20000){
       WiFi.scanDelete();scanning=false;v.scan=p4wifi::Scan::Failed;
@@ -154,6 +129,21 @@ static void p4WifiService(){
   }
   if(!changed&&millis()-lastPublish<1000)return;
   lastPublish=millis();
+  {
+    uint8_t seen=0;
+    for(int i=0;i<v.count;i++)if(v.networks[i].rssi>p4wifi::OutOfRange)seen=i+1;
+    v.count=seen;
+    for(int i=0;i<v.count;i++){const bool saved=wifiIsSaved(v.networks[i].ssid);if(saved!=v.networks[i].saved){v.networks[i].saved=saved;changed=true;}}
+    for(int i=0;i<wifiSavedCount()&&v.count<p4wifi::MaxNetworks;i++){
+      const char *name=wifiSavedName(i); bool listed=false;
+      for(int j=0;j<v.count;j++)if(!strcmp(v.networks[j].ssid,name)){listed=true;break;}
+      if(listed)continue;
+      p4wifi::Network n{}; strncpy(n.ssid,name,32); n.rssi=p4wifi::OutOfRange; n.saved=true; v.networks[v.count++]=n;
+    }
+    static uint32_t savedShape=0; uint32_t shape=v.count;
+    for(int i=0;i<v.count;i++)shape=shape*31+(v.networks[i].saved?1:0)+uint8_t(v.networks[i].ssid[0]);
+    if(shape!=savedShape){savedShape=shape;changed=true;}
+  }
   const bool connected=WiFi.status()==WL_CONNECTED;
   char ssid[33];snprintf(ssid,sizeof(ssid),"%s",wifiSSID.c_str());
   char ip[16];snprintf(ip,sizeof(ip),"%s",connected?WiFi.localIP().toString().c_str():"");
@@ -169,7 +159,7 @@ void setupRoutes(){
  web.collectHeaders(cacheHeaders,1);
  sessionCsvRoutes();
 #endif
- driveLogRoutes();absProbeRoutes();
+ driveLogRoutes();absProbeRoutes();selfUpdateRoutes();
 #ifdef T1N_ABS_OFF_QUALIFICATION
  absQualificationRoutes();
 #endif
@@ -247,11 +237,16 @@ web.on("/api/wifi/scan",HTTP_GET,[]{
 });
 web.on("/wifi/save",HTTP_POST,[]{
   String ssid=web.arg("ssid"),password=web.arg("password");ssid.trim();
-  if(!ssid.length()||ssid.length()>32||password.length()<8||password.length()>63){web.send(400,"text/plain","Invalid Wi-Fi network or password length");return;}
-  Preferences wp;if(!wp.begin("t1nwifi",false)){web.send(500,"text/plain","Unable to save Wi-Fi settings");return;}
-  wp.putString("ssid",ssid);wp.putString("password",password);wp.end();
+  String why;
+  if(!wifinet::valid(ssid.c_str(),password.c_str())&&!(password.length()==0&&wifiIsSaved(ssid.c_str()))){web.send(400,"text/plain","The network name must be 1 to 32 characters and the password 8 to 63 (blank for an open network).");return;}
   web.sendHeader("Location","/wifi",true);web.send(303,"text/plain","Saved; reconnecting");
-  wifiUseSaved(ssid,password,"Web UI saved settings");
+  // Answer first: joining may drop the connection this request came in on.
+  if(!wifiRememberAndJoin(ssid,password,"web app",why))activity("Wi-Fi save failed: "+why);
+});
+web.on("/api/wifi/forget",HTTP_POST,[]{
+  const String ssid=web.arg("ssid");
+  if(!wifiForget(ssid)){web.send(404,"application/json","{\"error\":\"That network is not saved\"}");return;}
+  web.send(200,"application/json",wifiDiagnosticsJson());
 });
 web.on("/",HTTP_GET,webAppServeIndex);
 webAppRoutes();
@@ -303,19 +298,19 @@ web.on("/api/update",HTTP_POST,[]{
 #ifdef T1N_ABS_OFF_QUALIFICATION
 if(absQualificationRejectUpdate())return;
 #endif
-if(operatorOwns()){web.send(409,"text/plain","Stop the active test or recover first");return;}bool ok=!Update.hasError();web.sendHeader("Connection","close");web.send(ok?200:500,"text/plain",ok?"Firmware installed. Rebooting...":String("Update failed: ")+Update.errorString());if(ok){delay(700);ESP.restart();}},[]{HTTPUpload&up=web.upload();
+if(operatorOwns()){web.send(409,"text/plain","Stop the active test or recover first");return;}if(selfUpdateBusy()){web.send(409,"text/plain","An online update is in progress");return;}bool ok=!Update.hasError();web.sendHeader("Connection","close");web.send(ok?200:500,"text/plain",ok?"Firmware installed. Rebooting...":String("Update failed: ")+Update.errorString());if(ok){delay(700);ESP.restart();}},[]{HTTPUpload&up=web.upload();
 #ifdef T1N_ABS_OFF_QUALIFICATION
 if(absQualificationOwnsUart())return;
 #endif
-if(operatorOwns()){Update.abort();return;}if(up.status==UPLOAD_FILE_START){livePolling=false;diagnosticSession=false;releaseKL();if(!up.filename.endsWith(".bin")){Update.abort();return;}Update.begin(UPDATE_SIZE_UNKNOWN,U_FLASH);}else if(up.status==UPLOAD_FILE_WRITE){if(!Update.hasError())Update.write(up.buf,up.currentSize);}else if(up.status==UPLOAD_FILE_END){if(!Update.hasError())Update.end(true);}else if(up.status==UPLOAD_FILE_ABORTED)Update.abort();});
+if(operatorOwns()||selfUpdateBusy()){Update.abort();return;}if(up.status==UPLOAD_FILE_START){livePolling=false;diagnosticSession=false;releaseKL();if(!up.filename.endsWith(".bin")){Update.abort();return;}Update.begin(UPDATE_SIZE_UNKNOWN,U_FLASH);}else if(up.status==UPLOAD_FILE_WRITE){if(!Update.hasError())Update.write(up.buf,up.currentSize);}else if(up.status==UPLOAD_FILE_END){if(!Update.hasError())Update.end(true);}else if(up.status==UPLOAD_FILE_ABORTED)Update.abort();});
 }
-void setup(){Serial.begin(115200);logText.reserve(RAW_LOG_BYTES);activityLogText.reserve(ACTIVITY_LOG_BYTES);pinMode(RX_PIN,INPUT);loadAllSettings();applyWifiSettings();initRelayRouting();kContextBegin();releaseKL();// Connect the station *before* starting SoftAP. A single-radio ESP32 otherwise
+void setup(){Serial.begin(115200);logText.reserve(RAW_LOG_BYTES);activityLogText.reserve(ACTIVITY_LOG_BYTES);selfUpdateBegin();pinMode(RX_PIN,INPUT);loadAllSettings();applyWifiSettings();initRelayRouting();kContextBegin();releaseKL();// Connect the station *before* starting SoftAP. A single-radio ESP32 otherwise
 // has to arbitrate channels while authenticating to AntNet.
 WiFi.mode(WIFI_STA);WiFi.setSleep(false);WiFi.onEvent(wifiEventLog);
 WiFi.setAutoReconnect(true);
 lastWifiRetryMs=millis();
+wifiStartStation();
 if(wifiSSID.length()){
- wifiConnectAttempts++;WiFi.begin(wifiSSID.c_str(),wifiPASS.c_str());
  uint32_t t=millis();while(WiFi.status()!=WL_CONNECTED&&millis()-t<12000)delay(100);
 }
 // Always bring up the recovery AP, regardless of station success.
@@ -355,8 +350,4 @@ if(absQualificationOwnsUart()){
  absQualificationTick();if(!absQualificationHolding()){criticalAlertsTick();historyQueryTick();}
 }else
 #endif
-{operatorTick();if(operatorOwns())auxStop("a guided test owns the K-lines");else{hzrFanTick();dtcDetailTick();engineIdentificationTick();livePollTick();auxTick();criticalAlertsTick();deviationAlertsTick();vehicleChecksTick();historyTick();historyQueryTick();monitorTick();if(diagnosticSession&&!busy&&!dtcScan.pending&&(activeModule==MOD_ENGINE||activeModule==MOD_EGS)&&millis()-lastDtcScanMs>=60000){readDTCs();lastDtcScanMs=millis();}if(diagnosticSession&&activeModule!=MOD_ABS&&!busy&&!livePolling&&!pointerOwns()&&millis()-lastGoodTrafficMs>=cfg.keepaliveIntervalMs){busy=true;testerPresent();busy=false;}}}if(wifiSSID.length()&&WiFi.status()!=WL_CONNECTED&&millis()-lastWifiRetryMs>90000){
- lastWifiRetryMs=millis();wifiConnectAttempts++;
- // Do not forcibly disconnect an already-connecting station every 30 seconds.
- WiFi.begin(wifiSSID.c_str(),wifiPASS.c_str());
-}delay(2);}
+{operatorTick();if(operatorOwns())auxStop("a guided test owns the K-lines");else if(selfUpdateOwnsLines())auxStop("an update is downloading");else{hzrFanTick();dtcDetailTick();engineIdentificationTick();livePollTick();auxTick();criticalAlertsTick();deviationAlertsTick();vehicleChecksTick();historyTick();historyQueryTick();monitorTick();if(diagnosticSession&&!busy&&!dtcScan.pending&&(activeModule==MOD_ENGINE||activeModule==MOD_EGS)&&millis()-lastDtcScanMs>=60000){readDTCs();lastDtcScanMs=millis();}if(diagnosticSession&&activeModule!=MOD_ABS&&!busy&&!livePolling&&!pointerOwns()&&millis()-lastGoodTrafficMs>=cfg.keepaliveIntervalMs){busy=true;testerPresent();busy=false;}}}wifiNetworksTick();selfUpdateTick();delay(2);}

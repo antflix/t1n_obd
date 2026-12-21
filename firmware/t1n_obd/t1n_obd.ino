@@ -71,6 +71,14 @@ void absQualificationRoutes();
 // Storage (37_sd_storage.ino): internal flash first, microSD as overflow.
 fs::FS &store();bool storeReady();const char *storeName();bool storeMoving();bool flashStoreReady();
 #include "dtc_pack.h"
+#include "wifi_networks.h"
+#include "self_update_bridge.h"
+// 91_wifi_networks.ino: saved networks, joined from the screen or web app.
+void wifiLoadSaved();void wifiStartStation();void wifiNetworksTick();String wifiSavedJson();
+bool wifiRememberAndJoin(const String &ssid,const String &password,const char *source,String &why);
+bool wifiForget(const String &ssid);bool wifiIsSaved(const char *ssid);int wifiSavedCount();const char *wifiSavedName(int i);
+// 92_self_update.ino: signed online updates with automatic rollback.
+void selfUpdateBegin();void selfUpdateTick();void selfUpdateRoutes();bool selfUpdateOwnsLines();bool selfUpdateBusy();
 dtc_pack::Pack dtcPackRead();  // 40_dtc_pack.ino: fault reference for the touchscreen
 
 // Cross-sketch declarations for the autonomous logger; no simulation data is
@@ -99,7 +107,7 @@ static const char* FIRMWARE_VERSION = "1.10.47-abs-manual-start-stop-r3";
 static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification-r2";
 #else
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-static const char* FIRMWARE_VERSION = "1.10.82-p4-antlink-web-r15";
+static const char* FIRMWARE_VERSION = "1.10.83-p4-antlink-web-r16";
 #else
 static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";
 #endif

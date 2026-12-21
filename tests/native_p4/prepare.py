@@ -52,6 +52,7 @@ struct Preferences {
  void end(){}
 };
 struct Log {void println(const char *s){puts(s);}} Serial;
+static const char *FIRMWARE_VERSION="1.10.83-native";
 static volatile float driveFuelCal=1.0f;  // 38_drive_log.ino
 // Fault-reference pack (40_dtc_pack.ino): a synthetic pack from tests/dtc_pack.py, when run.py built one.
 #include "dtc_pack.h"

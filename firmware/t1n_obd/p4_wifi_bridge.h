@@ -5,10 +5,11 @@
 #include <stdint.h>
 #include <string.h>
 namespace p4wifi {
-constexpr int MaxNetworks=12;
-enum class Ask : uint8_t { None, Scan, Connect };
+constexpr int MaxNetworks=16;
+constexpr int8_t OutOfRange=-128;  // a saved network the last scan did not hear
+enum class Ask : uint8_t { None, Scan, Connect, Forget };
 enum class Scan : uint8_t { Idle, Running, Done, Failed };
-struct Network { char ssid[33]; int8_t rssi; bool open; };
+struct Network { char ssid[33]; int8_t rssi; bool open; bool saved; };
 struct View {
   uint32_t revision;          // bumps when the network list or message changes
   Scan scan;
@@ -21,6 +22,7 @@ struct View {
 };
 struct Request { Ask ask; char ssid[33]; char password[64]; };
 // Same limits as the web form: WPA needs 8-63 characters; open networks none.
+// A saved network may be joined with a blank password: the saved one is used.
 inline bool valid(const char *ssid,const char *password) {
   const size_t s=strlen(ssid),p=strlen(password);
   return s>0&&s<=32&&(p==0||(p>=8&&p<=63));
