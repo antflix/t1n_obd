@@ -12,6 +12,7 @@
 #include "mbedtls/base64.h"
 #include "self_update_bridge.h"
 #include "update_public_key.h"
+#include "release_profile.h"
 #ifndef T1N_UPDATE_URL
 #define T1N_UPDATE_URL "https://github.com/antflix/t1n_obd/releases/latest/download/update.txt"
 #endif
@@ -105,7 +106,7 @@ static void suCheckTask(void *) {
       selfupdate::copy(v.message,sizeof(v.message),"No update has been published yet."); v.checkedMs=millis()|1; });
   } else if(!ok){
     suFail(why);
-  } else if(strcmp(m.board,"p4")){
+  } else if(strcmp(m.board,T1N_UPDATE_BOARD)){
     suFail("The published update is for a different scanner board.");
   } else if(!selfupdate::newer(m.version,FIRMWARE_VERSION)||!strcmp(m.version,suBad)){
     char text[128];

@@ -85,7 +85,7 @@ static void audibleBegin(){
  audible::upgradeUnusedRules(audibleSettings);  // stored on the next save
  audibleSavedRevision=audibleRevision;
  // Coexistence uses the scanner's actual pin constants, including all K channels.
- audible::PinUse uses[32];size_t n=0;
+ audible::PinUse uses[40];size_t n=0;
  for(int pin:LCD_DATA)uses[n++]={pin,"LT7381 LCD data"};
  for(int pin:{LCD_RD,LCD_WR,LCD_CS,LCD_RS,LCD_RESET})uses[n++]={pin,"LT7381 LCD control"};
 #if !T1N_REWIRED_AUDIO
@@ -94,6 +94,10 @@ static void audibleBegin(){
  for(int pin:{TOUCH_SDA,TOUCH_SCL,TOUCH_RESET})uses[n++]={pin,"GSL1680 polled touch"};
  for(int pin:K_RX)uses[n++]={pin,"K-line RX"};
  for(int pin:K_TX)uses[n++]={pin,"K-line TX"};
+#if T1N_BOARD_R12
+ uses[n++]={T1N_IGNITION_SENSE_PIN,"Ignition sense"};
+ uses[n++]={T1N_CAN_TX_PIN,"CAN TX"};uses[n++]={T1N_CAN_RX_PIN,"CAN RX"};
+#endif
  // Onboard SDMMC constants verified against the installed Arduino P4 variant.
  for(int pin:{43,44,39,40,41,42,45})uses[n++]={pin,"Onboard SDMMC"};
  audibleHardware=audible::checkHardware(uses,n,T1N_REWIRED_AUDIO);

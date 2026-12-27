@@ -1,5 +1,4 @@
-1.10.86-p4-antlink-web-r19
-- A stuck download now restarts the scanner instead of freezing it
-- Online updates pause everything else while downloading, like a manual upload
-- If a new version does not start properly, it goes back to the old one by itself
-- Remembers up to 8 Wi-Fi networks (add your phone hotspot) and joins the strongest
+1.10.87-p4-antlink-web-r20
+- Built for the R12 circuit board: new pins for LCD reset, ignition sense and CAN
+- The climate and cluster K-line is not fitted on R12, so those modules are off
+- The transmission still stays connected beside the engine while driving

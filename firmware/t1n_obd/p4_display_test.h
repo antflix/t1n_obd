@@ -9,7 +9,7 @@
 #include "p4_boot_logo.h"
 
 static constexpr int LCD_DATA[8] = {24,48,47,46,33,32,27,26}; // display pins 15-22
-static constexpr int LCD_RD=31, LCD_WR=29, LCD_CS=50, LCD_RS=5, LCD_RESET=3;
+static constexpr int LCD_RD=31, LCD_WR=29, LCD_CS=50, LCD_RS=5, LCD_RESET=T1N_BOARD_R12?25:3;
 static constexpr int TOUCH_INT=23, TOUCH_SDA=22, TOUCH_SCL=21, TOUCH_RESET=20;
 static Gsl1680 touch(Wire);
 static bool lcdReady=false, touchReady=false;

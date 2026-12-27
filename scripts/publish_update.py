@@ -47,6 +47,18 @@ def read_notes(text, version):
     return notes
 
 
+# Each board profile's name is compiled into its image (release_profile.h);
+# a scanner refuses an update made for another board.
+BOARDS = {b'r12-pcb-ign3-can28-lcdrst25-audio-i2c1': 'p4-r12', b'rewired-abs23-touch-polled-audio-i2c1': 'p4'}
+
+
+def board_of(image):
+    found = {board for profile, board in BOARDS.items() if profile in image}
+    if len(found) != 1:
+        raise SystemExit('Cannot tell which scanner board this image is for.')
+    return found.pop()
+
+
 def manifest_body(version, image, url, notes, board='p4'):
     lines = ['t1n-update 1', 'board ' + board, 'version ' + version, 'size %d' % len(image),
              'sha256 ' + hashlib.sha256(image).hexdigest(), 'url ' + url]
@@ -121,7 +133,8 @@ def main():
     notes = read_notes(git('show', commit + ':firmware/RELEASE_NOTES.txt'), version)
     name = 't1n_obd-' + version + '.bin'
     url = a.url or 'https://github.com/%s/releases/download/v%s/%s' % (REPO, version, name)
-    manifest = sign(manifest_body(version, image, url, notes), a.key)
+    board = board_of(image)
+    manifest = sign(manifest_body(version, image, url, notes, board), a.key)
     public = ROOT / 'firmware/t1n_obd/update_public_key.h'
     pem = ''.join(l.strip().strip('"').replace('\\n', '\n') for l in public.read_text().splitlines() if l.strip().startswith('"'))
     with tempfile.NamedTemporaryFile('w', suffix='.pem') as f:
@@ -132,7 +145,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     (out / 'update.txt').write_bytes(manifest)
     (out / name).write_bytes(image)
-    print('Signed update %s (commit %s, %d bytes) in %s' % (version, commit[:12], len(image), out))
+    print('Signed update %s for board %s (commit %s, %d bytes) in %s' % (version, board, commit[:12], len(image), out))
     if a.upload:
         print('Published ' + upload(version, commit, notes, [out / name, out / 'update.txt']))
 

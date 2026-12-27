@@ -42,7 +42,8 @@ LiveFocus testFocus;LiveFocus liveFocusRead(){return testFocus;}
 EngineLinkStats engineLink;
 // Second K-line (21_kline_context.ino): off unless a test turns it on.
 bool testAux=false,testAuxActive=false;std::vector<ModuleId> auxStarts;
-bool auxSupported(ModuleId m){return testAux&&(m==MOD_EGS||m==MOD_HZR);}
+bool testHvacWired=true;bool moduleWired(ModuleId m){return m!=MOD_HZR||testHvacWired;}
+bool auxSupported(ModuleId m){return testAux&&(m==MOD_EGS||(m==MOD_HZR&&testHvacWired));}
 bool auxActive(){return testAuxActive;}
 bool auxStart(ModuleId m,uint32_t){auxStarts.push_back(m);testAuxActive=true;return true;}
 ModuleId testAuxModule=MOD_EGS;unsigned auxStops=0,auxFaultReads=0;
@@ -130,7 +131,21 @@ int main(){
   testAuxModule=MOD_EGS;
   testAux=testAuxActive=false;testFocus={};diagnosticSession=livePolling=false;
  }
- std::cout<<"Automatic monitor: second K-line checks beside the engine, browser-free boot, 200 failures/recovery, one retry owner, session loss, secondary visits, no ABS, busy/wrap and manual HTTP409 PASS\n";
+ {
+  // R12: no HVAC/cluster channel. The transmission still runs beside the
+  // engine, and no climate check takes the line or pauses the engine.
+  busy=false;diagnosticSession=livePolling=true;activeModule=monTarget=MOD_ENGINE;ticks+=200000;monStartMs=ticks-120000;
+  testAux=true;testHvacWired=false;before=connections.size();const size_t starts=auxStarts.size();const unsigned stops=auxStops;
+  monEgsDue=ticks;monHzrDue=ticks;monitorTick();
+  assert(auxStarts.size()==starts+1&&auxStarts.back()==MOD_EGS&&connections.size()==before);
+  testAuxModule=MOD_EGS;ticks+=900000;monHzrDue=ticks;monitorTick();
+  assert(auxStops==stops&&testAuxActive&&connections.size()==before);
+  // Without a second K-line, the fallback visits never pick the climate control.
+  testAux=testAuxActive=false;monStartMs=ticks-120000;monEgsDue=ticks+999999;monHzrDue=ticks;monitorTick();
+  assert(connections.size()==before&&activeModule==MOD_ENGINE);
+  testHvacWired=true;testFocus={};diagnosticSession=livePolling=false;
+ }
+ std::cout<<"Automatic monitor: second K-line checks beside the engine, no climate check without its channel, browser-free boot, 200 failures/recovery, one retry owner, session loss, secondary visits, no ABS, busy/wrap and manual HTTP409 PASS\n";
 #ifdef T1N_ABS_OFF_QUALIFICATION
  before=connections.size();qualificationOwns=true;monRetryMs=ticks;
  monitorStart(MOD_ABS);monitorTick();assert(connections.size()==before);

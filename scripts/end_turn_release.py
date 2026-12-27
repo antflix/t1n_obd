@@ -180,7 +180,7 @@ def deploy(app, source, proof, out):
         return "Release already verified on this device."
     if (proof.get("commit"), proof.get("app")) != (out.name, digest(app)):
         raise RuntimeError("Release qualification does not match this build.")
-    if proof.get("profile") != "rewired-abs23-touch-polled-audio-i2c1":
+    if proof.get("profile") != "r12-pcb-ign3-can28-lcdrst25-audio-i2c1":
         raise RuntimeError("Release profile mismatch.")
     if not re.fullmatch(r"[A-Za-z0-9.-]+", proof.get("from", "")):
         raise RuntimeError("Release proof lacks the expected installed version.")

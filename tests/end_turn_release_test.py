@@ -98,7 +98,7 @@ class ReleaseTests(unittest.TestCase):
         app = out / "app.bin"
         app.write_bytes(b"mock\0" + self.VERSION.encode() + b"\0" + catalog)
         proof = {"commit":out.name, "version":self.VERSION, "from":"v1",
-                 "profile":"rewired-abs23-touch-polled-audio-i2c1", "app":release.digest(app)}
+                 "profile":"r12-pcb-ign3-can28-lcdrst25-audio-i2c1", "app":release.digest(app)}
         return app, source, proof
 
     def fake_scanner(self, catalog='{"tests":[]}'):

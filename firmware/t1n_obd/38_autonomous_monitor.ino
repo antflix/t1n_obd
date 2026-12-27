@@ -259,11 +259,13 @@ void monitorTick(){
   // beside the engine for live gear and fluid temperature, its faults re-read
   // every 4 minutes. Every 15 minutes it pauses about 8 s for the climate check
   // on the same UART. A transmission that does not answer is retried every 30 s.
-  const bool beside=auxSupported(MOD_EGS)&&auxSupported(MOD_HZR);
+  // A board without the HVAC/cluster channel (R12) skips the climate check.
+  const bool hvacWired=moduleWired(MOD_HZR);
+  const bool beside=auxSupported(MOD_EGS)&&(!hvacWired||auxSupported(MOD_HZR));
   if(beside){
     static uint32_t egsRetryAt=0;
     if(now-monStartMs<5000UL)return;
-    const bool hvacDue=(int32_t)(now-monHzrDue)>=0&&now-monStartMs>=120000UL;
+    const bool hvacDue=hvacWired&&(int32_t)(now-monHzrDue)>=0&&now-monStartMs>=120000UL;
     if(auxActive()){
       if(auxModule()!=MOD_EGS)return;
       if(hvacDue)auxStop("climate check");
@@ -293,7 +295,7 @@ void monitorTick(){
     engineLink.visits++;monitorStart(MOD_EGS);
     return;
   }
-  if((int32_t)(now-monHzrDue)>=0){
+  if(hvacWired&&(int32_t)(now-monHzrDue)>=0){
     monHzrDue=now+900000UL;monDeferSince=0;
     engineLink.visits++;monitorStart(MOD_HZR);
     return;

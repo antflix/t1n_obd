@@ -25,6 +25,13 @@ with tempfile.TemporaryDirectory(prefix='t1n-update-test-') as d:
     for bad in ['1.10.82-x\n- One\n', '1.10.83-x\n', '1.10.83-x\nOne\n', '1.10.83-x\n- café\n', '1.10.83-x\n' + '- n\n' * 7, '1.10.83-x\n- ' + 'x' * 121 + '\n']:
         try: pub.read_notes(bad, '1.10.83-x'); raise AssertionError('accepted ' + repr(bad))
         except SystemExit: pass
+    # The board comes from the profile name compiled into the image.
+    assert pub.board_of(b'x r12-pcb-ign3-can28-lcdrst25-audio-i2c1 y') == 'p4-r12'
+    assert pub.board_of(b'x rewired-abs23-touch-polled-audio-i2c1 y') == 'p4'
+    for bad in [b'no profile', b'r12-pcb-ign3-can28-lcdrst25-audio-i2c1 rewired-abs23-touch-polled-audio-i2c1']:
+        try: pub.board_of(bad); raise AssertionError('board accepted for ' + repr(bad))
+        except SystemExit: pass
+    assert b'board p4-r12\n' in pub.manifest_body('1.10.83-x', image, 'https://x/y', notes, 'p4-r12')
     (d / 'update.txt').write_bytes(manifest)
     binary = d / 'self_update'
     subprocess.run(['g++', '-std=c++17', '-Wall', '-Wextra', '-Werror', '-Ifirmware/t1n_obd', 'tests/self_update.cpp', '-o', binary], cwd=ROOT, check=True)
@@ -33,4 +40,4 @@ with tempfile.TemporaryDirectory(prefix='t1n-update-test-') as d:
     version = next(l.split('"')[1] for l in (ROOT / 'firmware/t1n_obd/t1n_obd.ino').read_text().splitlines()
                    if 'FIRMWARE_VERSION' in l and '-p4-' in l and '"' in l)
     pub.read_notes((ROOT / 'firmware/RELEASE_NOTES.txt').read_text(), version)
-print('Update publishing: ECDSA signature verifies, tampering and other keys refused, notes rules PASS')
+print('Update publishing: ECDSA signature verifies, tampering and other keys refused, notes rules, board from image PASS')
