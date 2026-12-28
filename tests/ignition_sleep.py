@@ -25,14 +25,15 @@ int ignitionLevel=LOW;int digitalRead(int){return ignitionLevel;}
 std::vector<String> log_;void activity(const String &s){log_.push_back(s);}
 bool moving=false,updating=false,testing=false,engineContacted=false;uint32_t engineLastContactMs=0;
 bool faultVehicleMoving(){return moving;}bool selfUpdateBusy(){return updating;}bool operatorOwns(){return testing;}
-int sleeps=0;static bool ignSeenOn=false;static uint32_t ignOffSinceMs=0;
+int sleeps=0;
+static volatile bool ignSeenOn=false,ignHigh=false;static volatile uint32_t ignOffSinceMs=0;
+static bool ignLoggedOn=false,ignLoggedOff=false;static uint32_t ignHoldLogMs=0;
 // Deep sleep ends this run: like a reboot, nothing carries over.
-static void ignitionSleepNow(){sleeps++;ignSeenOn=false;ignOffSinceMs=0;}
+static void ignitionSleepNow(){sleeps++;ignSeenOn=false;ignOffSinceMs=0;ignLoggedOn=ignLoggedOff=false;}
 static constexpr uint32_t IGN_OFF_SLEEP_MS=6000;
-
-static uint32_t ignHoldLogMs=0;
-''' + function('static const char *ignitionSleepHold(') + '\n' + function('void ignitionSleepTick(') + r'''
-void run(uint32_t ms){for(uint32_t end=ticks+ms;ticks<end;ticks+=10)ignitionSleepTick();}
+''' + function('static void ignitionSample(') + '\n' + function('bool ignitionKeyOff(') + '\n' + function('static const char *ignitionSleepHold(') + '\n' + function('void ignitionSleepTick(') + r'''
+uint32_t loopEvery=10;
+void run(uint32_t ms){for(uint32_t end=ticks+ms;ticks<end;ticks+=10){if(ticks%20==0)ignitionSample(ignitionLevel==HIGH,ticks);if(ticks%loopEvery==0)ignitionSleepTick();}}
 int main(){
  ticks=1000;
  // Bench or USB power: the ignition is never seen on, so it never sleeps.
@@ -47,11 +48,19 @@ int main(){
  for(int k=0;k<4;k++){
   sleeps=0;ignOffSinceMs=0;ignitionLevel=HIGH;run(100);ignitionLevel=LOW;
   moving=k==0;updating=k==1;testing=k==2;engineContacted=k==3;
-  for(uint32_t end=ticks+20000;ticks<end;ticks+=10){if(k==3)engineLastContactMs=ticks;ignitionSleepTick();}
+  for(uint32_t end=ticks+20000;ticks<end;ticks+=10){if(k==3)engineLastContactMs=ticks;if(ticks%20==0)ignitionSample(false,ticks);ignitionSleepTick();}
   assert(sleeps==0);
   moving=updating=testing=false;engineContacted=k==3;run(7000);assert(sleeps==1);
  }
- std::cout<<"Ignition sleep: awake on the bench, 6 s after key off, key on cancels, moving/update/test/engine reply hold PASS\n";
+ // A loop held 3 s at a time by K-line timeouts still sleeps on time: the
+ // sampler timestamps key-off, and key-off pauses new K-line work.
+ sleeps=0;ignitionLevel=HIGH;run(100);assert(!ignitionKeyOff());
+ loopEvery=3000;ignitionLevel=LOW;run(1000);assert(ignitionKeyOff());
+ moving=true;assert(!ignitionKeyOff());moving=false;
+ run(5000);assert(sleeps==0);run(3000);assert(sleeps==1);loopEvery=10;
+ // Never armed on the bench: no pause, no sleep.
+ run(30000);assert(!ignitionKeyOff()&&sleeps==1);
+ std::cout<<"Ignition sleep: awake on the bench, 6 s after key off even with a slow loop, key on cancels, K-line pause on key-off, moving/update/test/engine reply hold PASS\n";
 }
 '''
 with tempfile.TemporaryDirectory() as d:

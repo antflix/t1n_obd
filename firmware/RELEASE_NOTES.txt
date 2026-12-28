@@ -1,5 +1,5 @@
-1.10.88-p4-antlink-web-r21
-- Goes to sleep 6 s after the ignition is turned off, and wakes when it comes back on
-- Turns the screen off and saves the drive log before sleeping
-- Stays awake while moving, updating or running a test, and on the bench without ignition
+1.10.89-p4-antlink-web-r22
+- Goes to sleep 6 s after the ignition is turned off, instead of up to half a minute
+- Stops retrying modules once the ignition is off
+- Turns the screen off and saves the drive log before sleeping, and wakes with the ignition
 - Built for the R12 circuit board: new pins for LCD reset, ignition sense and CAN

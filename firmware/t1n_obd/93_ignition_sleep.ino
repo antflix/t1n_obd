@@ -16,8 +16,26 @@ static constexpr uint32_t IGN_OFF_SLEEP_MS=6000;
 // (so it keeps the backlight off), transceivers kept recessive.
 static constexpr int IGN_SLEEP_HELD[]={LCD_RESET,LCD_CS,K_TX[0],K_TX[2],K_TX[3],T1N_CAN_TX_PIN};
 static_assert(K_TX[1]==255,"R12 sleep holds only the fitted K-line channels");
-static bool ignSeenOn=false,ignWokeFromSleep=false;
-static uint32_t ignOffSinceMs=0,ignHoldLogMs=0;
+// Written only by the sampling task (ignitionSample), read by the loop. The
+// loop can be held for seconds by K-line timeouts after key-off; the task
+// timestamps the moment the input dropped regardless.
+static volatile bool ignSeenOn=false,ignHigh=false;
+static volatile uint32_t ignOffSinceMs=0;
+static bool ignWokeFromSleep=false,ignLoggedOn=false,ignLoggedOff=false;
+static uint32_t ignHoldLogMs=0;
+
+static void ignitionSample(bool high,uint32_t now){
+  ignHigh=high;
+  if(high){ignSeenOn=true;ignOffSinceMs=0;return;}
+  // On the bench or USB power the ignition is never seen: never armed.
+  if(ignSeenOn&&!ignOffSinceMs)ignOffSinceMs=now?now:1;
+}
+static void ignitionSampleTask(void *){
+  for(;;){ignitionSample(digitalRead(T1N_IGNITION_SENSE_PIN)==HIGH,millis());vTaskDelay(pdMS_TO_TICKS(20));}
+}
+// Key off (and not moving): the loop starts no new K-line work, so it reaches
+// the sleep check promptly instead of retrying modules that are powered down.
+bool ignitionKeyOff(){return ignSeenOn&&ignOffSinceMs&&!faultVehicleMoving();}
 
 // Before any pin is used: a wake from sleep leaves the held pins latched.
 void ignitionSleepBegin(){
@@ -27,6 +45,9 @@ void ignitionSleepBegin(){
   // Waking means the ignition came on, even if it is already off again.
   ignWokeFromSleep=esp_sleep_get_wakeup_cause()==ESP_SLEEP_WAKEUP_EXT1;
   ignSeenOn=ignWokeFromSleep;
+  ignitionSample(digitalRead(T1N_IGNITION_SENSE_PIN)==HIGH,millis());
+  if(xTaskCreatePinnedToCore(ignitionSampleTask,"ignition",2048,nullptr,2,nullptr,0)!=pdPASS)
+    Serial.println("Ignition sampling task failed to start; sleep is off");
 }
 
 static const char *ignitionSleepHold(){
@@ -71,16 +92,12 @@ static void ignitionSleepNow(){
 }
 
 void ignitionSleepTick(){
+  const bool seen=ignSeenOn;const uint32_t off=ignOffSinceMs;
+  if(seen&&!off&&!ignLoggedOn){activity(ignLoggedOff?"Ignition back on; staying awake":"Ignition on");ignLoggedOn=true;ignLoggedOff=false;}
+  if(off&&!ignLoggedOff){activity("Ignition off; sleeping in 6 s");ignLoggedOff=true;ignLoggedOn=false;}
+  if(!seen||!off)return;
   const uint32_t now=millis();
-  if(digitalRead(T1N_IGNITION_SENSE_PIN)==HIGH){
-    if(!ignSeenOn)activity("Ignition on");
-    else if(ignOffSinceMs)activity("Ignition back on; staying awake");
-    ignSeenOn=true;ignOffSinceMs=0;return;
-  }
-  // On the bench or USB power the ignition is never seen: stay awake.
-  if(!ignSeenOn)return;
-  if(!ignOffSinceMs){ignOffSinceMs=now?now:1;activity("Ignition off; sleeping in 6 s");return;}
-  if(now-ignOffSinceMs<IGN_OFF_SLEEP_MS)return;
+  if(now-off<IGN_OFF_SLEEP_MS)return;
   if(const char *why=ignitionSleepHold()){
     if(!ignHoldLogMs||now-ignHoldLogMs>=30000){ignHoldLogMs=now;activity(String("Ignition off; staying awake while ")+why);}
     return;
@@ -89,12 +106,14 @@ void ignitionSleepTick(){
 }
 
 String ignitionSleepJson(){
-  return String("{\"ignitionOn\":")+(digitalRead(T1N_IGNITION_SENSE_PIN)==HIGH?"true":"false")+
+  const uint32_t off=ignOffSinceMs;
+  return String("{\"ignitionOn\":")+(ignHigh?"true":"false")+
     ",\"seenOn\":"+(ignSeenOn?"true":"false")+",\"wokeFromSleep\":"+(ignWokeFromSleep?"true":"false")+
-    ",\"offForMs\":"+String(ignOffSinceMs?millis()-ignOffSinceMs:0)+",\"sleepAfterMs\":"+String(IGN_OFF_SLEEP_MS)+"}";
+    ",\"offForMs\":"+String(off?millis()-off:0)+",\"sleepAfterMs\":"+String(IGN_OFF_SLEEP_MS)+"}";
 }
 #else
 void ignitionSleepBegin(){}
 void ignitionSleepTick(){}
+bool ignitionKeyOff(){return false;}
 String ignitionSleepJson(){return "{\"supported\":false}";}
 #endif
