@@ -280,6 +280,11 @@ void historyBegin(){
   hReady=true;
   for(auto &r:hRings)historyRecover(r);
 }
+// Before deep sleep: save the open quarter-hours and today's running summary.
+void historySleep(){
+  if(!hReady)return;
+  for(auto &s:hSensors)if(s.key){historyCloseQuarter(s);historySaveDay(s);}
+}
 void historyTick(){
   historyClockTick();
   if(!hReady)return;

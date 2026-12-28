@@ -135,6 +135,14 @@ static bool p4SetBacklight(uint8_t percent) {
   if(percent>100)percent=100;
   return p4WriteReg(0x88,percent)&&p4WriteReg(0x8c,percent);
 }
+// Before deep sleep (93_ignition_sleep.ino): backlight PWM to zero, below the
+// normal 30% floor, and the panel output off, so the screen goes dark even if
+// the backlight does not follow PWM. The display task calls it between frames.
+static volatile bool p4SleepRequested=false,p4SleepDone=false;
+static void p4DashboardSleep() {
+  p4WriteReg(0x88,0); p4WriteReg(0x8c,0);
+  p4WriteReg(0x12,0x80);  // DPCR: display off (init sets 0xc0)
+}
 static void p4Flush(lv_disp_drv_t *driver,const lv_area_t *area,lv_color_t *pixels) {
   const uint32_t start=micros();
   p4DisplayPerf.flushBegin(start);

@@ -107,7 +107,7 @@ static const char* FIRMWARE_VERSION = "1.10.47-abs-manual-start-stop-r3";
 static const char* FIRMWARE_VERSION = "1.10.47-abs-off-qualification-r2";
 #else
 #if defined(CONFIG_IDF_TARGET_ESP32P4)
-static const char* FIRMWARE_VERSION = "1.10.87-p4-antlink-web-r20";
+static const char* FIRMWARE_VERSION = "1.10.88-p4-antlink-web-r21";
 #else
 static const char* FIRMWARE_VERSION = "1.10.47-history-export-test";
 #endif
@@ -211,6 +211,7 @@ void allRelaysOff();
 void initRelayRouting();
 int relayIndexForModule(ModuleId m);
 bool moduleWired(ModuleId m);
+void ignitionSleepBegin();void ignitionSleepTick();String ignitionSleepJson();void driveLogSleep();void historySleep();
 bool selectRelayForModule(ModuleId m);
 String relayDiagnosticsJson();
 bool manualRelayTest(int idx,String &result);

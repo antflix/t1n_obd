@@ -1,4 +1,5 @@
-1.10.87-p4-antlink-web-r20
+1.10.88-p4-antlink-web-r21
+- Goes to sleep 6 s after the ignition is turned off, and wakes when it comes back on
+- Turns the screen off and saves the drive log before sleeping
+- Stays awake while moving, updating or running a test, and on the bench without ignition
 - Built for the R12 circuit board: new pins for LCD reset, ignition sense and CAN
-- The climate and cluster K-line is not fitted on R12, so those modules are off
-- The transmission still stays connected beside the engine while driving

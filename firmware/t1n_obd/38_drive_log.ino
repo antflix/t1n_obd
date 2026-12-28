@@ -300,6 +300,8 @@ static void driveLogSample(uint32_t now){
   }
   tpmsLogSample(now);
 }
+// Before deep sleep: end the drive now and write its summary.
+void driveLogSleep(){driveLogClose(millis(),"ignition off, going to sleep");}
 void driveLogBegin(){
   driveLogTask=xTaskGetCurrentTaskHandle();
   driveLog.buf=(char*)heap_caps_malloc(DRIVE_BUF_BYTES,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT);
@@ -389,6 +391,7 @@ void driveLogRoutes(){
 #else
 void driveLogEvent(const String &){}
 void driveLogBegin(){}
+void driveLogSleep(){}
 void driveLogTick(){}
 void driveSendTick(){}
 void driveLogRoutes(){}

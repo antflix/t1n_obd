@@ -8,7 +8,10 @@ static void p4DisplayTestTask(void *) {
   p4DisplayTestBegin();
   if (!lcdReady) { vTaskDelete(nullptr); return; }
   if (!p4DashboardBegin()) { vTaskDelete(nullptr); return; }
-  for (;;) { p4TouchRetryTick(); p4DashboardTick(); vTaskDelay(pdMS_TO_TICKS(20)); }
+  for (;;) {
+    if (p4SleepRequested) { p4DashboardSleep(); p4SleepDone=true; for (;;) vTaskDelay(pdMS_TO_TICKS(1000)); }
+    p4TouchRetryTick(); p4DashboardTick(); vTaskDelay(pdMS_TO_TICKS(20));
+  }
 }
 #endif
 uint32_t lastDtcScanMs=0,lastWifiRetryMs=0;
@@ -213,6 +216,7 @@ web.on("/api/monitor/dtc/selftest",HTTP_POST,[]{
   web.send(ok?200:500,"text/plain",result);
 });
 
+web.on("/api/power/status",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",ignitionSleepJson());});
 web.on("/api/hardware/lines",HTTP_GET,[]{web.sendHeader("Cache-Control","no-store");web.send(200,"application/json",klineLogicJson());});
 // Legacy blower button delegates to the same bounded job; no duplicate runner.
 web.on("/api/hzr/blower/pulse",HTTP_POST,[]{bool ok=operatorAction("start",1,0,web.arg("confirmed")=="yes");operatorSendStatus(ok?202:409);});
@@ -304,7 +308,7 @@ if(absQualificationOwnsUart())return;
 #endif
 if(operatorOwns()||selfUpdateBusy()){Update.abort();return;}if(up.status==UPLOAD_FILE_START){livePolling=false;diagnosticSession=false;releaseKL();if(!up.filename.endsWith(".bin")){Update.abort();return;}Update.begin(UPDATE_SIZE_UNKNOWN,U_FLASH);}else if(up.status==UPLOAD_FILE_WRITE){if(!Update.hasError())Update.write(up.buf,up.currentSize);}else if(up.status==UPLOAD_FILE_END){if(!Update.hasError())Update.end(true);}else if(up.status==UPLOAD_FILE_ABORTED)Update.abort();});
 }
-void setup(){Serial.begin(115200);logText.reserve(RAW_LOG_BYTES);activityLogText.reserve(ACTIVITY_LOG_BYTES);selfUpdateBegin();pinMode(RX_PIN,INPUT);loadAllSettings();applyWifiSettings();initRelayRouting();kContextBegin();releaseKL();// Connect the station *before* starting SoftAP. A single-radio ESP32 otherwise
+void setup(){Serial.begin(115200);logText.reserve(RAW_LOG_BYTES);activityLogText.reserve(ACTIVITY_LOG_BYTES);selfUpdateBegin();ignitionSleepBegin();pinMode(RX_PIN,INPUT);loadAllSettings();applyWifiSettings();initRelayRouting();kContextBegin();releaseKL();// Connect the station *before* starting SoftAP. A single-radio ESP32 otherwise
 // has to arbitrate channels while authenticating to AntNet.
 WiFi.mode(WIFI_STA);WiFi.setSleep(false);WiFi.onEvent(wifiEventLog);
 WiFi.setAutoReconnect(true);
@@ -350,4 +354,4 @@ if(absQualificationOwnsUart()){
  absQualificationTick();if(!absQualificationHolding()){criticalAlertsTick();historyQueryTick();}
 }else
 #endif
-{operatorTick();if(operatorOwns())auxStop("a guided test owns the K-lines");else if(selfUpdateOwnsLines())auxStop("an update is downloading");else{hzrFanTick();dtcDetailTick();engineIdentificationTick();livePollTick();auxTick();criticalAlertsTick();deviationAlertsTick();vehicleChecksTick();historyTick();historyQueryTick();monitorTick();if(diagnosticSession&&!busy&&!dtcScan.pending&&(activeModule==MOD_ENGINE||activeModule==MOD_EGS)&&millis()-lastDtcScanMs>=60000){readDTCs();lastDtcScanMs=millis();}if(diagnosticSession&&activeModule!=MOD_ABS&&!busy&&!livePolling&&!pointerOwns()&&millis()-lastGoodTrafficMs>=cfg.keepaliveIntervalMs){busy=true;testerPresent();busy=false;}}}wifiNetworksTick();selfUpdateTick();delay(2);}
+{operatorTick();if(operatorOwns())auxStop("a guided test owns the K-lines");else if(selfUpdateOwnsLines())auxStop("an update is downloading");else{hzrFanTick();dtcDetailTick();engineIdentificationTick();livePollTick();auxTick();criticalAlertsTick();deviationAlertsTick();vehicleChecksTick();historyTick();historyQueryTick();monitorTick();if(diagnosticSession&&!busy&&!dtcScan.pending&&(activeModule==MOD_ENGINE||activeModule==MOD_EGS)&&millis()-lastDtcScanMs>=60000){readDTCs();lastDtcScanMs=millis();}if(diagnosticSession&&activeModule!=MOD_ABS&&!busy&&!livePolling&&!pointerOwns()&&millis()-lastGoodTrafficMs>=cfg.keepaliveIntervalMs){busy=true;testerPresent();busy=false;}}}wifiNetworksTick();selfUpdateTick();ignitionSleepTick();delay(2);}
