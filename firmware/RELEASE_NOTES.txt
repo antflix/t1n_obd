@@ -1,5 +1,5 @@
-1.10.89-p4-antlink-web-r22
+1.10.90-p4-antlink-web-r23
+- Opening a fault code on the screen marks it as seen, so the start-up check only counts codes you have not looked at
 - Goes to sleep 6 s after the ignition is turned off, instead of up to half a minute
 - Stops retrying modules once the ignition is off
-- Turns the screen off and saves the drive log before sleeping, and wakes with the ignition
 - Built for the R12 circuit board: new pins for LCD reset, ignition sense and CAN

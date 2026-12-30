@@ -58,6 +58,36 @@ static void p4ApplyFaultClear() {
 }
 #endif
 
+// Seen codes: a code whose details are shown on the Faults page is marked read,
+// as opening it on the web page does, so the start-up check and the NEW tag
+// only count codes the driver has not looked at. The display task queues the
+// code; the main loop removes it from the saved unread list.
+struct P4FaultSeenItem { uint8_t module; uint16_t raw; };
+struct P4FaultSeen { uint8_t count; P4FaultSeenItem item[8]; };
+static P4FaultSeen p4FaultSeenShared{};
+static void p4FaultQueueSeen(uint8_t module,uint16_t raw) {
+  portENTER_CRITICAL(&p4SnapshotLock);
+  P4FaultSeen &q=p4FaultSeenShared;bool queued=false;
+  for(uint8_t i=0;i<q.count;i++)if(q.item[i].module==module&&q.item[i].raw==raw)queued=true;
+  // A full queue drops the request; the code stays NEW and is queued again
+  // the next time its details are shown.
+  if(!queued&&q.count<8)q.item[q.count++]={module,raw};
+  portEXIT_CRITICAL(&p4SnapshotLock);
+}
+static P4FaultSeen p4FaultTakeSeen() {
+  portENTER_CRITICAL(&p4SnapshotLock);const P4FaultSeen q=p4FaultSeenShared;p4FaultSeenShared.count=0;portEXIT_CRITICAL(&p4SnapshotLock);
+  return q;
+}
+#ifndef P4_NATIVE_UI_TEST
+bool faultAcknowledge(uint32_t id);  // 38_autonomous_monitor.ino
+// Main diagnostic task only.
+static void p4ApplyFaultSeen() {
+  const P4FaultSeen q=p4FaultTakeSeen();
+  for(uint8_t i=0;i<q.count;i++)
+    if(const uint32_t id=faultInbox.find(q.item[i].module,q.item[i].raw))faultAcknowledge(id);
+}
+#endif
+
 static constexpr uint8_t P4_FAULT_MODULES[2]={0,2};
 static const char *const P4_FAULT_TAB[2]={"Engine","Transmission"};
 static lv_obj_t *p4FaultClearButton;
@@ -756,6 +786,7 @@ static void p4FaultsShowDetail() {
   fault_ref::statusLabel(module,c.status,status,sizeof(status));fault_ref::subFaultLabel(module,c.detail,sub,sizeof(sub));
   snprintf(line,sizeof(line),"%s  \xE2\x80\xA2  %s%s",status,sub,c.unread?"  \xE2\x80\xA2  NEW":"");
   p4SetText(p4FaultStatus,line);
+  if(c.unread)p4FaultQueueSeen(module,c.raw);
   p4FaultResolved=fault_ref::resolve(pack,module,p4FaultCode,c.detail,desc,sizeof(desc),detail,sizeof(detail));
   p4FaultsBody(pack.ready(),desc,detail);
   if(module==2)p4FreezeFrameShow(p4FaultView.transmissionFrames[p4FaultSel]);

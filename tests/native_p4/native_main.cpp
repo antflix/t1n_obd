@@ -1049,10 +1049,14 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   assert(strstr(treeText(p4FaultBody),"Starter relay")&&strstr(treeText(p4FaultBody),"Open circuit")&&!strstr(treeText(p4FaultBody),"Short circuit")&&strstr(treeText(p4FaultBody),"This failure"));
   assert(!lv_obj_has_state(p4FaultGuide,LV_STATE_DISABLED)&&strstr(text(p4FaultGuideNote),"1 procedure match"));
   render("/tmp/p4-test-faults.ppm");
+  // The NEW code shown first is queued as seen, once; codes already read are not.
+  assert(p4FaultSeenShared.count==1&&p4FaultSeenShared.item[0].module==0&&p4FaultSeenShared.item[0].raw==0x1330);
+  p4FaultsRefresh(true);assert(p4FaultSeenShared.count==1);
   // A code the reference does not have, with a failed sub-fault read.
   lv_event_send(lv_obj_get_child(p4FaultList,1),LV_EVENT_CLICKED,nullptr);
   assert(strstr(text(p4FaultTitle),"P2200")&&strstr(treeText(p4FaultBody),"not in this module")&&strstr(text(p4FaultStatus),"read failed (NRC 0x12)"));
   assert(lv_obj_has_state(p4FaultGuide,LV_STATE_DISABLED));
+  {const P4FaultSeen seen=p4FaultTakeSeen();assert(seen.count==1&&p4FaultSeenShared.count==0);}
   // Transmission tab: EGS symptom by value.
   lv_event_send(p4FaultTabs[1],LV_EVENT_CLICKED,nullptr);
   assert(strstr(text(p4FaultTitle),"P2315")&&strstr(treeText(p4FaultBody),"Signal offline")&&strstr(text(p4FaultStatus),"Symptom 35"));
@@ -1149,7 +1153,7 @@ lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
   p4FaultsRefresh();assert(!strcmp(text(p4FaultTitle),"Not scanned yet")&&hidden(p4FaultGuide));
   lv_event_send(p4FaultTabs[1],LV_EVENT_CLICKED,nullptr);assert(!strcmp(text(p4FaultTitle),"No fault codes"));
   p4FaultsShared={};lv_event_send(p4Nav[P4_DRIVE],LV_EVENT_CLICKED,nullptr);
-  puts("LVGL Faults: descriptions, sub-fault matching, walkthrough routes/back/result/full/resume, library, moving lock PASS");
+  puts("LVGL Faults: NEW codes marked seen when shown, descriptions, sub-fault matching, walkthrough routes/back/result/full/resume, library, moving lock PASS");
 }
 {
   // Start-up check: opens on a new start, ticks rows as results arrive, a

@@ -336,7 +336,7 @@ operatorDisplayTick();
 p4HistoryBridge.tick(millis());
 audibleTick();
 p4WifiService();
-p4ApplyAlertAck();p4ApplyFaultClear();
+p4ApplyAlertAck();p4ApplyFaultClear();p4ApplyFaultSeen();
 storeMoveTick();
 static uint32_t p4PublishedAt=0;
 if(millis()-p4PublishedAt>=250){p4PublishedAt=millis();p4PublishReadings();}
